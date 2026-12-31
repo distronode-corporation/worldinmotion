@@ -754,8 +754,10 @@ export async function admitRequest(d: Deps, row: JoinRow): Promise<void> {
   }
   d.invited.delete(row.invite);
   // An own-device invite trusted it on admit; any other stays held. Nothing more is asked here.
+  // The answer says whether it was, whatever this row said before: it may have asked with another invite too.
+  const why = row.own === true ? "It is not trusted, because it also asked with an invite that was not for one of your own devices. " : "";
   void vscode.window.showInformationMessage(
-    notice(trusted ? `worldinmotion: admitted ${name}. ${trustedLine(name)}` : `worldinmotion: admitted ${name}. Its messages are held for your approval; Trust on it in the Mesh view if it is your own.`),
+    notice(trusted ? `worldinmotion: admitted ${name}. ${trustedLine(name)}` : `worldinmotion: admitted ${name}. ${why}Its messages are held for your approval; Trust on it in the Mesh view if it is your own.`),
   );
 }
 

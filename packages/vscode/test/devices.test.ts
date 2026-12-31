@@ -147,6 +147,13 @@ describe("admitting a device", () => {
     expect(messages()).toEqual(["worldinmotion: admitted newbox. Trusted newbox. Untrust on it in the Mesh view (or wim devices untrust newbox) undoes it."]);
   });
 
+  it("goes by the client's answer, not by the row, when the device was not trusted after all", async () => {
+    const { d } = deps(mesh(), async () => ({ device: "newbox", trusted: false }));
+    fake.state.inputAnswers.push("ABCDE-FGHJK");
+    await actions.admitRequest(d, { ...request, own: true });
+    expect(messages()).toEqual(["worldinmotion: admitted newbox. It is not trusted, because it also asked with an invite that was not for one of your own devices. Its messages are held for your approval; Trust on it in the Mesh view if it is your own."]);
+  });
+
   it("offers a request on someone else's invite, and admits it only when the person asks", async () => {
     const { d, calls } = deps();
     await actions.joinRequested(d, request);

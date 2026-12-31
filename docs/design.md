@@ -63,7 +63,8 @@ $WIM_HOME/
     mesh.json            0600  relay URL, pinned roster {seq, hash}, my device id, policy
     rosters/<seq>.json         every verified roster
     invites/<inviteId>.json 0600  issued invites: secret, exp, auto-accept flag, `own` (the person
-                               said the new device is theirs: its admit sets `deliver`; never with
+                               said the new device is theirs: its admit sets `deliver`, unless
+                               the device also asked with an invite that is not; never with
                                auto-accept, never in the code), used
     codex-desktop-wake-<name>.lock  the process id of the `wim codex desktop-wake` that runs for the session
                                <name>: only one does, and a lock whose process is gone is taken over

@@ -207,6 +207,29 @@ describe("own-device trust through wim events", () => {
     expect(JSON.parse(before)).toEqual(expect.arrayContaining([expect.objectContaining({ name: "theirs", added_by: "admin", policy: "hold" })]));
   }, 30_000);
 
+  it("answers admit with the trust given, not with what the chosen row said, when a device asked with two invites", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const e = await start(devices[0]!, mesh, relay);
+    const d = await newDevice("newbox");
+    let sas = "";
+    const joins: Promise<unknown>[] = [];
+    const ask = async (own: boolean): Promise<string> => {
+      const made = (await e.request("invite", { own }))["result"] as { code: string; invite: string };
+      joins.push(joinMesh({ home: d.home, device: d.device, code: made.code, dialer: relay.dialer, now: Date.now, showSas: (x) => (sas = x) }));
+      await until(() => e.of("join").some((j) => (j["request"] as { invite: string }).invite === made.invite));
+      return made.invite;
+    };
+    await ask(false);
+    const own = await ask(true);
+    // The person picks the own-device row; the request names only the device and its code.
+    expect(e.of("join").find((j) => (j["request"] as { invite: string }).invite === own)!["request"]).toMatchObject({ own: true });
+    expect(await e.request("admit", { device: "newbox", code: sas })).toMatchObject({ ok: true, result: { device: "newbox", trusted: false } });
+    expect((await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).loadConfig()).policy[d.device.id]).toBeUndefined();
+    // Both waits end; the second to save finds the mesh there already.
+    expect((await Promise.allSettled(joins)).some((r) => r.status === "fulfilled")).toBe(true);
+  }, 20_000);
+
   it("refuses invite { own } to an events process an agent started, and makes no invite", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);

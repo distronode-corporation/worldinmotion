@@ -150,8 +150,11 @@ export async function issueInvite(session: MeshSession, o: { ttlMs: number; auto
 /** `own`: the invite was made for one of the person's own devices, so admitting trusts the device. */
 export type JoinPrompt = { name: string; id: string; sas: string; own: boolean };
 
-/** `trusted` (only when true): the invite was an own-device one, so the device admitted is `deliver` here now. */
-export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason?: string; name?: string; trusted?: boolean };
+/**
+ * `trusted` (only when true): the invite was an own-device one, so the device admitted is `deliver` here now.
+ * `withheld` (only when true): one of its invites was, but not every one, so it is not trusted.
+ */
+export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason?: string; name?: string; trusted?: boolean; withheld?: boolean };
 
 /**
  * The admin's side of a join (SPEC section 5): only an invite this device issued, unused and
@@ -159,6 +162,10 @@ export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason
  * confirms the SAS unless the invite was created with auto-accept. An invite the person made for
  * a device of their own (`own`, never with auto-accept) trusts the device admitted, as part of
  * that approval (SPEC section 6a): between this device and the new one only.
+ *
+ * One admission answers every request the device has waiting here, whatever invites they came with:
+ * the relay counts one of them as used, and which one is its own matter. So all of those invites are
+ * used, and the device is trusted only when every one of them was made for an own device.
  */
 export async function decideJoin(session: MeshSession, body: JoinBody, confirm: (p: JoinPrompt) => Promise<boolean>, now: () => number): Promise<JoinDecision> {
   const invites = new Invites(session.mesh, session.files.env, now);
@@ -167,11 +174,15 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
   const { record, device, sas } = screened;
   const own = ownInvite(record);
   if (!record.auto && !(await confirm({ name: device.name, id: device.id, sas, own }))) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
+  const pending = new PendingJoins(session.mesh, session.files.env);
+  const others = (await pending.list(session.roster, invites, now())).filter((p) => p.id === device.id && p.invite !== record.id);
   await publishRoster(session, (current) => nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now()));
-  await invites.markUsed(record.id);
-  // Other requests on this invite (someone else's who also held the code) can never be admitted now.
-  await new PendingJoins(session.mesh, session.files.env).remove(record.id);
-  if (!own) return { outcome: "admitted", name: device.name };
+  for (const id of [record.id, ...others.map((p) => p.invite)]) {
+    await invites.markUsed(id);
+    // Other requests on this invite (someone else's who also held the code) can never be admitted now.
+    await pending.remove(id);
+  }
+  if (!own || !others.every((p) => p.own)) return { outcome: "admitted", name: device.name, ...(own || others.some((p) => p.own) ? { withheld: true } : {}) };
   await setDevicePolicy(session.mesh, device.id, "deliver");
   session.config = await session.mesh.loadConfig();
   return { outcome: "admitted", name: device.name, trusted: true };
@@ -187,9 +198,7 @@ export async function admitPending(session: MeshSession, name: string, typed: st
   const invites = new Invites(session.mesh, session.files.env, now);
   const waiting = (await new PendingJoins(session.mesh, session.files.env).list(session.roster, invites, now())).filter((p) => p.name === name);
   if (waiting.length === 0) throw new ClientError(`no device named ${name} is waiting to join`, "not_found");
-  // One device's requests all have the same code, whichever invite they came with. The newest is the
-  // one the relay counts as used, and its invite says whether the person called the device their own.
-  const match = waiting.filter((p) => sameCode(typed, sasFor(p.body.device))).at(-1);
+  const match = waiting.find((p) => sameCode(typed, sasFor(p.body.device)));
   if (match === undefined) {
     throw new ClientError(
       `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,

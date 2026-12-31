@@ -426,6 +426,50 @@ describe.each(KINDS)("invites and joins (%s store)", (kind) => {
     expect(asked.map((f) => (f["join"] as { device: { id: string } }).device.id)).toEqual([waiting.d.id]);
   });
 
+  it("counts no join whose invite is gone or used, as a relay that stopped between two writes leaves one", () => {
+    const w = world(kind);
+    const { d, joinWith } = joiner(w);
+    const [good, gone, used] = [invite(w), invite(w), invite(w)];
+    const onGood = joinWith(good);
+    joinWith(gone);
+    joinWith(used);
+    w.h.store.deleteInvite(gone.inviteId);
+    w.h.store.putInvite({ ...w.h.store.getInvite(used.inviteId)!, joiner: "someone" });
+    const later = new Client(w.h, w.admin, "later");
+    expect(later.connect().filter((f) => f["t"] === "join.request")).toHaveLength(1);
+    publish(w, { add: [d.record] });
+    expect(onGood.last()["t"]).toBe("joined");
+    expect(w.h.store.getInvite(good.inviteId)!.joiner).toBe(d.id);
+    expect(w.h.store.getInvite(gone.inviteId)).toBeUndefined();
+    expect(w.h.store.getInvite(used.inviteId)!.joiner).toBe("someone");
+  });
+
+  it("deletes a join before its invite, at expiry and when the invite's maker is revoked", () => {
+    const w = world(kind);
+    const { d, joinWith } = joiner(w);
+    const deleted: string[] = [];
+    const { store } = w.h;
+    for (const name of ["deleteJoin", "deleteInvite"] as const) {
+      const real = store[name].bind(store);
+      store[name] = (id: string) => (deleted.push(name), real(id));
+    }
+    joinWith(invite(w, { exp: w.h.now + HOUR }));
+    w.h.advance(HOUR);
+    expect(deleted).toEqual(["deleteJoin", "deleteInvite"]);
+    // A second admin makes an invite, and is revoked while a device waits on it.
+    const other = dev("other", "admin");
+    publish(w, { add: [other.record] });
+    const o = new Client(w.h, other, "o");
+    o.connect();
+    const inv = createInvite({ relay: RELAY, mesh: MESH, pin: rosterRef(roster(w.h)), now: w.h.now });
+    o.frame({ t: "invite.create", invite: inv.inviteId, exp: inv.exp });
+    const c = w.h.open();
+    w.h.sendFrame(c, createJoin({ relay: RELAY, mesh: MESH, secret: inv.secret, pin: rosterRef(roster(w.h)), exp: inv.exp, inviteId: inv.inviteId }, d.name, d.keys, c.nonce));
+    deleted.length = 0;
+    publish(w, { revoke: [other.id] });
+    expect(deleted).toEqual(["deleteJoin", "deleteInvite"]);
+  });
+
   it("gives each waiting connection the pages from its own invite's pin", () => {
     const w = world(kind, ["laptop"]);
     const { d, joinWith } = joiner(w);

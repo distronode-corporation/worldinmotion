@@ -1208,6 +1208,7 @@ async function invite(ctx: Ctx): Promise<number> {
   let offering: Promise<void> | undefined;
   try {
     const joins: unknown[] = [];
+    let otherSaid = false;
     let wake: (() => void) | undefined;
     s.on("join", (body: unknown) => {
       joins.push(body);
@@ -1252,6 +1253,16 @@ async function invite(ctx: Ctx): Promise<number> {
     if (made.shortRefused !== undefined) ctx.io.out(`This is the full code: no short code, because ${made.shortRefused}.`);
     ctx.io.out(OLDER_CANNOT_JOIN);
     ctx.io.out(`It expires at ${until}. Waiting for the device to join (Ctrl-C to stop)...`);
+    // Said once, and only of a request that passed the checks and is kept; nothing it wrote is shown.
+    const tellOthers = async (): Promise<void> => {
+      if (otherSaid) return;
+      await s.settled();
+      const kept = await new PendingJoins(s.mesh, ctx.fsEnv).list(s.roster, new Invites(s.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
+      otherSaid = kept.some((p) => p.invite !== made.inviteId);
+      if (otherSaid) ctx.io.out("Another device waits to join with another invite. `wim devices pending` shows it.");
+    };
+    // What the relay had queued came before this command listened.
+    await tellOthers();
     for (;;) {
       if (ctx.io.signal.aborted || ctx.io.now() >= made.exp) {
         ctx.io.err(
@@ -1282,7 +1293,10 @@ async function invite(ctx: Ctx): Promise<number> {
       }
       const request = body as Parameters<typeof decideJoin>[1];
       // A request on another invite is kept for `wim devices admit`: this command's person is asked about this one.
-      if (request.invite !== made.inviteId) continue;
+      if (request.invite !== made.inviteId) {
+        await tellOthers();
+        continue;
+      }
       const decision = await decideJoin(s, request, (p) => typedCode(ctx, p), ctx.io.now);
       if (decision.outcome === "admitted") {
         ctx.io.out(`Admitted ${decision.name}.`);
@@ -1321,8 +1335,9 @@ export function trustedLine(name: string): string {
 }
 
 /** What an admit did to the new device's policy: trusted by an own-device invite, or held. */
-function admittedTrust(decision: { name?: string; trusted?: boolean }): string {
+function admittedTrust(decision: { name?: string; trusted?: boolean; withheld?: boolean }): string {
   const name = decision.name!;
+  if (decision.withheld === true) return `${name} is not trusted, because it also asked with an invite that was not for one of your own devices. If it is your own: wim devices trust ${name}`;
   return decision.trusted === true ? trustedLine(name) : `Messages from ${name} are held for your approval. If it is your own: wim devices trust ${name}`;
 }
 

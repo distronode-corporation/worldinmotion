@@ -7,8 +7,8 @@ hold a WebSocket and do the crypto below can be a peer.
 Version note, unreleased: section 5 says which join a relay answers when one device has more than one
 waiting, as after a join its admin refused: the newest one uses its invite, and every connection the
 device still waits on gets `joined`, again when it asks again. Expired joins do not count. Before, the
-answer could go to a join whose connection was gone. An admin client should approve a device's newest
-request.
+answer could go to a join whose connection was gone. For an admin client, one admission answers all of
+that device's requests, with the smallest trust among their invites.
 No frame, kind or field changes, so every existing client and relay stays compatible. This is a `wim/1`
 change.
 
@@ -508,11 +508,11 @@ sends:
 - A connection of that device that missed the answer MAY send its `join` again on the invite it waited
   on: the relay answers `joined`, as for the used invite, and asks no admin. The invite stays that
   device's. A relay sends no admin the waiting joins of a device the roster lists or has revoked.
-- The published roster does not name an invite. Which invite was approved, and what that approval
-  carries (own-device trust, section 6a), is the approving admin's local decision; which one the relay
-  marks used is its own count. An admin client SHOULD therefore approve the newest of a device's
-  requests it holds, since they all have the same short authentication string. With several admins, a
-  request on another admin's invite can be newer than any this one holds, and the two can then differ.
+- The published roster does not name an invite, so which invite the relay marks used is its own count,
+  and an admin client MUST NOT depend on it. One admission answers every request of that device the
+  client holds: it treats all of their invites as used, and gives the device the smallest trust among
+  them, so own-device trust (section 6a) only when every one of those invites was made for a device of
+  the person's own. A client that gives less than an invite promised SHOULD say so.
 
 **Finishing.**
 

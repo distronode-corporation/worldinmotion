@@ -35,10 +35,12 @@ body line with a bracket.
   now finishes as soon as an admin admits the device. Before, it could wait until that invite expired
   and then fail, although the device was in the mesh. The fix is in the relay, so a relay you host needs
   the update (SPEC section 5).
-- **A device that asked to join with two invites is admitted with the newer one.** `wim devices admit`
-  took the older request, so a device could be trusted as your own because of an earlier invite, or not
-  trusted although the newer invite was for your own device. `wim invite` now asks only about the invite
-  it made; other waiting devices stay in `wim devices pending`.
+- **A device that asked to join with several invites is trusted as your own only if every one of them
+  was for your own device.** Before, the oldest request decided, so an earlier invite could give trust that
+  the later one did not. When the trust is not given, `wim` says so and names the command that adds it.
+  All of those invites are then used.
+- **`wim invite` asks only about the invite it made.** If another device waits with another invite, it
+  says so once; `wim devices pending` shows it.
 - **A relay keeps a limited record of roster forks for each mesh.** It takes a fork report only for
   rosters that follow one it holds, keeps each pair once, and limits how often a session or device can
   report. A device whose pinned roster does not match is noted once, under a separate limit. Rows an

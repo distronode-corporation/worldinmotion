@@ -307,7 +307,9 @@ An invite code is a bearer credential: whoever reads it before it is used and be
   from a device that took the same name, or one on an auto-accept invite, is never admitted unless
   its own string is typed. The file holds the device's public keys and the invite id, nothing
   secret; whoever can write it is the device anyway (section 5.8), and the request is checked again
-  against the invite's secret when it is admitted.
+  against the invite's secret when it is admitted. A device can have more than one request waiting,
+  with several invites and the same string. One admission answers all of them and uses up all of
+  those invites, so it does not matter which one is newest or which one a screen showed.
 - **After use or expiry.** The admin client records each invite, refuses a join for one already used
   or past its expiry by its own clock, and deletes the secret. A relay that ignores "used" gains
   nothing.
@@ -1260,6 +1262,8 @@ as part of their approval of an own-device invite, pairwise, never transitive. `
 "Is the new device one of yours?" before it shows the code (the VS Code Add a Device... pick asks
 the same), and the answer is kept in the invite's record on that admin device, never in the code;
 an own-device invite sets `deliver` for the device it admits, and nothing is asked after the admit.
+When the device has other requests waiting on that admin device, it does so only if every one of
+their invites was an own-device one; otherwise the device stays held, and the client says so.
 `wim invite --auto` never trusts: nobody approves that join. On the joining side, `wim join` and
 `wim setup <code>` ask first about the device that admitted this one, alone ("laptop admitted this
 device. Is laptop your own device?"), but only when the invite code names it as the invite's maker

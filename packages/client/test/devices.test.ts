@@ -11,7 +11,7 @@ import { b64u, canonBytes, createJoin, generateDeviceKeys, parseInvite, sasFor, 
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { admitPending, issueInvite, joinMesh } from "../src/admin.ts";
+import { admitPending, issueInvite, joinMesh, promoteDevice } from "../src/admin.ts";
 import { ClientError, MeshSession } from "../src/client.ts";
 import { Invites, PENDING_MAX, PendingJoins, sameCode } from "../src/joins.ts";
 import { MeshFiles } from "../src/mesh.ts";
@@ -122,46 +122,77 @@ describe("join requests kept on an admin device", () => {
     expect(await pending.list(s.roster, invites, Date.now())).toEqual([]);
   }, 20_000);
 
-  it("admit the newest request of a device that asked with two invites, so its invite and its trust are the ones used", async () => {
+  it("are all answered by one admission, which trusts the device only when every invite was for an own device", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);
     const s = await session(devices[0]!, mesh, relay, { name: "a" });
     const pending = new PendingJoins(s.mesh, FS);
     const invites = new Invites(s.mesh, FS, Date.now);
-    const issue = (own: boolean) => issueInvite(s, { ttlMs: 3_600_000, auto: false, own, now: Date.now });
-    const keys = generateDeviceKeys();
-    const ask = (code: string, fill: number): JoinBody => {
-      const { t: _t, ...rest } = createJoin(parseInvite(code), "newbox", keys, b64u.encode(new Uint8Array(32).fill(fill)));
-      return rest;
-    };
-    const [own, ordinary] = [await issue(true), await issue(false)];
-    const [first, second] = [ask(own.code, 1), ask(ordinary.code, 2)];
-    const order = async (): Promise<string[]> => (await pending.list(s.roster, invites, Date.now())).map((r) => r.invite);
-    // In the same millisecond, and with the clock set back between them.
     const now = Date.now();
-    await pending.save(first, own.exp, now);
-    await pending.save(second, ordinary.exp, now);
-    expect(await order()).toEqual([own.inviteId, ordinary.inviteId]);
-    // Every admin session that connects gets both again, the older one also after the newer.
-    await pending.save(second, ordinary.exp, now + 1000);
-    await pending.save(first, own.exp, now + 2000);
-    expect(await order()).toEqual([own.inviteId, ordinary.inviteId]);
-    // A join sent again is a new one, also by a clock set back.
-    await pending.save(ask(own.code, 3), own.exp, now - 5000);
-    expect(await order()).toEqual([ordinary.inviteId, own.inviteId]);
-    await pending.save(ask(ordinary.code, 4), ordinary.exp, now);
-    expect(await order()).toEqual([own.inviteId, ordinary.inviteId]);
+    /** A device named `name` that asked with one invite for each of `owns`, in that order. */
+    const asked = async (name: string, owns: boolean[]) => {
+      const keys = generateDeviceKeys();
+      const ids: string[] = [];
+      let body!: JoinBody;
+      for (const [i, own] of owns.entries()) {
+        const inv = await issueInvite(s, { ttlMs: 3_600_000, auto: false, own, now: Date.now });
+        const { t: _t, ...rest } = createJoin(parseInvite(inv.code), name, keys, b64u.encode(new Uint8Array(32).fill(i)));
+        body = rest;
+        await pending.save(body, inv.exp, now + i);
+        ids.push(inv.inviteId);
+      }
+      return { ids, sas: sasFor(body.device), id: body.device.id };
+    };
+    // Another device's request is not part of it.
+    const other = await asked("other", [false]);
+    const cases: Array<[string, boolean[], object, string | undefined]> = [
+      ["both-own", [true, true], { trusted: true }, "deliver"],
+      ["own-first", [true, false], { withheld: true }, undefined],
+      ["own-last", [false, true], { withheld: true }, undefined],
+      ["neither", [false, false], {}, undefined],
+    ];
+    for (const [name, owns, trust, policy] of cases) {
+      const j = await asked(name, owns);
+      expect(await admitPending(s, name, j.sas, Date.now)).toEqual({ outcome: "admitted", name, ...trust });
+      expect((await s.mesh.loadConfig()).policy[j.id]).toBe(policy);
+      for (const id of j.ids) expect((await invites.get(id))!.used, name).toBe(true);
+    }
+    expect((await pending.list(s.roster, invites, now)).map((r) => r.id)).toEqual([other.id]);
+  }, 20_000);
 
-    expect(await admitPending(s, "newbox", sasFor(first.device), Date.now)).toEqual({ outcome: "admitted", name: "newbox" });
-    expect((await invites.get(ordinary.inviteId))!.used).toBe(true);
-    expect((await invites.get(own.inviteId))!.used).toBe(false);
-    expect((await s.mesh.loadConfig()).policy[first.device.id]).toBeUndefined();
+  it("give no trust from an own-device invite whose request was refused and comes back", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const root = devices[0]!.root;
+    const a = term(root, relay);
+    // The person says the new device is theirs, then refuses its request.
+    a.answers.push("y", "");
+    const inviting = run(a, "invite");
+    await until(() => said(a).includes("Waiting for the device to join"));
+    const first = await joining(relay, "newbox", inviteCodeOf(a));
+    expect(await inviting).toBe(1);
+    expect(said(a)).toContain("wim: refused the join: the person did not confirm.");
+    // The same device asks with an ordinary invite, which another session keeps.
+    const s = await session(devices[0]!, mesh, relay, { name: "watcher" });
+    const ordinary = await issueInvite(s, { ttlMs: 3_600_000, auto: false, now: Date.now });
+    const second = joinMesh({ home: first.d.home, device: first.d.device, code: ordinary.code, dialer: relay.dialer, now: Date.now, showSas: () => undefined });
+    await until(async () => (await fs.readdir(s.mesh.joinsDir).catch(() => [])).some((n) => n.startsWith(ordinary.inviteId)));
+    // The relay hands `wim devices admit` both again.
+    const b = term(root, relay);
+    expect(await run(b, "devices", "admit", "newbox", first.sas)).toBe(0);
+    expect(said(b)).toContain("newbox is not trusted, because it also asked with an invite that was not for one of your own devices. If it is your own: wim devices trust newbox");
+    expect(said(b)).not.toContain("Trusted newbox");
+    expect((await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).loadConfig()).policy[first.d.device.id]).toBeUndefined();
+    await second;
+    first.done.catch(() => undefined);
   }, 20_000);
 
   it("are left to `wim devices admit` by a `wim invite` that made another invite", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);
     const early = await joining(relay, "early", await inviteAndLeave(relay, devices[0]!, mesh));
+    const again = await joining(relay, "again", await inviteAndLeave(relay, devices[0]!, mesh));
+    again.done.catch(() => undefined);
     const a = term(devices[0]!.root, relay);
     let code = "";
     a.answers.push("n", () => code);
@@ -170,12 +201,46 @@ describe("join requests kept on an admin device", () => {
     const late = await joining(relay, "late", inviteCodeOf(a), (sas) => void (code = sas));
     expect(await inviting).toBe(0);
     expect(said(a)).toContain("Admitted late.");
-    expect(said(a)).not.toContain("early");
+    // The others are mentioned once, without anything they wrote.
+    expect(said(a).split("Another device waits to join with another invite. `wim devices pending` shows it.")).toHaveLength(2);
+    expect(said(a)).not.toMatch(/early|again/);
     await late.done;
     const b = term(devices[0]!.root, relay);
     b.answers.push("n");
     expect(await run(b, "devices", "admit", "early", early.sas)).toBe(0);
     await early.done;
+  }, 20_000);
+
+  it("are mentioned by a `wim invite` that was waiting when they came", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const earlier = await inviteAndLeave(relay, devices[0]!, mesh);
+    const a = term(devices[0]!.root, relay);
+    a.answers.push("n");
+    const inviting = run(a, "invite");
+    await until(() => said(a).includes("Waiting for the device to join"));
+    for (const name of ["early", "again"]) (await joining(relay, name, name === "early" ? earlier : await inviteAndLeave(relay, devices[0]!, mesh))).done.catch(() => undefined);
+    await until(() => said(a).includes("Another device waits to join with another invite."));
+    a.stop.abort();
+    expect(await inviting).toBe(1);
+    expect(said(a).split("Another device waits")).toHaveLength(2);
+  }, 20_000);
+
+  it("are not mentioned by `wim invite` when they are not kept", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin", "helper"]);
+    const s = await session(devices[0]!, mesh, relay, { name: "a" });
+    await promoteDevice(s, "helper", Date.now);
+    // An invite of the other admin: this device keeps no request on it.
+    await joining(relay, "theirs", await inviteAndLeave(relay, devices[1]!, mesh));
+    const a = term(devices[0]!.root, relay);
+    let code = "";
+    a.answers.push("n", () => code);
+    const inviting = run(a, "invite");
+    await until(() => said(a).includes("Waiting for the device to join"));
+    await joining(relay, "late", inviteCodeOf(a), (sas) => void (code = sas));
+    expect(await inviting).toBe(0);
+    expect(said(a)).not.toContain("Another device waits");
   }, 20_000);
 
   it("drop what can no longer be admitted, keep at most 16, and skip what does not read", async () => {

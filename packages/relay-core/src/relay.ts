@@ -47,7 +47,7 @@ import {
   type SendResult,
 } from "@worldinmotion/protocol";
 import type { RdvOutcome, RdvPut } from "./rdv.ts";
-import type { ExpiryRow, ForkRow, IdleRow, LeaseRow, MeshStore, QueueItem, RoomRow, SessionRow } from "./store.ts";
+import type { ExpiryRow, ForkRow, IdleRow, JoinRow, LeaseRow, MeshStore, QueueItem, RoomRow, SessionRow } from "./store.ts";
 
 /** One client connection, as the host's transport presents it. */
 export type Conn = {
@@ -353,8 +353,9 @@ export class MeshRelay {
     this.store.pruneJtis(now);
     this.store.pruneIdle(now);
     for (const inv of this.store.expiredInvites(now)) {
-      this.store.deleteInvite(inv.id);
+      // The join first: a relay that stops between the two leaves no join without its invite.
       this.store.deleteJoin(inv.id);
+      this.store.deleteInvite(inv.id);
     }
 
     // Leases first: one that ended within this sweep goes to a waiter whose wait was still running
@@ -568,7 +569,7 @@ export class MeshRelay {
     if (device.role === "admin") {
       // Not for a device the roster lists or revoked: what it asked for is decided.
       const known = new Set([...roster.devices.map((d) => d.id), ...roster.revoked]);
-      for (const j of this.store.joins()) if (j.exp > now && !known.has(j.device)) conn.send(`{"t":"join.request","join":${j.body}}`);
+      for (const j of this.openJoins(now)) if (!known.has(j.device)) conn.send(`{"t":"join.request","join":${j.body}}`);
     }
     this.pushPeer(row);
     this.sendHeld(conn, row.sid, now);
@@ -1158,6 +1159,15 @@ export class MeshRelay {
     this.afterRoster(prev, next, now);
   }
 
+  /**
+   * The joins an admin can still answer, oldest first. One that expired and waits for the sweep
+   * counts as swept, and one whose invite is gone or used (a relay that stopped between two
+   * deletes) counts for nothing.
+   */
+  private openJoins(now: number): JoinRow[] {
+    return this.store.joins().filter((j) => j.exp > now && this.store.getInvite(j.invite)?.joiner === null);
+  }
+
   private afterRoster(prev: Roster, next: Roster, now: number): void {
     const push = JSON.stringify({ t: "roster", chain: [next], more: false });
     for (const c of this.authedConns()) c.send(push);
@@ -1167,8 +1177,7 @@ export class MeshRelay {
       if (known.has(d.id)) continue;
       // A refused join stays stored until its invite expires, so a device that asked again has more
       // than one: the newest is the one admitted, and each connection still waiting gets the answer.
-      // One that expired and waits for the sweep counts as swept.
-      const asked = this.store.joins().filter((j) => j.device === d.id && j.exp > now);
+      const asked = this.openJoins(now).filter((j) => j.device === d.id);
       const newest = asked.at(-1);
       if (newest === undefined) continue;
       this.store.putInvite({ ...this.store.getInvite(newest.invite)!, joiner: d.id });
@@ -1206,8 +1215,9 @@ export class MeshRelay {
     this.blobUsed = undefined;
     this.store.deleteCiRules(device);
     for (const inv of this.store.invitesBy(device)) {
-      this.store.deleteInvite(inv.id);
+      // The join first: a relay that stops between the two leaves no join without its invite.
       this.store.deleteJoin(inv.id);
+      this.store.deleteInvite(inv.id);
     }
     this.host.log("revoked", { device, sessions: sessions.length });
   }

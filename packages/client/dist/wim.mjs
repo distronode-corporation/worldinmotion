@@ -109003,18 +109003,11 @@ var PendingJoins = class {
   path(invite2, device) {
     return join15(this.files.joinsDir, `${invite2}.${device}.json`);
   }
-  /**
-   * Keeps a screened request. True when it was not kept before. The relay hands every admin session
-   * the same requests again, so `at` stays what it was for one kept already (the same nonce), and a
-   * new one, or a join sent again, comes after all the others whatever the clock says.
-   */
+  /** Keeps a screened request. True when it was not kept before. */
   async save(body2, exp, now) {
     const path2 = this.path(body2.invite, body2.device.id);
-    const files = await this.entries();
-    const kept = files.find((e6) => join15(this.files.joinsDir, e6.name) === path2)?.file;
-    const at = kept?.body.nonce === body2.nonce ? kept.at : Math.max(now, ...files.map((e6) => e6.file.at + 1));
-    const fresh = kept === void 0;
-    await writeJson(path2, { v: 1, at, exp, body: body2 }, this.env);
+    const fresh = await readJson(path2).catch(() => void 0) === void 0;
+    await writeJson(path2, { v: 1, at: now, exp, body: body2 }, this.env);
     const names3 = (await this.entries()).sort((x2, y) => x2.file.at - y.file.at).map((e6) => e6.name);
     for (const name of names3.slice(0, Math.max(0, names3.length - PENDING_MAX))) await tryRemove(join15(this.files.joinsDir, name), this.env);
     return fresh;
@@ -143543,10 +143536,14 @@ async function decideJoin(session, body2, confirm, now) {
   const { record: record2, device, sas } = screened;
   const own2 = ownInvite(record2);
   if (!record2.auto && !await confirm({ name: device.name, id: device.id, sas, own: own2 })) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
+  const pending2 = new PendingJoins(session.mesh, session.files.env);
+  const others = (await pending2.list(session.roster, invites, now())).filter((p4) => p4.id === device.id && p4.invite !== record2.id);
   await publishRoster(session, (current) => nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now()));
-  await invites.markUsed(record2.id);
-  await new PendingJoins(session.mesh, session.files.env).remove(record2.id);
-  if (!own2) return { outcome: "admitted", name: device.name };
+  for (const id3 of [record2.id, ...others.map((p4) => p4.invite)]) {
+    await invites.markUsed(id3);
+    await pending2.remove(id3);
+  }
+  if (!own2 || !others.every((p4) => p4.own)) return { outcome: "admitted", name: device.name, ...own2 || others.some((p4) => p4.own) ? { withheld: true } : {} };
   await setDevicePolicy(session.mesh, device.id, "deliver");
   session.config = await session.mesh.loadConfig();
   return { outcome: "admitted", name: device.name, trusted: true };
@@ -143555,7 +143552,7 @@ async function admitPending(session, name, typed, now) {
   const invites = new Invites(session.mesh, session.files.env, now);
   const waiting3 = (await new PendingJoins(session.mesh, session.files.env).list(session.roster, invites, now())).filter((p4) => p4.name === name);
   if (waiting3.length === 0) throw new ClientError(`no device named ${name} is waiting to join`, "not_found");
-  const match2 = waiting3.filter((p4) => sameCode(typed, sasFor(p4.body.device))).at(-1);
+  const match2 = waiting3.find((p4) => sameCode(typed, sasFor(p4.body.device)));
   if (match2 === void 0) {
     throw new ClientError(
       `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,
@@ -161042,8 +161039,8 @@ var MeshRelay = class {
     this.store.pruneJtis(now);
     this.store.pruneIdle(now);
     for (const inv of this.store.expiredInvites(now)) {
-      this.store.deleteInvite(inv.id);
       this.store.deleteJoin(inv.id);
+      this.store.deleteInvite(inv.id);
     }
     for (const l4 of this.store.expiredLeases(now)) this.free(l4, "expired", now);
     for (const w of this.store.expiredWaiters(now)) {
@@ -161227,7 +161224,7 @@ var MeshRelay = class {
     for (const item of queued) conn.send(item.kind === "ci" ? ciDeliverText(item.cur, item.msg) : deliverText(item.cur, item.msg));
     if (device.role === "admin") {
       const known = /* @__PURE__ */ new Set([...roster.devices.map((d6) => d6.id), ...roster.revoked]);
-      for (const j5 of this.store.joins()) if (j5.exp > now && !known.has(j5.device)) conn.send(`{"t":"join.request","join":${j5.body}}`);
+      for (const j5 of this.openJoins(now)) if (!known.has(j5.device)) conn.send(`{"t":"join.request","join":${j5.body}}`);
     }
     this.pushPeer(row2);
     this.sendHeld(conn, row2.sid, now);
@@ -161733,13 +161730,21 @@ var MeshRelay = class {
     this.cached = next;
     this.afterRoster(prev, next, now);
   }
+  /**
+   * The joins an admin can still answer, oldest first. One that expired and waits for the sweep
+   * counts as swept, and one whose invite is gone or used (a relay that stopped between two
+   * deletes) counts for nothing.
+   */
+  openJoins(now) {
+    return this.store.joins().filter((j5) => j5.exp > now && this.store.getInvite(j5.invite)?.joiner === null);
+  }
   afterRoster(prev, next, now) {
     const push = JSON.stringify({ t: "roster", chain: [next], more: false });
     for (const c5 of this.authedConns()) c5.send(push);
     const known = new Set(prev.devices.map((d6) => d6.id));
     for (const d6 of next.devices) {
       if (known.has(d6.id)) continue;
-      const asked = this.store.joins().filter((j5) => j5.device === d6.id && j5.exp > now);
+      const asked = this.openJoins(now).filter((j5) => j5.device === d6.id);
       const newest = asked.at(-1);
       if (newest === void 0) continue;
       this.store.putInvite({ ...this.store.getInvite(newest.invite), joiner: d6.id });
@@ -161774,8 +161779,8 @@ var MeshRelay = class {
     this.blobUsed = void 0;
     this.store.deleteCiRules(device);
     for (const inv of this.store.invitesBy(device)) {
-      this.store.deleteInvite(inv.id);
       this.store.deleteJoin(inv.id);
+      this.store.deleteInvite(inv.id);
     }
     this.host.log("revoked", { device, sessions: sessions.length });
   }
@@ -165337,6 +165342,7 @@ async function invite(ctx) {
   let offering;
   try {
     const joins = [];
+    let otherSaid = false;
     let wake;
     s3.on("join", (body2) => {
       joins.push(body2);
@@ -165376,6 +165382,14 @@ async function invite(ctx) {
     if (made.shortRefused !== void 0) ctx.io.out(`This is the full code: no short code, because ${made.shortRefused}.`);
     ctx.io.out(OLDER_CANNOT_JOIN);
     ctx.io.out(`It expires at ${until}. Waiting for the device to join (Ctrl-C to stop)...`);
+    const tellOthers = async () => {
+      if (otherSaid) return;
+      await s3.settled();
+      const kept = await new PendingJoins(s3.mesh, ctx.fsEnv).list(s3.roster, new Invites(s3.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
+      otherSaid = kept.some((p4) => p4.invite !== made.inviteId);
+      if (otherSaid) ctx.io.out("Another device waits to join with another invite. `wim devices pending` shows it.");
+    };
+    await tellOthers();
     for (; ; ) {
       if (ctx.io.signal.aborted || ctx.io.now() >= made.exp) {
         ctx.io.err(
@@ -165403,7 +165417,10 @@ async function invite(ctx) {
         continue;
       }
       const request2 = body2;
-      if (request2.invite !== made.inviteId) continue;
+      if (request2.invite !== made.inviteId) {
+        await tellOthers();
+        continue;
+      }
       const decision = await decideJoin(s3, request2, (p4) => typedCode(ctx, p4), ctx.io.now);
       if (decision.outcome === "admitted") {
         ctx.io.out(`Admitted ${decision.name}.`);
@@ -165434,6 +165451,7 @@ function trustedLine(name) {
 }
 function admittedTrust(decision) {
   const name = decision.name;
+  if (decision.withheld === true) return `${name} is not trusted, because it also asked with an invite that was not for one of your own devices. If it is your own: wim devices trust ${name}`;
   return decision.trusted === true ? trustedLine(name) : `Messages from ${name} are held for your approval. If it is your own: wim devices trust ${name}`;
 }
 async function askJoinTrust(ctx, files, roster, me, issuer) {
