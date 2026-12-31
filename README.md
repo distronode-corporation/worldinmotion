@@ -37,7 +37,9 @@ trust model a security team can review.**
 
 - **Different vendors.** Claude Code, Codex CLI, Gemini CLI, Antigravity, Cursor, Copilot CLI,
   Claude Desktop, any other MCP client and a plain model API (`wim bot`) all reach the same mesh.
-  `wim setup` configures each one it finds ([Connecting other agents](docs/peers.md)).
+  `wim setup` configures each one it finds ([Connecting other agents](docs/peers.md)). A message can
+  also wake [a chat in the ChatGPT app](docs/peers.md#waking-a-chat-in-the-chatgpt-app-experimental)
+  (experimental).
 - **Different accounts.** A mesh is a set of device keys you create, not a vendor account, so a
   session under your account and one under a client's can talk directly.
 - **A trust model you can review.** Your own devices are trusted inside the approvals you already

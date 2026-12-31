@@ -20,8 +20,12 @@ import { dirname } from "node:path";
 /** `stopped`: the program was ended (its time ran out, or it was aborted), not answered. */
 export type RunResult = { code: number | null; stdout: string; stderr: string; stopped?: boolean };
 
-/** How long a program may run, and what ends it early; either ends it (`stopped` in the result). */
-export type RunOptions = { timeoutMs?: number; signal?: AbortSignal };
+/**
+ * How long a program may run, and what ends it early; either ends it (`stopped` in the result).
+ * `killMs`: how long after that it may take to go. Then it is killed, and the call returns with no
+ * exit code, also when something it started still holds its output open.
+ */
+export type RunOptions = { timeoutMs?: number; signal?: AbortSignal; killMs?: number };
 
 /** Runs a program without a shell, `input` on its stdin; rejects when it cannot start (ENOENT: not installed). */
 export type Run = (cmd: string, args: readonly string[], input?: string, options?: RunOptions) => Promise<RunResult>;
@@ -89,15 +93,24 @@ export function runProgram(cmd: string, args: readonly string[], input = "", opt
     let stdout = "";
     let stderr = "";
     let stopped = false;
+    let force: NodeJS.Timeout | undefined;
     const stop = (): void => {
       stopped = true;
       child.kill();
+      if (options.killMs === undefined) return;
+      force ??= setTimeout(() => {
+        child.kill("SIGKILL");
+        for (const pipe of [child.stdin!, child.stdout!, child.stderr!]) pipe.destroy();
+        done();
+        resolve({ code: null, stdout, stderr, stopped });
+      }, options.killMs);
     };
     const timer = options.timeoutMs === undefined ? undefined : setTimeout(stop, options.timeoutMs);
     options.signal?.addEventListener("abort", stop, { once: true });
     if (options.signal?.aborted === true) stop();
     const done = (): void => {
       clearTimeout(timer);
+      clearTimeout(force);
       options.signal?.removeEventListener("abort", stop);
     };
     child.once("error", (error) => {

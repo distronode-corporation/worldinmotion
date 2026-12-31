@@ -13,6 +13,16 @@ body line with a bracket.
 
 ## [Unreleased]
 
+### Added
+
+- **`wim codex desktop-wake` wakes a chat in the ChatGPT desktop app, on macOS and Linux
+  (experimental).** You choose one chat by its id. When a message from a device you trust waits, wim
+  queues one fixed notice for that chat with the app's own `codex queue` and opens its wake link. The
+  notice says how many messages wait and how to read them, never what they say. It is off until you
+  start it, needs ChatGPT 26.1218 or newer and does nothing while the app is closed. `wim codex
+  desktop-wake unit` prints a launchd agent or a systemd user service
+  ([docs/peers.md](docs/peers.md#waking-a-chat-in-the-chatgpt-app-experimental)).
+
 ## [2.3.0] - 2026-12-26
 
 ### Added
