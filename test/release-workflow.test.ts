@@ -2,9 +2,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 // What release.yml and ci.yml promise about themselves, read from the files: neither runs the
 // release path before a tag does, so a job added without these would be found only then.
@@ -56,48 +59,113 @@ describe("release.yml", () => {
     expect(guard).toContain("if grep -q '[^[:space:]]' release-notes.md; then");
   });
 
-  it("publishes only client bytes bound to the immutable tagged blob", () => {
-    const client = release.get("client")!;
-    const verify = release.get("verify-client")!;
-    expect(client).toMatch(/name: built-client\n {10}path: staging\/wim\.mjs/);
-    expect(verify).toMatch(/^ {4}needs: \[client\]$/m);
-    expect(verify).not.toMatch(/setup-node@|\bnpm\b|node_modules/);
-    expect(verify).toContain("name: built-client");
-    expect(verify).toContain('chmod -R a-w "$GITHUB_WORKSPACE"');
-    expect(verify).toContain('git show "$GITHUB_SHA:packages/client/dist/wim.mjs" > "$expected"');
-    expect(verify).toContain('cmp "$expected" "$built/wim.mjs"');
-    expect(verify).toContain('git diff --exit-code "$GITHUB_SHA" -- .');
-    expect(verify).toContain('git diff --cached --exit-code "$GITHUB_SHA" -- .');
-    expect(verify).toContain("sha256sum wim.mjs > SHA256SUMS");
-    expect(verify).toMatch(/name: client\n {10}path: \$\{\{ runner\.temp \}\}\/built-client\//);
-    for (const id of ["draft", "npm", "notify-github", "notify-gitlab"]) {
-      expect(release.get(id)).toMatch(/^ {4}needs: \[[^\]]*verify-client[^\]]*\]$/m);
-      expect(release.get(id)).toContain("name: client");
+  it("accepts the client and the .vsix in jobs that run no package code, and hands on their digests", () => {
+    expect(release.get("client")).toMatch(/name: built-client\n {10}path: staging\/wim\.mjs/);
+    expect(jobs(read("ci.yml")).get("vscode-extension")).toMatch(/name: built-vsix\n {10}path: packages\/vscode\/\*\.vsix/);
+    for (const [id, built] of [["verify-client", "built-client"], ["verify-vsix", "built-vsix"]] as const) {
+      const verify = release.get(id)!;
+      expect(verify).not.toMatch(/setup-node@|\b(npm|npx|node)\b|\.github\/scripts/);
+      expect(verify).toContain(`name: ${built}\n`);
+      expect(verify).toContain("sha256: ${{ steps.bind.outputs.sha256 }}");
     }
   });
 
-  it("publishes only a VSIX whose client matches the immutable tagged blob", () => {
-    const extension = jobs(read("ci.yml")).get("vscode-extension")!;
-    const verify = release.get("verify-vsix")!;
-    expect(extension).toMatch(/name: built-vsix\n {10}path: packages\/vscode\/\*\.vsix/);
-    expect(extension).toContain('git show "$GITHUB_SHA:packages/client/dist/wim.mjs" > "$expected"');
-    expect(extension).toContain('cmp "$expected" packages/client/dist/wim.mjs');
-    expect(verify).toMatch(/^ {4}needs: \[guard, test\]$/m);
-    expect(verify).not.toMatch(/setup-node@|\bnpm\b|node_modules/);
-    expect(verify).toContain("name: built-vsix");
-    expect(verify).toContain('chmod -R a-w "$GITHUB_WORKSPACE"');
-    expect(verify).toContain('git show "$GITHUB_SHA:packages/client/dist/wim.mjs" > "$expected"');
-    expect(verify).toContain('python3 -I -S - "$vsix" "$embedded" "$expected"');
-    expect(verify).toContain('def install_path(name: str) -> str | None:');
-    expect(verify).toContain('if aliases != [wanted]:');
-    expect(verify).toContain("copyfileobj(source, destination)");
-    expect(verify).toContain('cmp "$expected" "$embedded"');
-    expect(verify).toContain('git diff --exit-code "$GITHUB_SHA" -- .');
-    expect(verify).toContain('git diff --cached --exit-code "$GITHUB_SHA" -- .');
-    expect(verify).toMatch(/name: vsix\n {10}path: \$\{\{ runner\.temp \}\}\/built-vsix\/\*\.vsix/);
-    expect(release.get("draft")).toMatch(/^ {4}needs: \[guard, verify-client, verify-vsix\]$/m);
-    expect(release.get("marketplace")).toMatch(/^ {4}needs: \[guard, verify-vsix, publish\]$/m);
-    for (const id of ["marketplace", "openvsx"]) expect(release.get(id)).toContain("name: vsix");
+  it("checks the accepted digest in every job that downloads the client or the .vsix", () => {
+    const takes = (name: string) => [...release].filter(([, job]) => new RegExp(`download-artifact@.*\\n {8}with:\\n {10}name: ${name}\\n`).test(job)).map(([id]) => id);
+    const needs = (id: string, on: string) => expect(release.get(id)).toMatch(new RegExp(`^ {4}needs: \\[[^\\]]*\\b${on}\\b[^\\]]*\\]$`, "m"));
+    expect(takes("client")).toEqual(["draft", "npm", "notify-github", "notify-gitlab"]);
+    for (const id of takes("client")) {
+      needs(id, "verify-client");
+      expect(release.get(id)).toContain("CLIENT_SHA256: ${{ needs.verify-client.outputs.sha256 }}");
+      expect(release.get(id)).toContain('diff <(echo "$CLIENT_SHA256  wim.mjs") assets/SHA256SUMS\n          (cd assets && sha256sum -c SHA256SUMS)');
+    }
+    expect(takes("vsix")).toEqual(["marketplace", "openvsx"]);
+    for (const id of takes("vsix")) {
+      needs(id, "verify-vsix");
+      expect(release.get(id)).toContain("VSIX_SHA256: ${{ needs.verify-vsix.outputs.sha256 }}");
+      expect(release.get(id)).toContain('echo "$VSIX_SHA256  vsix/$expected" | sha256sum -c -');
+    }
+    // The draft waits for both, so a refused .vsix stops the release, not only the extension.
+    needs("draft", "verify-vsix");
+    expect(release.get("draft")).toContain('echo "$NOTES_SHA256  notes/release-notes.md" | sha256sum -c -');
+    // Only the verifiers read what the build jobs stored.
+    expect(takes("built-client")).toEqual(["verify-client"]);
+    expect(takes("built-vsix")).toEqual(["verify-vsix"]);
+  });
+
+  // The steps themselves, run as the runner does. They are written for the Linux runner (GNU find).
+  describe.runIf(process.platform === "linux")("the steps that accept a build", () => {
+    const dirs: string[] = [];
+    afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+    const TAGGED = "// the tagged client\n";
+
+    /** A repository whose HEAD commits the bundle, and the runner's temp directory beside it. */
+    function runner() {
+      const dir = mkdtempSync(join(process.env["WIM_TEST_TMP"] ?? tmpdir(), "wim-release-"));
+      dirs.push(dir);
+      const repo = join(dir, "repo");
+      const temp = join(dir, "temp");
+      mkdirSync(join(repo, "packages/client/dist"), { recursive: true });
+      writeFileSync(join(repo, "packages/client/dist/wim.mjs"), TAGGED);
+      const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: repo, encoding: "utf8" });
+      git("init", "-q");
+      git("add", ".");
+      git("commit", "-q", "-m", "tagged");
+      const env = { PATH: process.env["PATH"], RUNNER_TEMP: temp, GITHUB_SHA: git("rev-parse", "HEAD").trim(), GITHUB_OUTPUT: join(dir, "output"), VERSION: "9.9.9" };
+      /** Runs the `bind` step of a job; its digest output, or undefined when it refuses. */
+      const bind = (job: string): string | undefined => {
+        const lines = release.get(job)!.split("\n");
+        const from = lines.indexOf("        run: |", lines.indexOf("        id: bind")) + 1;
+        const end = lines.findIndex((l, i) => i > from && l !== "" && !l.startsWith("          "));
+        const script = lines.slice(from, end).map((l) => l.slice(10)).join("\n");
+        writeFileSync(env.GITHUB_OUTPUT, "");
+        if (spawnSync("bash", ["-e", "-c", script], { cwd: repo, env }).status !== 0) return undefined;
+        return /^sha256=([0-9a-f]{64})$/m.exec(readFileSync(env.GITHUB_OUTPUT, "utf8"))![1];
+      };
+      return { temp, bind };
+    }
+    const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+
+    it.each<[string, Record<string, string>, boolean]>([
+      ["the tagged bundle", { "wim.mjs": TAGGED }, true],
+      ["another bundle", { "wim.mjs": `${TAGGED}//` }, false],
+      ["a file beside it", { "wim.mjs": TAGGED, extra: "" }, false],
+      ["no bundle", {}, false],
+    ])("verify-client: %s", (_, files, accepted) => {
+      const { temp, bind } = runner();
+      mkdirSync(join(temp, "built-client"), { recursive: true });
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(temp, "built-client", name), text);
+      expect(bind("verify-client")).toBe(accepted ? sha256(TAGGED) : undefined);
+      if (accepted) expect(readFileSync(join(temp, "built-client/SHA256SUMS"), "utf8")).toBe(`${sha256(TAGGED)}  wim.mjs\n`);
+    });
+
+    const CLIENT = "extension/dist/wim.mjs";
+    it.each<[string, [string, string][], boolean]>([
+      ["the tagged client", [["extension/package.json", "{}"], [CLIENT, TAGGED]], true],
+      ["another client", [[CLIENT, TAGGED.toUpperCase()]], false],
+      ["a longer client", [[CLIENT, `${TAGGED}//`]], false],
+      ["no client", [["extension/package.json", "{}"]], false],
+      ["the client twice", [[CLIENT, TAGGED], [CLIENT, TAGGED]], false],
+      ...["extension/dist/WIM.mjs", "extension\\dist\\wim.mjs", "extension/./dist//wim.mjs", "extension/x/../dist/wim.mjs", "extension/dist/wim.mjs. "].map(
+        (alias): [string, [string, string][], boolean] => [`a second spelling of it, ${JSON.stringify(alias)}`, [[CLIENT, TAGGED], [alias, "other"]], false],
+      ),
+    ])("verify-vsix: %s", (_, entries, accepted) => {
+      const { temp, bind } = runner();
+      const vsix = join(temp, "built-vsix/worldinmotion-9.9.9.vsix");
+      mkdirSync(join(temp, "built-vsix"), { recursive: true });
+      const zip = "import json,sys,warnings,zipfile\nwarnings.simplefilter('ignore')\nz=zipfile.ZipFile(sys.argv[1],'w')\nfor n,t in json.loads(sys.argv[2]): z.writestr(n,t)\nz.close()";
+      execFileSync("python3", ["-I", "-c", zip, vsix, JSON.stringify(entries)]);
+      expect(bind("verify-vsix")).toBe(accepted ? sha256(readFileSync(vsix)) : undefined);
+    });
+
+    it("verify-vsix: refuses an archive of another version, or a second one", () => {
+      const { temp, bind } = runner();
+      mkdirSync(join(temp, "built-vsix"), { recursive: true });
+      writeFileSync(join(temp, "built-vsix/worldinmotion-9.9.8.vsix"), "");
+      expect(bind("verify-vsix")).toBeUndefined();
+      writeFileSync(join(temp, "built-vsix/worldinmotion-9.9.9.vsix"), "");
+      expect(bind("verify-vsix")).toBeUndefined();
+    });
   });
 
   it("holds every publish behind the release approval, and nothing but the draft before it", () => {
