@@ -104,7 +104,7 @@ it("introduces AI before verification and refuses speech, early star, unknown us
   const f = fixture({ direction: "outbound", incident: "a" });
   f.prompt("acknowledge this incident");
   f.key("*12#");
-  expect(f.text()).toContain("A I alert");
+  expect(f.text()).toContain("Night Watch alert. I'm an artificial intelligence assistant.");
   expect(f.text()).not.toContain("Checkout");
   expect(f.model).not.toHaveBeenCalled();
   f.clock.t += 91000;
@@ -139,6 +139,7 @@ it("selects the same incident even if ordering changes, handles disappearance an
 
 it("answers short follow-ups and reports uncertainty without repeating stale results", async () => {
   const f = fixture();
+  expect(f.text()).toContain("This is Night Watch. I'm an artificial intelligence assistant.");
   await f.login();
   expect(f.text()).toContain("Critical");
   f.key("#");
@@ -146,7 +147,7 @@ it("answers short follow-ups and reports uncertainty without repeating stale res
   f.key("7");
   for (const [intent, speech, answer] of [
     ["short", "shorter", "Checkout alert, active."], ["result", "result", "still checking"],
-    ["agents", "list agents", "North"], ["help", "help", "Press star"], ["status", " ", "Press star"],
+    ["agents", "list agents", "investigate on North."], ["help", "help", "Press star"], ["status", " ", "Press star"],
     ["change", "what changed", "recent release"], ["impact", "who is affected", "out of date"],
     ["goodbye", "bye", "Goodbye."],
   ] as const) {
@@ -209,7 +210,33 @@ it("checks a single exact agent, clarifying ambiguous targets and reporting queu
     await f.flush();
   }
   expect(f.tools.investigate).toHaveBeenCalledTimes(1);
-  expect(f.text()).toMatch(/offline.*Available agents.*queued.*cannot confirm/);
+  expect(f.text()).toMatch(/offline.*share a name.*queued.*cannot confirm/);
+});
+
+it("offers only distinct spoken names and never acts on noise or a corrected command", async () => {
+  const f = fixture();
+  await f.login();
+  f.out.length = 0;
+  f.tools.peers.mockReturnValue([north, { ...north, id: "q" }, { id: "s", name: "south" }]);
+  f.model.mockResolvedValue("investigate");
+  f.prompt("investigate on north");
+  await f.flush();
+  expect(f.text()).toContain("Available agents. South. For example, say, investigate on South.");
+  expect(f.text()).not.toContain("North");
+  expect(f.tools.investigate).not.toHaveBeenCalled();
+  f.model.mockResolvedValue("ack");
+  for (const phrase of ["[noise]", "  ", "do not acknowledge this alert", "acknowledge this alert, wait, cancel"]) {
+    f.prompt(phrase);
+    await f.flush();
+  }
+  f.prompt("acknowledge this alert");
+  f.prompt("no, wait");
+  await f.flush();
+  expect(f.tools.ack).not.toHaveBeenCalled();
+  f.key("*");
+  await f.flush();
+  expect(f.tools.ack).toHaveBeenCalledOnce();
+  expect(f.text()).toContain("Retries stopped");
 });
 
 it("shares a single in-flight commit across repeated keys, speech and hang-up", async () => {

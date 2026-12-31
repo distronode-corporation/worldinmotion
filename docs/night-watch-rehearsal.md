@@ -89,6 +89,24 @@ normal relay and loop protections enabled. An unavailable check must be reported
 as missing, never as a healthy service. Use the bounded scenario and reset
 between judges.
 
+### Synthetic speech check
+
+The first rehearsal used an offline US English voice. It read the standalone
+letter A in the introduction as an article. Both greetings now say “artificial
+intelligence” in full. The agent menu gives a complete command using a unique
+name, for example “investigate on North”.
+
+For a timing check, render both greetings, the checkout summary, the impact,
+agent list, task, decision and return-call exchanges, and goodbye. Use eSpeak NG
+1.52.0, en-us at 155 words per minute. Filter at 300 and 3400 Hz, resample to
+8 kHz mono and round-trip through G.711 μ-law. Fifteen synthetic utterances
+including caller questions took about 61 seconds, with each greeting under
+nine seconds. Allow separate time for dialing, private verification, pauses
+and tool waits. A local fixed-phrase recognizer missed some turns, including
+the spoken acknowledgment. Confirm intelligibility with people on the actual
+route, and always try the star key after verification. Never send test audio
+to the live decision path.
+
 ## Attended handset checklist
 
 1. Confirm a dedicated demo account route, signed webhook, verified TLS origin,
@@ -96,7 +114,7 @@ between judges.
    Check consent for any recording. Keep private access details out of the video.
 2. Confirm English (US) and the configured ConversationRelay default voice on a
    real phone. Note the actual voice and provider for the frozen build. Listen
-   for distinct “A I”, “U T C”, “North”, “South” and severity. Try background
+   for a clear AI disclosure, “U T C”, “North”, “South” and severity. Try background
    noise, silence and a quick correction. Repeat, shorter summary and pound should
    recover a missed turn. A misunderstood key must leave the page active.
 3. First try a wrong code and an early star. Neither should reveal the incident.

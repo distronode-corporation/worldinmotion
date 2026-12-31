@@ -13,6 +13,7 @@ import { voiceHost, type VoiceHostOptions } from "@worldinmotion/nightwatch/voic
 import type { Model } from "@worldinmotion/nightwatch/voice/model";
 import type { Output, Relay } from "@worldinmotion/nightwatch/voice/relay";
 import { exampleConfig, judgeDemo, unavailable } from "../src/voice-demo.ts";
+import { rehearsal } from "../src/voice-rehearsal.ts";
 import { demoMesh } from "../src/voice-mesh.ts";
 import { scratch, until } from "./helpers.ts";
 
@@ -224,5 +225,75 @@ it("serves the actual judge endpoint on loopback and permits no outbound traffic
     await expect(unavailable()).rejects.toThrow("cannot send");
   } finally {
     await demo.close();
+  }
+}, 30000);
+
+it("restricts the attended rehearsal to one explicit mock dial and a verified callback", async () => {
+  const f = await fixture();
+  let code = "";
+  const log = vi.fn();
+  const opts = {
+    origin, account, authToken, number, destination: to, limits, db: database(), deliver: (value: string) => { code = value; },
+    enabled: f.enabled, metric: f.metric, model, log,
+    carrier: {
+      startVoice: f.dialer.startVoice, readVoice: vi.fn(async () => ({ status: "in-progress", acknowledged: false })),
+      endCall: vi.fn(async () => undefined),
+    },
+  };
+  for (const destination of [number, "invalid"]) await expect(rehearsal({ ...opts, destination })).rejects.toThrow("destination");
+  const run = await rehearsal(opts);
+  try {
+    await expect(run.begin()).rejects.toThrow("unavailable");
+    run.server.listen(0, "127.0.0.1");
+    await once(run.server, "listening");
+    f.enabled.mockReturnValueOnce(false);
+    await expect(run.begin()).rejects.toThrow("unavailable");
+    const addr = "127.0.0.1:" + (run.server.address() as AddressInfo).port;
+    async function phone(sid: string, inbound: boolean) {
+      const { signature, body, setup } = signed(sid, inbound);
+      const result = await fetch("http://" + addr + "/voice", {
+        method: "POST", body, headers: { "x-twilio-signature": signature, "content-type": "application/x-www-form-urlencoded" },
+      });
+      const path = (await result.text()).match(/\/relay\/[a-f0-9-]+/)![0];
+      const socket = new WebSocket("ws://" + addr + path, { headers: { "x-twilio-signature": sign(origin + path) } });
+      await once(socket, "open");
+      code = "";
+      let answer = "";
+      socket.on("message", (event) => { answer += JSON.parse(event.toString()).token ?? ""; });
+      socket.send(JSON.stringify(setup));
+      return { socket, answer: () => answer };
+    }
+    const early = await phone("CA" + "3".repeat(32), true);
+    await until(() => early.socket.readyState === WebSocket.CLOSED);
+    const end = run.begin();
+    await until(() => opts.carrier.startVoice.mock.calls.length === 1);
+    const first = await phone(call, false);
+    await until(() => code.length === 8);
+    for (const digit of code + "*") first.socket.send(JSON.stringify({ type: "dtmf", digit }));
+    await until(() => first.answer().includes("Retries stopped"), 5000);
+    first.socket.close();
+    await end;
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("Watcher confirmed"));
+    await expect(run.begin()).rejects.toThrow("unavailable");
+    expect(opts.carrier.startVoice).toHaveBeenCalledOnce();
+    expect(opts.carrier.endCall).toHaveBeenCalledOnce();
+    const back = await phone("CA" + "4".repeat(32), true);
+    await until(() => code.length === 8);
+    for (const digit of code) back.socket.send(JSON.stringify({ type: "dtmf", digit }));
+    await until(() => back.answer().includes("acknowledged"));
+    back.socket.close();
+  } finally {
+    await run.close();
+  }
+  const capped = await rehearsal({ ...opts, limits: { ...limits, dailyCents: 1 } });
+  try {
+    capped.server.listen(0, "127.0.0.1");
+    await once(capped.server, "listening");
+    await capped.begin();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("suppressed"));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("No verified"));
+    expect(opts.carrier.startVoice).toHaveBeenCalledOnce();
+  } finally {
+    await capped.close();
   }
 }, 30000);

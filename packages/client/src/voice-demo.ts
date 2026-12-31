@@ -17,7 +17,7 @@ import { demoMesh } from "./voice-mesh.ts";
 export async function unavailable(): Promise<never> {
   throw new Error("The demo cannot send calls or messages");
 }
-const noPhone: PhoneProvider = {
+export const noPhone: PhoneProvider = {
   name: "demo", createCall: unavailable, endCall: unavailable, readCall: unavailable, sendSms: unavailable, ownedNumber: unavailable,
 };
 export const exampleConfig = () => parseConfig(JSON.stringify({
@@ -30,7 +30,7 @@ export const exampleConfig = () => parseConfig(JSON.stringify({
   rules: [{ match: ['severity="critical"'], class: "wake" }],
 }));
 
-type DemoOptions = Pick<VoiceHostOptions, "db" | "origin" | "account" | "authToken" | "number" | "limits" | "enabled" | "model" | "metric"> & {
+export type DemoOptions = Pick<VoiceHostOptions, "db" | "origin" | "account" | "authToken" | "number" | "limits" | "enabled" | "model" | "metric"> & {
   // Only an independent trusted operator gets the single-use verification code.
   deliver: (pin: string) => void;
   log: (line: string) => void;

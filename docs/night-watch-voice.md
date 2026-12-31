@@ -56,8 +56,10 @@ restart or three-minute session expiry invalidates access.
 A caller can press a menu number, ask who is affected, request a shorter status, ask
 for agents or say “investigate on North”. To acknowledge, say “acknowledge this alert”
 or press star. Pound repeats, zero exits. An ambiguous agent needs a unique spoken
-name. Unsupported phrases and missing permissions leave paging alone. The fixed
-English prompts spell out UTC and AI. Check pronunciation over a real handset.
+name. The example command uses an available, uniquely named agent. If two devices
+share a name, neither can be selected by that name. Unsupported phrases and missing
+permissions leave paging alone. The English prompts say “artificial intelligence”
+in full and spell out UTC. Check pronunciation over a real handset.
 
 A local or explicitly approved regional chat-completions model sees a limited vocabulary
 from the current verified turn only. The host supplies endpoint, credentials and model
@@ -175,3 +177,33 @@ between the first call and callback. Remove the number's routing and proxy
 when retiring the demo. No number or public service is provisioned by this code.
 
 See the [rehearsal guide](night-watch-rehearsal.md) for the architecture, data flow, timing results, troubleshooting and handset checklist.
+
+## Optional operator rehearsal with an outbound call
+
+The no-cost journey test above is the default. The separate `--owner-rehearsal`
+mode can initiate **one paid call** and must be used only after the account
+owner approves the exact route, destination, budget and timing and the recipient
+consents. Never use the production sender or a customer number. No HTTP endpoint
+can initiate a dial. Do not enable REST credentials on the judge host.
+
+Use a separate attended POSIX instance with the same demo-only settings, an
+isolated spending directory and its own number. Supply the approved E.164
+`VOICE_REHEARSAL_TO`, restricted API key SID `VOICE_REHEARSAL_KEY_SID` and
+`VOICE_REHEARSAL_KEY_SECRET` through a private environment. The key needs
+Calls create, read and update on this demo account. Confirm the exact destination
+in the private configuration before starting. The REST key is separate from
+the webhook token. Keep terminal recording off.
+
+The operator selects `node examples/voice/serve.ts --owner-rehearsal`.
+Press Enter to cancel. Typing CALL, a space and the last four approved digits
+authorizes the single synthetic wake in this process. The watcher creates
+a checkout incident and dials only if the reservation succeeds. Deliver the
+code privately, verify the saved decision in the terminal and keep the
+listener running for a return call. A second paid attempt, conventional
+redial and SMS are disabled in this rehearsal. A suppressed fallback is
+reported locally. Exercise actual retry logic with mock providers.
+
+Ctrl-C stops the listener and cancels the watcher. Check the provider's call
+record before restarting after interruption or a network error. An ambiguous
+REST failure may still have reached the carrier. Use its account-level cutoff
+if necessary. Do not replay the command to see whether a phone rang.

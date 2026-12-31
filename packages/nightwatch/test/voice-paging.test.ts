@@ -140,7 +140,9 @@ it("preserves ordinary paging on budget and provider failures", async () => {
   const { ref } = await provider.createCall(request);
   http.mockRejectedValue(new Error("failure"));
   await expect(provider.readCall(ref)).rejects.toThrow("unavailable");
-  await provider.endCall(ref, "queued");
+  await provider.endCall(ref, "in-progress");
+  active.mockReturnValue([]);
+  await provider.endCall(ref, "in-progress");
   active.mockReturnValue(["c"]);
   db.exec("DROP TABLE calls");
   await provider.endCall(ref, "queued");
