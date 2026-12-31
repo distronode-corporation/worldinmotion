@@ -390,7 +390,7 @@ class Ctx {
     const device = await this.home.requireDevice();
     let id: string;
     try {
-      id = meshId ?? (await this.home.pickMesh(flag(this.args, "mesh") ?? this.env["WIM_MESH"]));
+      id = meshId ?? (await this.pickMesh());
     } catch (error) {
       // No mesh to use the device in: let go of its signer connection, which `wim mcp` would
       // otherwise open again on every retry.
@@ -398,6 +398,11 @@ class Ctx {
       throw error;
     }
     return { device, files: new MeshFiles(this.home.meshDir(id), this.fsEnv) };
+  }
+
+  /** The mesh `--mesh` or `WIM_MESH` names, or the only one. */
+  pickMesh(): Promise<string> {
+    return this.home.pickMesh(flag(this.args, "mesh") ?? this.env["WIM_MESH"]);
   }
 
   async notifier(): Promise<Notifier | undefined> {
@@ -699,9 +704,9 @@ export async function main(argv: readonly string[], env: Record<string, string |
           positional: rest,
           flags: args.flags,
           mesh: async () => {
-            const { device, files } = await ctx.mesh();
-            device.keyring.close();
-            return { files, device: device.name };
+            // Only files are read, so no key: the signer may be locked or not running (Home.deviceName).
+            const device = await ctx.home.deviceName();
+            return { files: new MeshFiles(ctx.home.meshDir(await ctx.pickMesh()), ctx.fsEnv), device };
           },
           fsEnv: ctx.fsEnv,
           homedir: io.homedir,

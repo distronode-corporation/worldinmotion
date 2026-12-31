@@ -110666,9 +110666,9 @@ var MeshSession = class _MeshSession extends EventEmitter {
   cardsOpened = Promise.resolve();
   /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
   learning = Promise.resolve();
-  /** Sends from seal to wire, one at a time, so frames leave in seq order (SPEC section 6). */
   /** Changes to the record of sent tasks (changeSentTasks). */
   sentTasksChanged = Promise.resolve();
+  /** Sends from seal to wire, one at a time, so frames leave in seq order (SPEC section 6). */
   sending = Promise.resolve();
   /** Spool writes, one at a time, so items are numbered and announced in order. */
   delivering = Promise.resolve();
@@ -144265,10 +144265,20 @@ var Home = class {
   }
   async requireDevice() {
     const device = await this.loadDevice();
-    if (device === void 0) {
-      throw new NotReadyYet(`this device is not set up (no device keys at ${this.devicePath}): run \`wim init\` first, with the same WIM_HOME and CLAUDE_CONFIG_DIR as the agent`);
-    }
+    if (device === void 0) throw this.notSetUp();
     return device;
+  }
+  notSetUp() {
+    return new NotReadyYet(`this device is not set up (no device keys at ${this.devicePath}): run \`wim init\` first, with the same WIM_HOME and CLAUDE_CONFIG_DIR as the agent`);
+  }
+  /**
+   * This device's name, for what only reads files (`wim board`): from the key file's public part, with
+   * no key used and no signer asked, so it is there while the signer is locked or not running.
+   */
+  async deviceName() {
+    const file2 = await this.readKeyFile();
+    if (file2 === void 0) throw this.notSetUp();
+    return "plain" in file2 ? file2.plain.name : file2.sealed.name;
   }
   /** Generates this device's keys. Refuses to replace an existing key file, also against a concurrent first run. */
   async createDevice(name) {
@@ -145641,8 +145651,9 @@ function parseSaid(raw) {
 var readWork = (files) => readJson(join22(files.dir, WORK_FILE)).then(parseWork, () => void 0);
 var readSaid = (files) => readJson(join22(files.dir, SAID_FILE)).then(parseSaid, () => void 0);
 var writeWork = (files, work, env4) => writeJson(join22(files.dir, WORK_FILE), compact(work), env4);
-function sessionOpened(files, now, env4) {
-  return writeWork(files, { v: 1, state: "unknown", why: void 0, doing: void 0, since: now, seen: now, turn: void 0, person: void 0, beats: void 0 }, env4);
+async function sessionOpened(files, now, env4) {
+  const before = await readWork(files);
+  await writeWork(files, { v: 1, state: "unknown", why: void 0, doing: void 0, since: now, seen: now, turn: before?.turn, person: before?.person, beats: void 0 }, env4);
 }
 async function turnBegan(files, now, env4, mesh) {
   const before = await readWork(files);
@@ -145886,7 +145897,7 @@ async function boardCommand(d6) {
     } else {
       const text2 = boardLines(rows, hidden, now, await readBoardSettings(d6.root), d6.columns()).join("\n");
       if (text2 !== last) {
-        d6.clear?.();
+        if (d6.flags.has("watch")) d6.clear?.();
         d6.out(text2);
       }
       last = text2;
@@ -165939,12 +165950,16 @@ var Ctx = class {
     const device = await this.home.requireDevice();
     let id3;
     try {
-      id3 = meshId ?? await this.home.pickMesh(flag2(this.args, "mesh") ?? this.env["WIM_MESH"]);
+      id3 = meshId ?? await this.pickMesh();
     } catch (error64) {
       device.keyring.close();
       throw error64;
     }
     return { device, files: new MeshFiles(this.home.meshDir(id3), this.fsEnv) };
+  }
+  /** The mesh `--mesh` or `WIM_MESH` names, or the only one. */
+  pickMesh() {
+    return this.home.pickMesh(flag2(this.args, "mesh") ?? this.env["WIM_MESH"]);
   }
   async notifier() {
     await this.home.usable();
@@ -166192,9 +166207,8 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
           positional: rest,
           flags: args.flags,
           mesh: async () => {
-            const { device, files } = await ctx.mesh();
-            device.keyring.close();
-            return { files, device: device.name };
+            const device = await ctx.home.deviceName();
+            return { files: new MeshFiles(ctx.home.meshDir(await ctx.pickMesh()), ctx.fsEnv), device };
           },
           fsEnv: ctx.fsEnv,
           homedir: io.homedir,

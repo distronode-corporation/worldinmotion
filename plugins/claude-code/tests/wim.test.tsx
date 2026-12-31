@@ -3174,6 +3174,54 @@ test('the board file follows the turn: working, a permission prompt, its answer,
   expect(JSON.stringify([...seen, end])).not.toMatch(/secret|hunter2|fix it|Bash/)
 })
 
+test("a permission prompt for one of the plugin's own tools is over with its answer, a yes, a no or a stop", async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on, { tools: { '_permit-done': () => json({ ok: true }) } })
+  const states: unknown[] = []
+  const look = (when: string) => states.push([when, workOf(w)!.state, workOf(w)!.why])
+  let answer: 'yes' | 'no' | 'stop' = 'yes'
+  // The engine's own order: it checks the call, asks, and runs the tool only after a yes.
+  on('tool.check', () => ({ decision: 'ask' }))
+  on('ui.render', () => ({ type: 'Text', props: {} }) as never)
+  on('classic.PermissionRequest', () => {
+    look('asked')
+    return { decision: answer === 'no' ? { behavior: 'deny', message: 'not now' } : { behavior: 'allow' } } as never
+  })
+  for (const name of ['send', 'board', 'ask']) {
+    on('tool.call', { tool: `${TOOL}${name}` }, async (_, e) => {
+      if (answer === 'stop') throw new Error('interrupted')
+      // Its row is drawn as running while it still runs: an ask can wait for minutes.
+      const { tool, tool_use_id } = e as { tool: string; tool_use_id: string }
+      await $.ui.render({ surface: 'terminal', component: 'ToolUse', requestId: 'r', props: { tool_use_id, tool, input: {}, isRunning: true } } as never)
+      await clock.advance(1)
+      look('runs')
+      return { result: 'ok' } as never
+    })
+  }
+  await $.session.start(START)
+  await $.turn.start(turn(1))
+  const done = () => w.calls.filter(c => c.tool === '_permit-done').map(c => c.args.tool)
+  const asks = ['asked', 'needs_you', 'permission']
+  const over = ['over', 'working', undefined]
+  const names: string[] = []
+  for (const name of ['send', 'board', 'ask']) {
+    for (const said of ['yes', 'no', 'stop'] as const) {
+      for (const extra of [{}, { agentId: 'helper' }]) {
+        answer = said
+        states.length = 0
+        const id = `toolu_${name}_${said}_${Object.keys(extra).length}`
+        await $.tool.call({ tool: `${TOOL}${name}`, text: 'hello', to: 'a@b', task: 'x', action: 'say', tool_use_id: id, ...extra } as never).catch(() => undefined)
+        await clock.advance(1)
+        look('over')
+        expect(states, id).toEqual(said === 'yes' ? [asks, ['runs', 'working', undefined], over] : [asks, over])
+        // The question at their other device, if there is one, is closed too: once.
+        names.push(`${TOOL}${name}`)
+        expect(done(), id).toEqual(names)
+      }
+    }
+  }
+})
+
 test('a plan is put to the person by the call itself, but not by a helper agent', async ($, on) => {
   mock.clock(on)
   const w = world(on)
@@ -3336,6 +3384,12 @@ test('the tracker goes on from a file it wrote, and from nothing else', () => {
   for (const text of [JSON.stringify(file), JSON.stringify({ v: 1, state: 'unknown', since: 1, seen: 1 }), '{', 'null', undefined, JSON.stringify({ ...file, state: 'working', since: 'x' })]) {
     expect(after(text, true)).toEqual({ v: 1, state: 'working', since: 100, seen: 100, turn: 100, beats: true })
   }
+  // The client's file as it takes a session back: when the person last spoke and the last turn began go on.
+  const back = { v: 1, state: 'unknown', since: 50, seen: 50, turn: 30, person: 20 }
+  expect(after(JSON.stringify(back), false)).toEqual({ v: 1, state: 'idle', since: 100, seen: 100, turn: 30, person: 20, beats: true })
+  expect(after(JSON.stringify(back), true)).toEqual({ v: 1, state: 'working', since: 100, seen: 100, turn: 100, person: 20, beats: true })
+  expect(after(JSON.stringify({ ...back, turn: 'x', person: null }), false)).toEqual({ v: 1, state: 'idle', since: 100, seen: 100, beats: true })
+  expect(after(JSON.stringify({ ...back, v: 2 }), false)).toEqual({ v: 1, state: 'idle', since: 100, seen: 100, beats: true })
   // Two prompts at once: answered one by one.
   const t = new WorkTracker()
   expect(t.promptOpened('early', 'Bash', 1)).toBe(false)

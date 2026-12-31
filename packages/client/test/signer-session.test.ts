@@ -21,7 +21,7 @@ import { localDeviceKeyring, NeedsSigner } from "../src/keyring.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SignerError } from "../src/signer.ts";
 import { openKeyFile, sealKeyFile } from "../src/vault.ts";
-import { framedText, FS, keysOf, makeMesh, newDevice, openSession, prekeysOf, RelayHarness, until as untilEvent, type TestDevice } from "./helpers.ts";
+import { framedText, FS, keysOf, makeMesh, newDevice, openSession, prekeysOf, RelayHarness, run, said, term, until as untilEvent, type TestDevice } from "./helpers.ts";
 
 // Every wait here is for an event (a delivery, a reconnect) polled every 5 ms, never a fixed sleep.
 // These tests run real meshes, signers and key files, so a loaded machine (seen on the iMac) can
@@ -100,6 +100,46 @@ describe("sessions through the signer", () => {
     expect(text).not.toMatch(/signSec|boxSec/);
     expect(log.map((e) => e.op)).toEqual(expect.arrayContaining(["hello", "sign", "seal", "open2", "adopt"]));
     expect(log.every((e) => e.ok || e.code !== undefined)).toBe(true);
+  });
+
+  it("the board is read with the signer locked, stopped or never started, and what needs a key still says why it cannot", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const one = devices[0]!;
+    const s = await openSession(one, mesh, relay, { name: "web", kind: "claude-code" });
+    await fs.writeFile(join(s.files.dir, "work.json"), JSON.stringify({ v: 1, state: "idle", since: Date.now(), seen: Date.now(), beats: true }));
+    await s.stop();
+    const { signer, server } = await underSigner(one);
+    // As a session's files hold it when the relay never gave it an address: the device's name makes it one.
+    const state = JSON.parse(await fs.readFile(s.files.statePath, "utf8")) as Record<string, unknown>;
+    delete state["address"];
+    await fs.writeFile(s.files.statePath, JSON.stringify(state));
+    for (const [when, why] of [["locked", /the signer is locked/], ["stopped", /no signer is running/]] as const) {
+      if (when === "locked") signer.lock();
+      else await server.close();
+      const table = term(one.root, relay);
+      expect(await run(table, "board"), when).toBe(0);
+      expect(said(table)).toMatch(/web@one +Offline/);
+      const json = term(one.root, relay);
+      expect(await run(json, "board", "--json", "--mesh", mesh)).toBe(0);
+      expect(JSON.parse(json.out[0]!)).toMatchObject({ sessions: [{ address: "web@one", work: { state: "offline" } }] });
+      for (const argv of [["peers"], ["send", "web@one", "hello"]]) {
+        const t = term(one.root, relay);
+        expect(await run(t, ...argv)).toBe(1);
+        expect(said(t)).toMatch(why);
+      }
+    }
+    // Which device and mesh it is still has to be known.
+    const other = term(one.root, relay);
+    expect(await run(other, "board", "--mesh", "nowhere")).toBe(1);
+    expect(said(other)).toContain("this device is not in mesh nowhere");
+    const none = term((await newDevice("new")).root, relay);
+    expect(await run(none, "board")).toBe(1);
+    expect(said(none)).toContain("this device is in no mesh");
+    await fs.rm(one.home.devicePath);
+    const bare = term(one.root, relay);
+    expect(await run(bare, "board")).toBe(1);
+    expect(said(bare)).toContain("this device is not set up");
   });
 
   it("locked: sends are refused, and every message that arrives meanwhile is delivered once it is unlocked", async () => {

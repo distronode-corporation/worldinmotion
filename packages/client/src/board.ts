@@ -168,7 +168,7 @@ export async function boardCommand(d: BoardDeps): Promise<number> {
     } else {
       const text = boardLines(rows, hidden, now, await readBoardSettings(d.root), d.columns()).join("\n");
       if (text !== last) {
-        d.clear?.();
+        if (d.flags.has("watch")) d.clear?.();
         d.out(text);
       }
       last = text;

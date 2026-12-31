@@ -8,7 +8,7 @@
 
 import * as vscode from "vscode";
 import { visible } from "./display.ts";
-import { boardRows, needText } from "./board.ts";
+import { needing, needText } from "./board.ts";
 import type { Store } from "./state.ts";
 
 const ICON = { starting: "$(sync~spin)", connecting: "$(sync~spin)", open: "$(broadcast)", closed: "$(debug-disconnect)" } as const;
@@ -59,7 +59,7 @@ export function statusText(store: Store): { text: string; tooltip: string; warn:
   if (store.unread > 0) parts.push(`$(mail) ${store.unread}`);
   if (store.held.size > 0) parts.push(`$(inbox) ${store.held.size}`);
   // The board's number, with the words in the tooltip: sessions that wait for the person, stopped or fell silent.
-  const need = boardRows(store.sessions.values()).filter((r) => r.work.needs_person).length;
+  const need = needing(store.sessions.values());
   if (need > 0) parts.push(`$(bell-dot) ${need}`);
   const h = store.hello;
   const down = signer === "stopped" || signer === "locked";

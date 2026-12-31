@@ -94,7 +94,7 @@ export class WorkTracker {
   resume(text: string | undefined, isBusy: boolean, now: number): true {
     const was = readWork(text)
     if (this.file === undefined && was !== undefined && (was.state === 'working' || was.state === 'needs_you') === isBusy) this.file = was
-    this.file ??= { v: 1, state: isBusy ? 'working' : 'idle', since: now, seen: now, ...(isBusy ? { turn: now } : {}), beats: true }
+    this.file ??= { v: 1, state: isBusy ? 'working' : 'idle', since: now, seen: now, ...lastTimes(text), ...(isBusy ? { turn: now } : {}), beats: true }
     return true
   }
 
@@ -211,6 +211,13 @@ function readWork(text: string | undefined): WorkFile | undefined {
   const value = parse(text)
   if (value === undefined || value.v !== 1 || value.beats !== true || typeof value.state !== 'string' || typeof value.since !== 'number' || typeof value.seen !== 'number') return undefined
   return value.state === 'unknown' ? undefined : (value as WorkFile)
+}
+
+/** When the last turn began and the person last spoke, from any file of this version: a line they answered stays answered. */
+function lastTimes(text: string | undefined): Pick<WorkFile, 'turn' | 'person'> {
+  const value = parse(text)
+  if (value?.v !== 1) return {}
+  return { ...(typeof value.turn === 'number' ? { turn: value.turn } : {}), ...(typeof value.person === 'number' ? { person: value.person } : {}) }
 }
 
 /** When the agent last wrote a line, from the client's `said.json`; undefined for none. */

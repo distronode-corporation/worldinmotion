@@ -486,7 +486,8 @@ that turns them into what is shown, so every view says the same.
   when, the last sign of life, when the latest turn began, and when the person's latest turn began.
   `beats` says that the writer reports signs of life during a turn. Never a command, a path, a tool's
   name, a prompt or any text of the conversation. A file that does not read as exactly this counts as
-  none.
+  none. `wim mcp` and the plugin carry the two turn times over when a session is taken back, so a line the
+  person answered stays answered, and one they did not still asks.
 - **What `said.json` holds:** `{ v: 1, text, at, needs_you? }`, the text at most 120 characters on one line,
   after the secret filter a message goes through.
 - **When it is written.** A change of state at once; a sign of life in between at most every 10 seconds.

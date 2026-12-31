@@ -1207,16 +1207,30 @@ for is a mesh turn: before it prints the line, it writes the session's presence 
 what the agent sends in that turn is marked derived (SPEC 6a), as in a turn the Claude Code plugin
 starts. When that write fails, it prints no line. A turn end that lets the agent stop writes `idle`,
 which ends the mesh turn; with no single session found, it writes nothing, and a session left
-marked only marks more of what it sends as derived. Besides presence, the hook writes only its own
-record of what it announced, in the session's state directory, runs no shell (on macOS it runs
-`ps` directly, once, to read process start times), and lets the
-agent stop on any payload it does not recognise. A hosted session (`wim run`, section 7.8) starts
+marked only marks more of what it sends as derived. Besides presence, the hook writes only two files,
+both in the session's state directory: its own record of what it announced, and `work.json`, what the
+session does, for the person's board (below). It runs no shell (on macOS it runs `ps` directly, once,
+to read process start times) and lets the agent stop on any payload it does not recognise. A hosted session (`wim run`, section 7.8) starts
 its turns with the same line, counted the same way. A local UI that starts a turn in a session for
 what arrived marks it the same way first, through the `wim events` request `mesh-turn`
 (docs/events.md), and starts the turn only once that write succeeded; a client without the request
 refuses it, so no turn starts. A UI whose turn could not be started takes its mark back
 (`mesh-turn-release`): the client clears only the very write that request made, never a mark or a
 turn another writer put there since.
+
+**What the board keeps on disk** (`wim board`, docs/board.md). Two files in the session's state directory,
+readable by this user account alone, since the directory is (mode 0700; on Windows, by its access list):
+
+- `work.json`: a state and a kind of activity, each a word of a fixed list, and times. Never a command, a
+  path, a tool's name, a prompt or any text of the conversation. The Claude Code plugin, `wim hook` and `wim run`
+  write it, and `wim mcp` as it opens the session.
+- `said.json`: the one line the agent wrote with the `board` tool, which is offered only after `wim board on`,
+  and when. `wim mcp` writes it, after the secret filter a message goes through; that filter cannot know every
+  private detail.
+
+`wim board` and `wim events`, and so VS Code, read them; nothing of them is sent. They are only shown and decide
+nothing. Any program that runs as the person, an agent included, can read them, and can write them and so
+show a false state.
 
 The VS Code extension can also start a turn in an idle Antigravity agent panel, behind an
 experimental setting that is off by default (`worldinmotion.experimental.agyWake`,

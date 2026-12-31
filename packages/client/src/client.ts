@@ -698,9 +698,9 @@ export class MeshSession extends EventEmitter {
   private cardsOpened: Promise<void> = Promise.resolve();
   /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
   private learning: Promise<void> = Promise.resolve();
-  /** Sends from seal to wire, one at a time, so frames leave in seq order (SPEC section 6). */
   /** Changes to the record of sent tasks (changeSentTasks). */
   private sentTasksChanged: Promise<void> = Promise.resolve();
+  /** Sends from seal to wire, one at a time, so frames leave in seq order (SPEC section 6). */
   private sending: Promise<void> = Promise.resolve();
   /** Spool writes, one at a time, so items are numbered and announced in order. */
   private delivering: Promise<void> = Promise.resolve();

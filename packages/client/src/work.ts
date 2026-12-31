@@ -81,9 +81,14 @@ export const readWork = (files: SessionFiles): Promise<Work | undefined> => read
 export const readSaid = (files: SessionFiles): Promise<Said | undefined> => readJson(join(files.dir, SAID_FILE)).then(parseSaid, () => undefined);
 const writeWork = (files: SessionFiles, work: { [K in keyof Work]: Work[K] | undefined }, env: FsEnv): Promise<void> => writeJson(join(files.dir, WORK_FILE), compact<Work>(work), env);
 
-/** `wim mcp` opened the session: an agent runs in it, and nothing it did before counts any more. */
-export function sessionOpened(files: SessionFiles, now: number, env: FsEnv): Promise<void> {
-  return writeWork(files, { v: 1, state: "unknown", why: undefined, doing: undefined, since: now, seen: now, turn: undefined, person: undefined, beats: undefined }, env);
+/**
+ * `wim mcp` opened the session: an agent runs in it, and what it did before counts no more. When the
+ * person last spoke and the last turn began still do, for a session taken back: a line the person
+ * answered stays answered, and an old one is still an earlier one.
+ */
+export async function sessionOpened(files: SessionFiles, now: number, env: FsEnv): Promise<void> {
+  const before = await readWork(files);
+  await writeWork(files, { v: 1, state: "unknown", why: undefined, doing: undefined, since: now, seen: now, turn: before?.turn, person: before?.person, beats: undefined }, env);
 }
 
 /** A turn began, by a hook that says only that: the person's, or one a peer's message started (`mesh`). */
