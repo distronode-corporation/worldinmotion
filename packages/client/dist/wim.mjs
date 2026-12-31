@@ -143536,6 +143536,9 @@ async function decideJoin(session, body2, confirm, now) {
   const { record: record2, device, sas } = screened;
   const own2 = ownInvite(record2);
   if (!record2.auto && !await confirm({ name: device.name, id: device.id, sas, own: own2 })) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
+  await session.settled();
+  const still = await screenJoin(invites, session.roster, body2, now());
+  if (still.outcome !== "ok") return still;
   const pending2 = new PendingJoins(session.mesh, session.files.env);
   const others = (await pending2.list(session.roster, invites, now())).filter((p4) => p4.id === device.id && p4.invite !== record2.id);
   await publishRoster(session, (current) => nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now()));
@@ -143548,11 +143551,13 @@ async function decideJoin(session, body2, confirm, now) {
   session.config = await session.mesh.loadConfig();
   return { outcome: "admitted", name: device.name, trusted: true };
 }
-async function admitPending(session, name, typed, now) {
+async function admitPending(session, name, typed, now, invite2) {
   const invites = new Invites(session.mesh, session.files.env, now);
   const waiting3 = (await new PendingJoins(session.mesh, session.files.env).list(session.roster, invites, now())).filter((p4) => p4.name === name);
   if (waiting3.length === 0) throw new ClientError(`no device named ${name} is waiting to join`, "not_found");
-  const match2 = waiting3.find((p4) => sameCode(typed, sasFor(p4.body.device)));
+  const shown3 = waiting3.filter((p4) => invite2 === void 0 || p4.invite === invite2);
+  if (shown3.length === 0) throw new ClientError(`the request from ${name} that was shown is not waiting any more: its invite expired or was used. Look at the waiting requests again`, "not_found");
+  const match2 = shown3.find((p4) => sameCode(typed, sasFor(p4.body.device)));
   if (match2 === void 0) {
     throw new ClientError(
       `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,
@@ -144680,7 +144685,7 @@ var Args = {
   untrust: external_exports.object({ device: external_exports.string() }),
   resume: external_exports.object({ peer: external_exports.string(), code: external_exports.string().regex(CODE_RE).optional() }),
   invite: external_exports.object({ exp: external_exports.number().int().min(6e4).max(LIMITS.inviteMaxTtlMs).optional(), own: external_exports.boolean().optional() }),
-  admit: external_exports.object({ device: external_exports.string(), code: external_exports.string().min(1).max(64) }),
+  admit: external_exports.object({ device: external_exports.string(), code: external_exports.string().min(1).max(64), invite: external_exports.string().length(22).optional() }),
   // CI rules (SPEC section 18): the person's, as `wim ci` is. `ci-preview` builds a rule from the
   // fields `wim ci allow` takes (or from an unapproved rule, `from`), and says what allowing it
   // means; `ci-allow` allows exactly that rule, bound to that text by `digest`.
@@ -145265,7 +145270,7 @@ async function runEvents(d6) {
       case "admit": {
         personOnly2(d6.agent, "admitting a device");
         const i6 = a5;
-        const decision = await admitPending(s3, i6.device, i6.code, d6.now);
+        const decision = await admitPending(s3, i6.device, i6.code, d6.now, i6.invite);
         if (decision.outcome !== "admitted") throw new RequestError("refused", `could not admit ${sanitizeForDisplay(i6.device)}: ${decision.reason}`);
         await joinsPass();
         devices2 = diff("device", await deviceRows2(), (r6) => r6["id"], devices2, deviceGone);
@@ -161745,10 +161750,10 @@ var MeshRelay = class {
     for (const d6 of next.devices) {
       if (known.has(d6.id)) continue;
       const asked = this.openJoins(now).filter((j5) => j5.device === d6.id);
-      const newest = asked.at(-1);
-      if (newest === void 0) continue;
-      this.store.putInvite({ ...this.store.getInvite(newest.invite), joiner: d6.id });
-      this.store.deleteJoin(newest.invite);
+      for (const j5 of asked) {
+        this.store.putInvite({ ...this.store.getInvite(j5.invite), joiner: d6.id });
+        this.store.deleteJoin(j5.invite);
+      }
       const invites = new Set(asked.map((j5) => j5.invite));
       for (const c5 of this.host.connections()) {
         const st = this.host.getState(c5);
@@ -165442,9 +165447,9 @@ async function invite(ctx) {
     await s3.stop({ ended: true });
   }
 }
-var OWN_QUESTION = "Is the new device one of yours? Its messages will then be trusted here when it joins. [y/N] ";
+var OWN_QUESTION = "Is the new device one of yours? Its messages will then be trusted here when it joins, if all its waiting invites were for your own devices. [y/N] ";
 function ownAdmitLine(name) {
-  return `This invite was for one of your own devices: admitting ${name} trusts its messages here.`;
+  return `This invite was for your own device. Admitting ${name} trusts its messages here only if all its waiting invites were for your own devices.`;
 }
 function trustedLine(name) {
   return `Trusted ${name}. wim devices untrust ${name} undoes it.`;

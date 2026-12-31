@@ -80,7 +80,7 @@ describe("a whole mesh over real WebSockets", () => {
     root.sock.send({ t: "roster.publish", roster: next });
     expect(await second.sock.next("joined")).toEqual({ t: "joined", chain: [m.genesis, next], more: false });
     const used = await runInDurableObject(meshStub(m.mesh), (_o, state) => state.storage.sql.exec("SELECT id FROM invites WHERE joiner IS NOT NULL").toArray());
-    expect(used).toEqual([{ id: second.id }]);
+    expect(used.map((r) => r["id"]).sort()).toEqual([refused.id, second.id].sort());
     second.sock.close();
     root.sock.close();
   });

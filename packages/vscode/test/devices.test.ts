@@ -75,6 +75,7 @@ describe("Add a Device...", () => {
 
   it("asks whose device it is first: own goes in the request, pairing is not in this version, Escape sends nothing", async () => {
     const { d, calls } = deps(mesh(), async () => ({ code: "wim1_secret", invite: "inv-9", exp: NOW + 3_600_000 }));
+    expect(actions.ADD_WAYS[1].detail).toBe("Its messages are trusted here once you admit it, if all its waiting invites were for your own devices.");
     expect(actions.ADD_WAYS.map((w) => w.label)).toEqual(["My device, by pairing code", "My device, by invite code", "Another person's device"]);
     await actions.addDevice(d);
     choose("way", "pair");
@@ -85,7 +86,7 @@ describe("Add a Device...", () => {
     fake.state.messageAnswers.push(undefined);
     await actions.addDevice(d);
     expect(calls).toEqual([{ op: "invite", args: { own: true }, timeoutMs: undefined }]);
-    expect(fake.state.messages.at(-1)!.options).toMatchObject({ detail: expect.stringContaining("Once admitted, its messages are trusted here.") });
+    expect(fake.state.messages.at(-1)!.options).toMatchObject({ detail: expect.stringContaining("Once admitted, its messages are trusted here, if all its waiting invites were for your own devices.") });
   });
 
   it("offers the full code too when the invite has a short one, for an older device", async () => {
@@ -125,7 +126,7 @@ describe("admitting a device", () => {
     expect(box().validateInput!("ABCDE-FGHJK")).toBeUndefined();
     expect(box().validateInput!("abcdefghjk")).toBeUndefined();
     expect(box().validateInput!("ABCDE")).toBe("10 letters and digits, as the new device shows them");
-    expect(calls).toEqual([{ op: "admit", args: { device: "newbox", code: "abcde-fghjk" }, timeoutMs: undefined }]);
+    expect(calls).toEqual([{ op: "admit", args: { device: "newbox", code: "abcde-fghjk", invite: "inv-1" }, timeoutMs: undefined }]);
     expect(d.invited.has("inv-1")).toBe(false);
     expect(messages()).toEqual(["worldinmotion: admitted newbox. Its messages are held for your approval; Trust on it in the Mesh view if it is your own."]);
   });
@@ -135,7 +136,7 @@ describe("admitting a device", () => {
     fake.state.inputAnswers.push(undefined, undefined);
     await actions.admitRequest(d, { ...request, own: true });
     await actions.admitRequest(d, request);
-    expect(box(0).prompt).toMatch(/ This invite was for one of your own devices: admitting newbox trusts its messages here\.$/);
+    expect(box(0).prompt).toMatch(/ This invite was for your own device\. Admitting newbox trusts its messages here only if all its waiting invites were for your own devices\.$/);
     expect(box(1).prompt).not.toMatch(/own devices/);
   });
 

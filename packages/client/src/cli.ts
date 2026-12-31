@@ -1322,11 +1322,11 @@ async function invite(ctx: Ctx): Promise<number> {
 }
 
 /** Asked by `wim invite` before it shows the code (SPEC section 6a). */
-export const OWN_QUESTION = "Is the new device one of yours? Its messages will then be trusted here when it joins. [y/N] ";
+export const OWN_QUESTION = "Is the new device one of yours? Its messages will then be trusted here when it joins, if all its waiting invites were for your own devices. [y/N] ";
 
 /** Said before the person admits on an own-device invite, so the trust is not a surprise. */
 export function ownAdmitLine(name: string): string {
-  return `This invite was for one of your own devices: admitting ${name} trusts its messages here.`;
+  return `This invite was for your own device. Admitting ${name} trusts its messages here only if all its waiting invites were for your own devices.`;
 }
 
 /** Every automatic trust says how to undo it. */

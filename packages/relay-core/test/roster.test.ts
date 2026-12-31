@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { CLOSE, createInvite, createGenesisRoster, createJoin, generateDeviceKeys, hash, nextRoster, rosterRef, admitJoin, type Roster } from "@worldinmotion/protocol";
+import { CLOSE, LIMITS, createInvite, createGenesisRoster, createJoin, generateDeviceKeys, hash, nextRoster, rosterRef, admitJoin, type Roster } from "@worldinmotion/protocol";
 import { describe, expect, it } from "vitest";
 import type { MeshStore } from "../src/index.ts";
 import { FORK_SWEEP_BATCH } from "../src/store.ts";
@@ -314,7 +314,7 @@ describe.each(KINDS)("invites and joins (%s store)", (kind) => {
     ["before", HOUR],
     ["with", SECOND_EXP],
     ["after", 3 * HOUR],
-  ])("answers the newest join of a device whose first was refused, the first invite expiring %s the second", (_when, firstExp) => {
+  ])("answers the second join of a device whose first was refused, and uses both invites, the first invite expiring %s the second", (_when, firstExp) => {
     const w = world(kind);
     const newbox = dev("newbox");
     const joinWith = (inv: ReturnType<typeof invite>) => {
@@ -331,11 +331,12 @@ describe.each(KINDS)("invites and joins (%s store)", (kind) => {
     const next = publish(w, { add: [newbox.record] });
     expect(second.last()).toEqual({ t: "joined", chain: [w.chain[0], next], more: false });
     expect(w.h.store.getInvite(open.inviteId)!.joiner).toBe(newbox.id);
-    expect(w.h.store.getInvite(refused.inviteId)!.joiner).toBeNull();
+    expect(w.h.store.getInvite(refused.inviteId)!.joiner).toBe(newbox.id);
+    expect(w.h.store.joins()).toEqual([]);
     expect(w.h.store.getJoin(open.inviteId)).toBeUndefined();
   });
 
-  it("counts a join sent again as the newest, and answers every connection the device still waits on", () => {
+  it("uses every invite the device waits on and no other, and answers each of its connections", () => {
     const w = world(kind);
     const newbox = dev("newbox");
     const joinWith = (inv: ReturnType<typeof invite>, d: Dev = newbox) => {
@@ -352,7 +353,8 @@ describe.each(KINDS)("invites and joins (%s store)", (kind) => {
     expect([onOne.last()["t"], onTwo.last()["t"]]).toEqual(["joined", "joined"]);
     expect(stranger.of("joined")).toEqual([]);
     expect(w.h.store.getInvite(one.inviteId)!.joiner).toBe(newbox.id);
-    expect(w.h.store.getInvite(two.inviteId)!.joiner).toBeNull();
+    expect(w.h.store.getInvite(two.inviteId)!.joiner).toBe(newbox.id);
+    expect(w.h.store.getInvite(other.inviteId)!.joiner).toBeNull();
   });
 
   /** A device, and joins of its own on new connections. */
@@ -411,6 +413,37 @@ describe.each(KINDS)("invites and joins (%s store)", (kind) => {
     const rival = w.h.open();
     w.h.sendFrame(rival, createJoin(a.parsed, "rival", dev("rival").keys, rival.nonce));
     expect(rival.last()).toMatchObject({ code: "invite_used" });
+  });
+
+  it("charges none of an admitted device's invites to the admin's limit", () => {
+    const w = world(kind);
+    const d = dev("newbox");
+    const most = LIMITS.liveInvitesPerDevice;
+    for (let i = 0; i < most; i++) {
+      // Each from an address of its own, or the limit on joins from one address would stop some.
+      const c = w.h.open(`src-${i}`);
+      w.h.sendFrame(c, createJoin(invite(w).parsed, d.name, d.keys, c.nonce));
+    }
+    expect(w.h.store.joins()).toHaveLength(most);
+    expect(w.h.store.liveInviteCount(w.admin.id, w.h.now)).toBe(most);
+    publish(w, { add: [d.record] });
+    expect(w.h.store.liveInviteCount(w.admin.id, w.h.now)).toBe(0);
+    for (let i = 0; i < most; i++) invite(w);
+  });
+
+  it("answers an admitted device whose join a relay that stopped part way left waiting", () => {
+    const w = world(kind);
+    const { d, joinWith } = joiner(w);
+    const a = invite(w);
+    joinWith(a);
+    const join = w.h.store.getJoin(a.inviteId)!;
+    publish(w, { add: [d.record] });
+    w.h.store.putInvite({ ...w.h.store.getInvite(a.inviteId)!, joiner: null });
+    w.h.store.putJoin(join);
+    // Nor is an admin that connects then asked about it.
+    const later = new Client(w.h, w.admin, "later");
+    expect(later.connect().filter((f) => f["t"] === "join.request")).toEqual([]);
+    expect(joinWith(a).last()["t"]).toBe("joined");
   });
 
   it("asks an admin that connects later only about devices that can still be admitted", () => {

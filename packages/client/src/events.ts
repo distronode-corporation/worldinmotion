@@ -118,7 +118,7 @@ const Args = {
   untrust: z.object({ device: z.string() }),
   resume: z.object({ peer: z.string(), code: z.string().regex(CODE_RE).optional() }),
   invite: z.object({ exp: z.number().int().min(60_000).max(LIMITS.inviteMaxTtlMs).optional(), own: z.boolean().optional() }),
-  admit: z.object({ device: z.string(), code: z.string().min(1).max(64) }),
+  admit: z.object({ device: z.string(), code: z.string().min(1).max(64), invite: z.string().length(22).optional() }),
   // CI rules (SPEC section 18): the person's, as `wim ci` is. `ci-preview` builds a rule from the
   // fields `wim ci allow` takes (or from an unapproved rule, `from`), and says what allowing it
   // means; `ci-allow` allows exactly that rule, bound to that text by `digest`.
@@ -881,7 +881,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
       case "admit": {
         personOnly(d.agent, "admitting a device");
         const i = a as z.infer<typeof Args.admit>;
-        const decision = await admitPending(s, i.device, i.code, d.now);
+        const decision = await admitPending(s, i.device, i.code, d.now, i.invite);
         if (decision.outcome !== "admitted") throw new RequestError("refused", `could not admit ${sanitizeForDisplay(i.device)}: ${decision.reason!}`);
         await joinsPass();
         devices = diff("device", await deviceRows(), (r) => r["id"] as string, devices, deviceGone);

@@ -498,7 +498,7 @@ export class MeshRelay {
     for (const c of same.slice(0, Math.max(0, same.length - this.limits.pendingJoinsPerInvite + 1))) {
       this.shut(c, this.host.getState(c)!, CLOSE.replaced, "replaced by a newer join");
     }
-    // Admitted while it waited on this invite too, though a newer one was used: no admin can add it again.
+    // Admitted, but a relay that stopped part way left this join waiting: no admin can add it again.
     const admitted = pending !== undefined && this.roster().devices.some((d) => d.id === body.device.id);
     if (inv.joiner !== null || admitted) {
       // The joined device missed `joined`: it gets the answer again, then authenticates.
@@ -1176,12 +1176,12 @@ export class MeshRelay {
     for (const d of next.devices) {
       if (known.has(d.id)) continue;
       // A refused join stays stored until its invite expires, so a device that asked again has more
-      // than one: the newest is the one admitted, and each connection still waiting gets the answer.
+      // than one: it is admitted on all of them, and each connection still waiting gets the answer.
       const asked = this.openJoins(now).filter((j) => j.device === d.id);
-      const newest = asked.at(-1);
-      if (newest === undefined) continue;
-      this.store.putInvite({ ...this.store.getInvite(newest.invite)!, joiner: d.id });
-      this.store.deleteJoin(newest.invite);
+      for (const j of asked) {
+        this.store.putInvite({ ...this.store.getInvite(j.invite)!, joiner: d.id });
+        this.store.deleteJoin(j.invite);
+      }
       const invites = new Set(asked.map((j) => j.invite));
       for (const c of this.host.connections()) {
         const st = this.host.getState(c)!;

@@ -5,10 +5,10 @@ the contract between clients and relays. Nothing here depends on Claude Code: an
 hold a WebSocket and do the crypto below can be a peer.
 
 Version note, unreleased: section 5 says which join a relay answers when one device has more than one
-waiting, as after a join its admin refused: the newest one uses its invite, and every connection the
-device still waits on gets `joined`, again when it asks again. Expired joins do not count. Before, the
-answer could go to a join whose connection was gone. For an admin client, one admission answers all of
-that device's requests, with the smallest trust among their invites.
+waiting, as after a join its admin refused: all of them. Their invites are used, and every connection
+the device still waits on gets `joined`, again when it asks again. Expired joins do not count. Before,
+the answer could go to a join whose connection was gone. For an admin client too, one admission answers
+all of that device's requests, with the smallest trust among their invites.
 No frame, kind or field changes, so every existing client and relay stays compatible. This is a `wim/1`
 change.
 
@@ -502,17 +502,17 @@ sends:
   `joined` to the waiting joiner with the roster chain from the invite's `pin.seq`, in pages.
 - An admin's refusal is not sent to the relay, so a refused join stays with it until its invite
   expires, and the same device may have asked again with another invite. When a device with more than
-  one waiting join is admitted, the relay MUST mark the invite of the newest one used (a join sent
-  again counts from then), and MUST send `joined` on every connection that waits on one of them. A
-  join whose invite has expired counts for neither, whether or not the relay has removed it yet.
+  one waiting join is admitted, the relay MUST mark the invites of all of them used for that device,
+  and MUST send `joined` on every connection that waits on one of them. A join whose invite has expired
+  counts for neither, whether or not the relay has removed it yet.
 - A connection of that device that missed the answer MAY send its `join` again on the invite it waited
-  on: the relay answers `joined`, as for the used invite, and asks no admin. The invite stays that
-  device's. A relay sends no admin the waiting joins of a device the roster lists or has revoked.
-- The published roster does not name an invite, so which invite the relay marks used is its own count,
-  and an admin client MUST NOT depend on it. One admission answers every request of that device the
-  client holds: it treats all of their invites as used, and gives the device the smallest trust among
+  on: the relay answers `joined` and asks no admin. A relay sends no admin the waiting joins of a device the roster lists or has revoked.
+- The published roster names no invite, so one admission answers every request of that device. The
+  admin client counts all it has received when it signs, treats all of their invites as used, and gives the device the smallest trust among
   them, so own-device trust (section 6a) only when every one of those invites was made for a device of
-  the person's own. A client that gives less than an invite promised SHOULD say so.
+  the person's own. A client that gives less than an invite promised SHOULD say so. A confirmation is for
+  the invite the person was shown: when that one is over by then, the client MUST NOT admit the device
+  on another in its place.
 
 **Finishing.**
 

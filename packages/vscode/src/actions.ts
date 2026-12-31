@@ -680,7 +680,7 @@ export async function addDevice(d: Deps): Promise<void> {
     "worldinmotion: an invite for the new device is ready.",
     {
       modal: true,
-      detail: `On the new device, in a terminal: wim join <code> (or there in VS Code: worldinmotion: Join with a Code...). The code works once, until ${stamp(made.exp)}. Give it over a channel you trust, never through an agent or a message. When the device asks to join, you type the comparison code it shows.${whose.way === "own" ? " Once admitted, its messages are trusted here." : " Its messages stay held here until you approve them."}${older}`,
+      detail: `On the new device, in a terminal: wim join <code> (or there in VS Code: worldinmotion: Join with a Code...). The code works once, until ${stamp(made.exp)}. Give it over a channel you trust, never through an agent or a message. When the device asks to join, you type the comparison code it shows.${whose.way === "own" ? " Once admitted, its messages are trusted here, if all its waiting invites were for your own devices." : " Its messages stay held here until you approve them."}${older}`,
     },
     "Copy Invite Code",
     ...(made.full === undefined ? [] : ["Copy Full Code"]),
@@ -698,7 +698,7 @@ export async function addDevice(d: Deps): Promise<void> {
 /** The choices of Add a Device...; the pairing one is not in this version yet. */
 export const ADD_WAYS = [
   { label: "My device, by pairing code", detail: "The new device shows a pairing code, you type it here.", way: "pair" },
-  { label: "My device, by invite code", detail: "Its messages are trusted here once you admit it.", way: "own" },
+  { label: "My device, by invite code", detail: "Its messages are trusted here once you admit it, if all its waiting invites were for your own devices.", way: "own" },
   { label: "Another person's device", detail: "Its messages stay held here until you approve them.", way: "other" },
 ] as const;
 
@@ -736,7 +736,7 @@ export async function admitRequest(d: Deps, row: JoinRow): Promise<void> {
   const code = await vscode.window.showInputBox({
     title: noIcons(`Add ${name} to the mesh`),
     prompt: noIcons(
-      `Type the comparison code the new device shows (device id ${oneLine(row.id, 40)}). If it shows no code, or another one, press Escape: the request is not from the device you invited.${row.own === true ? ` This invite was for one of your own devices: admitting ${name} trusts its messages here.` : ""}`,
+      `Type the comparison code the new device shows (device id ${oneLine(row.id, 40)}). If it shows no code, or another one, press Escape: the request is not from the device you invited.${row.own === true ? ` This invite was for your own device. Admitting ${name} trusts its messages here only if all its waiting invites were for your own devices.` : ""}`,
     ),
     placeHolder: "XXXXX-XXXXX",
     ignoreFocusOut: true,
@@ -745,7 +745,7 @@ export async function admitRequest(d: Deps, row: JoinRow): Promise<void> {
   if (code === undefined) return;
   let trusted: boolean;
   try {
-    trusted = ((await d.client.request("admit", { device: row.name, code: code.trim() })) as { trusted?: unknown }).trusted === true;
+    trusted = ((await d.client.request("admit", { device: row.name, code: code.trim(), invite: row.invite })) as { trusted?: unknown }).trusted === true;
   } catch (e) {
     if (e instanceof RequestError && e.code === "mismatch") {
       void vscode.window.showErrorMessage(notice(`worldinmotion: that is not the comparison code of ${name}'s request. Check it on the new device; if it shows another code, do not admit it.`));

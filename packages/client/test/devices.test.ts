@@ -211,18 +211,22 @@ describe("join requests kept on an admin device", () => {
     await early.done;
   }, 20_000);
 
-  it("are mentioned by a `wim invite` that was waiting when they came", async () => {
+  it("are mentioned once by a `wim invite` that was waiting when they came", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);
-    const earlier = await inviteAndLeave(relay, devices[0]!, mesh);
+    const codes = [await inviteAndLeave(relay, devices[0]!, mesh), await inviteAndLeave(relay, devices[0]!, mesh)];
     const a = term(devices[0]!.root, relay);
-    a.answers.push("n");
+    let code = "";
+    a.answers.push("n", () => code);
     const inviting = run(a, "invite");
     await until(() => said(a).includes("Waiting for the device to join"));
-    for (const name of ["early", "again"]) (await joining(relay, name, name === "early" ? earlier : await inviteAndLeave(relay, devices[0]!, mesh))).done.catch(() => undefined);
+    (await joining(relay, "early", codes[0]!)).done.catch(() => undefined);
     await until(() => said(a).includes("Another device waits to join with another invite."));
-    a.stop.abort();
-    expect(await inviting).toBe(1);
+    // Requests are taken in the order they came, so both are dealt with once the last one is admitted.
+    (await joining(relay, "again", codes[1]!)).done.catch(() => undefined);
+    const last = await joining(relay, "last", inviteCodeOf(a), (sas) => void (code = sas));
+    expect(await inviting).toBe(0);
+    await last.done;
     expect(said(a).split("Another device waits")).toHaveLength(2);
   }, 20_000);
 
@@ -472,8 +476,8 @@ describe("wim invite, join and devices", () => {
     // request on a plain invite said nothing of the kind.
     const listed = term(devices[0]!.root, relay);
     expect(await run(listed, "devices", "pending")).toBe(0);
-    expect(said(listed)).toMatch(/^minebox {2}\S+ {2}asked \S+ {2}invite expires \S+ {2}\(This invite was for one of your own devices: admitting minebox trusts its messages here\.\)$/m);
-    expect(said(p)).not.toContain("This invite was for one of your own devices");
+    expect(said(listed)).toMatch(/^minebox {2}\S+ {2}asked \S+ {2}invite expires \S+ {2}\(This invite was for your own device\. Admitting minebox trusts its messages here only if all its waiting invites were for your own devices\.\)$/m);
+    expect(said(p)).not.toContain("This invite was for your own device");
     const q = term(devices[0]!.root, relay);
     expect(await run(q, "devices", "admit", "minebox", mine.sas)).toBe(0);
     expect(said(q)).toContain("Trusted minebox. wim devices untrust minebox undoes it.");

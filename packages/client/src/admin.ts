@@ -164,8 +164,8 @@ export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason
  * that approval (SPEC section 6a): between this device and the new one only.
  *
  * One admission answers every request the device has waiting here, whatever invites they came with:
- * the relay counts one of them as used, and which one is its own matter. So all of those invites are
- * used, and the device is trusted only when every one of them was made for an own device.
+ * all of those invites are used, here and at the relay, and the device is trusted only when every
+ * one of them was made for an own device.
  */
 export async function decideJoin(session: MeshSession, body: JoinBody, confirm: (p: JoinPrompt) => Promise<boolean>, now: () => number): Promise<JoinDecision> {
   const invites = new Invites(session.mesh, session.files.env, now);
@@ -174,6 +174,10 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
   const { record, device, sas } = screened;
   const own = ownInvite(record);
   if (!record.auto && !(await confirm({ name: device.name, id: device.id, sas, own }))) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
+  // The person took a while: what came meanwhile counts too, and this invite may be over by now.
+  await session.settled();
+  const still = await screenJoin(invites, session.roster, body, now());
+  if (still.outcome !== "ok") return still;
   const pending = new PendingJoins(session.mesh, session.files.env);
   const others = (await pending.list(session.roster, invites, now())).filter((p) => p.id === device.id && p.invite !== record.id);
   await publishRoster(session, (current) => nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now()));
@@ -192,13 +196,16 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
  * Admits a device waiting to join (`wim devices admit`, a local UI's `admit`): the request from a
  * device named `name` whose comparison code is the one the person typed, read from the new
  * device's screen. The typed code picks the request, so one from a device that only took the same
- * name is never admitted, and an invite made with `--auto` gets no exception here.
+ * name is never admitted, and an invite made with `--auto` gets no exception here. `invite`: the
+ * request the person was shown. No other one stands in for it once it is gone: its trust can differ.
  */
-export async function admitPending(session: MeshSession, name: string, typed: string, now: () => number): Promise<JoinDecision> {
+export async function admitPending(session: MeshSession, name: string, typed: string, now: () => number, invite?: string): Promise<JoinDecision> {
   const invites = new Invites(session.mesh, session.files.env, now);
   const waiting = (await new PendingJoins(session.mesh, session.files.env).list(session.roster, invites, now())).filter((p) => p.name === name);
   if (waiting.length === 0) throw new ClientError(`no device named ${name} is waiting to join`, "not_found");
-  const match = waiting.find((p) => sameCode(typed, sasFor(p.body.device)));
+  const shown = waiting.filter((p) => invite === undefined || p.invite === invite);
+  if (shown.length === 0) throw new ClientError(`the request from ${name} that was shown is not waiting any more: its invite expired or was used. Look at the waiting requests again`, "not_found");
+  const match = shown.find((p) => sameCode(typed, sasFor(p.body.device)));
   if (match === undefined) {
     throw new ClientError(
       `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,

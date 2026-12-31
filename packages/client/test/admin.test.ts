@@ -17,6 +17,7 @@ import {
   parseRecoveryCode,
   rosterRef,
   ulid,
+  type JoinBody,
   type Roster,
 } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
@@ -108,6 +109,45 @@ describe("invites and joining", () => {
     const attempt = joinMesh({ home: joiner.home, device: joiner.device, code: inv.code, dialer: relay.dialer, now: Date.now, showSas: () => undefined, waitMs: 300 });
     expect(await decided).toMatchObject({ outcome: "refused", reason: "the person did not confirm" });
     await expect(attempt).rejects.toThrow(/did not answer/);
+  });
+
+  it("counts a request that came while the person decided, also one not written down yet", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter" });
+    const joiner = await newDevice("newbox");
+    const join = (code: string) => joinMesh({ home: joiner.home, device: joiner.device, code, dialer: relay.dialer, now: Date.now, showSas: () => undefined }).catch(() => undefined);
+    const own = await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now });
+    const ordinary = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
+    // Work before it holds the second request back until the decision waits for what was received.
+    const inner = admin as unknown as { inbound: Promise<void> };
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const settled = admin.settled.bind(admin);
+    admin.settled = () => (go(), settled());
+    const body = new Promise<JoinBody>((resolve) => admin.once("join", resolve));
+    const joins = [join(own.code)];
+    const decision = decideJoin(admin, await body, async () => {
+      inner.inbound = inner.inbound.then(() => gate);
+      const second = new Promise((resolve) => admin.once("join", resolve));
+      joins.push(join(ordinary.code));
+      await second;
+      return true;
+    }, Date.now);
+    expect(await decision).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+    expect((await admin.mesh.loadConfig()).policy[joiner.device.id]).toBeUndefined();
+    await Promise.all(joins);
+  });
+
+  it("admits nobody on an invite that expired while the person decided", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter" });
+    const inv = await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now });
+    const { t: _t, ...body } = createJoin(parseInvite(inv.code), "newbox", generateDeviceKeys(), b64u.encode(new Uint8Array(32).fill(4)));
+    let ahead = 0;
+    expect(await decideJoin(admin, body, async () => ((ahead = 60_000), true), () => Date.now() + ahead)).toEqual({ outcome: "refused", reason: "the invite has expired" });
+    expect(admin.roster.devices.map((d) => d.name)).not.toContain("newbox");
   });
 
   it("checks every join request it acts on", async () => {
