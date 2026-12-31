@@ -929,6 +929,115 @@ metrics_exporter = "none"
 On Linux the commands are the same: run the app-server through the bridge and the waker with a
 service manager of your own.
 
+### Answering with no panel open
+
+By default a message goes to a chat that is open in the panel, and waits while none is. With `--mode
+headless`, wim keeps one Codex chat for the session instead, and VS Code does not have to run. The chat
+has a Codex home and an app-server of its own, apart from your Codex, so wim never touches your chats and
+your rules, MCP servers and plugins do not apply to it. Without `--mode`, everything works as described above.
+
+**Read this first.** Codex can read every file your account can, including ssh keys and wim's own keys, and
+it can send what it read to any session in this mesh. A message can ask it to. wim's secret check catches
+accidents, not intent. Use this only with senders you would give those files to; otherwise use a
+[headless worker](#headless-workers-for-codex-and-antigravity). Encrypt wim's key file (`wim signer encrypt`).
+
+What limits the chat:
+
+- **It cannot change files or use the network, except through wim.** The sandbox is always read-only. The
+  rules below let two commands run outside it: `wim inbox` and `wim send` for this one session, which do
+  reach the relay.
+- **It approves nothing.** What the sandbox does not allow fails. If Codex asks for something anyway, wim
+  refuses and stops the turn. It also stops a turn after 30 minutes. If Codex does not confirm the
+  read-only sandbox without network, no turn starts.
+- **It has no web search, apps, MCP servers or hooks.** Those would work outside the sandbox. The printed
+  `config.toml` turns web search off with `web_search = "disabled"` and apps with `apps = false`. At
+  every check wim compares the file with what it prints, and starts nothing when it differs. You may add
+  only `model`, `model_reasoning_effort` and `cli_auth_credentials_store`. wim does not see settings that a
+  system-wide Codex configuration adds.
+
+A Codex permission profile that denies reading some files does not help: with it, the rules no longer let
+`wim send` out of the sandbox, so Codex cannot answer.
+
+#### Setting up the headless chat
+
+Use your own terminal; an agent's shell is refused. You need Codex 0.179.0 or newer, from the VS Code
+extension or named with `--codex <path>` in every `units` command, and `wim` on your PATH.
+
+1. Make the Codex home and log in there. `CODEX_HOME` is set for this one command only:
+
+   ```sh
+   mkdir -m 700 ~/.codex-headless
+   mkdir ~/.codex-headless/rules
+   CODEX_HOME=~/.codex-headless codex login
+   ```
+
+2. Prime the session, so messages to `codex-headless@<this device>` queue: `wim inbox --as codex-headless`.
+3. Print the two files and the two launchd agents. `--cwd` is the directory Codex works in:
+
+   ```sh
+   headless() {
+     wim codex panel-wake units --launchd "$1" --mode headless --codex-home ~/.codex-headless --cwd ~/src/app
+   }
+   mkdir -p ~/Library/LaunchAgents
+   headless config > ~/.codex-headless/config.toml
+   headless rules > ~/.codex-headless/rules/default.rules
+   headless server > ~/Library/LaunchAgents/dev.worldinmotion.codex-headless-appserver.plist
+   headless wake > ~/Library/LaunchAgents/dev.worldinmotion.codex-headless-wake.plist
+   ```
+
+   The rules file looks like this, with your wim's path and your mesh filled in:
+
+   ```
+   host_executable(name = "wim", paths = ["/usr/local/bin/wim"])
+   prefix_rule(pattern = ["wim", "inbox", "--as", "codex-headless", "--mesh", "<mesh id>", "--mark-read"], decision = "allow")
+   prefix_rule(pattern = ["wim", "send", "--as", "codex-headless", "--mesh", "<mesh id>"], decision = "allow")
+   ```
+
+   Do not leave out the first line: without it, any file named wim that Codex can write runs outside the
+   sandbox. This check must match nothing:
+
+   ```sh
+   codex execpolicy check --resolve-host-executables --rules ~/.codex-headless/rules/default.rules \
+     /tmp/wim send --as codex-headless --mesh <mesh id> x
+   ```
+
+4. Start both agents:
+
+   ```sh
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.worldinmotion.codex-headless-appserver.plist
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.worldinmotion.codex-headless-wake.plist
+   ```
+
+   Their logs are `~/Library/Logs/wim-codex-headless-appserver.log` and `wim-codex-headless-wake.log`.
+5. Send `codex-headless@<this device>` a message from another session. The log names the new chat, and the
+   answer arrives.
+
+Print and install all four again after you move wim or Node.js, and restart the app-server after any change
+to the two files: Codex reads them when it starts. On Linux, run the same two commands with a service manager
+of your own, with the environment the printed agents have. The setup fits one session: a second one needs
+another Codex home, and other names for its agents.
+
+#### What to know about the headless chat
+
+- **The same chat each time.** The conversation goes on after the app-server or the computer restarts. wim
+  starts a new one after 7 days or 50 turns, or when Codex cannot resume the last one or no longer gives it
+  the permissions above. The log says when and why.
+- **One turn at a time.** If a turn does not stop when told to, wim asks again at each check and starts
+  nothing else until it has ended. When Codex does not say which turn it is, the log tells you to restart
+  the headless app-server.
+- **When a turn fails,** is stopped, or ends without reading its mail, the sender of a direct message or a
+  task gets one short answer from wim that says why. A sender that has left gets none; the log says so.
+- **When wim cannot read its own file** (`wim-headless.json` in the Codex home), it starts nothing and leaves
+  the file alone. The log says what to do.
+- **This or a headless worker?** Use this chat for a session that should remember earlier messages. Use a
+  headless worker when each task stands alone, or when Codex should see only one directory.
+- **Pausing** works as below, with the same file. **To remove it,** run `launchctl bootout
+  gui/$(id -u)/dev.worldinmotion.codex-headless-wake` and the same for
+  `dev.worldinmotion.codex-headless-appserver`, delete both plists, then run
+  `CODEX_HOME=~/.codex-headless codex logout` and delete `~/.codex-headless`. The conversations go with it.
+- **How it was checked:** only with automated tests, against a stand-in for the app-server. It was not yet
+  tried with a real Codex, and neither were its rules, its settings and its launchd agents.
+
 ### Stopping and removing it
 
 - **Pause every wake:** `touch "<wim state directory>/codex-panel-wake.off"` (the state directory
@@ -944,7 +1053,7 @@ service manager of your own.
 
 - While the setting is on, every window of that profile shares one app-server, which keeps
   running when VS Code quits.
-- A woken turn runs with the panel's own permissions and sandbox, like a turn you start.
+- A woken turn in the panel runs with the panel's own permissions and sandbox, like a turn you start.
 - A check opens the session for a moment, also while a turn runs. A `wim inbox`
   that Codex runs in that moment waits for it to end, at most 5 seconds; one that takes longer says
   the session is busy (exit 3), and running it again works.

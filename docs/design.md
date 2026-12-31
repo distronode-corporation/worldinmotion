@@ -49,6 +49,17 @@ $WIM_HOME/
                                The waker looks at the start of each check, after the session
                                drains, and last just before it asks Codex for the turn; a file
                                created after that last look does not stop the turn already asked for
+  (a Codex home of its own, named with `--codex-home`, not under $WIM_HOME)
+    wim-headless.json    0600  the chat `wim codex panel-wake --mode headless` keeps: its thread id, session,
+                               when it was made, its turns so far, and the turn under way (its
+                               chat, its id when Codex gave one, and until when it may run). A turn
+                               counts once Codex took it, and its record goes only when no loaded chat
+                               runs one: until then nothing else starts. A chat is left for a new one
+                               after 7 days or 50 turns, or when Codex cannot resume it or does not
+                               confirm its permissions. While the file cannot be read, nothing starts
+                               and it stays as it is
+    wim-headless.lock          held from before a check looks at Codex to the end of the turn it
+                               started: one at a time for that home
   agent/                 0700  the signer (`wim signer`), when one was ever started here
     sock                 0600  its Unix socket (Windows: a named pipe `\\.\pipe\wim-agent-<token>`)
     pipe                 0600  Windows only: the pipe's random token

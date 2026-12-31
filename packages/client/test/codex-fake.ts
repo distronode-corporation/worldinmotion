@@ -59,7 +59,11 @@ export class FakeCodex {
   }
 
   /** Loaded threads, as `thread/loaded/list` and `thread/list` describe them. */
-  threads(rows: Array<{ id: string; status: string; updatedAt?: number; recencyAt?: number; createdAt?: number }>): void {
+  threads(rows: Array<{ id: string; status: string; updatedAt?: number; recencyAt?: number; createdAt?: number; turns?: unknown }>): void {
+    this.handlers.set("thread/read", (p) => {
+      const r = rows.find((x) => x.id === p["threadId"]);
+      return r === undefined ? { error: { code: -32600, message: "no such thread" } } : { thread: { id: r.id, status: { type: r.status }, updatedAt: 1, ...(p["includeTurns"] === true ? { turns: r.turns } : {}) } };
+    });
     this.handlers.set("thread/loaded/list", () => ({ data: rows.map((r) => r.id), nextCursor: null }));
     this.handlers.set("thread/list", () => ({ data: rows.map((r) => ({ id: r.id, status: { type: r.status }, updatedAt: r.updatedAt ?? 1, recencyAt: r.recencyAt ?? null, createdAt: r.createdAt ?? null, preview: "ignored", cwd: "/x" })), nextCursor: null }));
   }
@@ -70,6 +74,21 @@ export class FakeCodex {
       if (complete) setTimeout(() => conn.send({ method: "turn/completed", params: { threadId: params["threadId"], turn: { id: id ?? "unnamed", status: "completed" } } }), 5);
       return id === undefined ? {} : { turn: { id, status: "inProgress" } };
     });
+  }
+
+  /**
+   * `thread/start` makes chats with these ids, and `thread/resume` takes only those: both answer
+   * with the permissions they were asked for, as Codex does.
+   */
+  chats(...ids: string[]): void {
+    const made = new Set<string>();
+    const answer = (id: string, p: Record<string, unknown>) => ({ thread: { id }, cwd: p["cwd"], approvalPolicy: p["approvalPolicy"], sandbox: { type: p["sandbox"] === "read-only" ? "readOnly" : "dangerFullAccess", networkAccess: false } });
+    this.handlers.set("thread/start", (p) => {
+      const id = ids.shift()!;
+      made.add(id);
+      return answer(id, p);
+    });
+    this.handlers.set("thread/resume", (p) => (made.has(p["threadId"] as string) ? answer(p["threadId"] as string, p) : { error: { code: -32600, message: "no such thread" } }));
   }
 
   methods(): string[] {

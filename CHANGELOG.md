@@ -22,9 +22,16 @@ body line with a bracket.
   start it, needs ChatGPT 26.1218 or newer and does nothing while the app is closed. `wim codex
   desktop-wake unit` prints a launchd agent or a systemd user service
   ([docs/peers.md](docs/peers.md#waking-a-chat-in-the-chatgpt-app-experimental)).
+- **`wim codex panel-wake --mode headless` answers with no Codex panel open (experimental).** wim keeps one
+  Codex chat for the session, in a Codex home and an app-server of its own. The chat cannot change files
+  or approve anything, but it can read every file your account can and send it to your mesh: use it only
+  with senders you would give those files to. `units` prints everything the setup needs. Without `--mode`,
+  nothing changes. It was not yet tried with a real Codex
+  ([docs/peers.md](docs/peers.md#answering-with-no-panel-open)).
 
 ### Changed
 
+- **`wim` refuses `--as` or `--mesh` given twice.** Before, the last one counted.
 - **The commands that verify a download also check the release tag.** `gh attestation verify` now
   names `release.yml` and the version's tag, for `wim.mjs` and for the relay image, so it accepts only
   what that release built ([docs/install.md](docs/install.md)).

@@ -2054,7 +2054,44 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
 - **Who can reach the socket.** The control socket is Codex's, under `~/.codex` (or `$CODEX_HOME`
   when set), open to any process of the same OS user, which can start turns on it with or without
   wim (section 5.8). The waker adds no access to it.
-- **What it does not cover.** A woken turn runs with the panel's own permissions and sandbox, as a
+- **A chat with nobody at it (`--mode headless`).** Off unless the person sets it up. The turn then runs in
+  a chat wim keeps, and these differ:
+  - *It has a Codex home and an app-server of its own.* The person names the home (`--codex-home`). wim
+    refuses their own (`~/.codex`, `$CODEX_HOME`, by any path to it) and a socket that is theirs. So every
+    chat there is the waker's, and none has to be told from a chat a person opened: a lost record can end a
+    chat, never reach a person's.
+  - *Its permissions are fixed.* The sandbox is read-only with no network, and the approval policy is
+    `never`: what the sandbox does not allow fails, and Codex asks nobody. wim sends this when it makes or
+    resumes the chat and with each turn, and starts no turn unless Codex's answer says all of it, the missing
+    network included. A chat that is loaded keeps its old settings whatever a resume asks for, so the
+    answer counts, not the request.
+  - *Nothing else runs outside the sandbox.* Under `never`, Codex still runs what its rules allow, and MCP
+    tools, apps, hooks and web search work outside the sandbox. So the home holds wim's one rules file and
+    wim's settings, which turn web search and apps off. Each check compares both with what wim prints and
+    starts nothing when they differ, or when there is another rules file or a `hooks.json`. Codex reads them
+    when it starts, so a file changed and changed back between two checks is not seen, nor is a
+    system-wide Codex configuration.
+  - *The two commands it needs.* `wim inbox` and `wim send` for one session and one mesh run outside the
+    sandbox. Codex matches a rule by a command's first words and, for a full path, by its last name, so
+    the `host_executable` line limits it to the real `wim`, and `wim` refuses `--as` or `--mesh` given
+    twice: the last one would otherwise name another session past the rule.
+  - *What reading allows.* The read-only sandbox can read every file the OS user can, ssh keys and wim's
+    and Codex's own files included, and the model can send what it read to any session in the mesh. A
+    peer's text can ask it to, and nobody watches. wim's secret check catches accidents, not intent. An
+    encrypted key file keeps wim's keys from this, not the rest. Codex's profiles that deny reads are
+    no way out: with one, an allow rule no longer lifts the sandbox, so `wim send` fails. The headless worker
+    (`wim agent install --cli codex`) reads only its own directory: use that for senders you would not
+    give these files to.
+  - *Nothing is approved.* Any request Codex still makes in such a turn is answered with an error, never a
+    yes, and the turn is interrupted. So is a turn that runs past 30 minutes. Until one that does not stop is seen to end, no
+    other starts, so two never read the same mail. The same holds when Codex does not say whether a turn
+    runs, and when wim's record of the chat cannot be read.
+  - *The sender is told.* When a turn fails, is stopped, or ends with the messages unread, wim answers each
+    direct message or task that this wake announced, once, with a fixed line that says why. It holds
+    nothing a peer or Codex wrote and is marked derived. A result, or a message that was itself derived,
+    gets no such answer, so two such sessions cannot keep waking each other with them.
+  - *How it was checked.* With automated tests against a stand-in for the app-server, not with a real Codex.
+- **What it does not cover.** A woken turn in the panel runs with the panel's own permissions and sandbox, as a
   turn the person starts does. Codex's `wim inbox` can find the session busy for the moment a check
   holds it, and then says so (exit 3). The commands were checked
   on macOS against a real panel (Codex 0.179.0): a normal wake, and one whose `turn/start` was
