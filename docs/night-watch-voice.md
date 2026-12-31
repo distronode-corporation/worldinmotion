@@ -87,7 +87,10 @@ refuses wake actions. A separate incident keeps its own place on the page.
 A voice disconnect is an unanswered attempt. The normal loop owns subsequent calls.
 Use one private SQLite database per deployment to persist call reservations and shared
 attempt counts. After an uncertain dial or restart the adapter waits out the reserved
-ring, setup and call time before redialing. Keep the conventional attempt interval and
+ring, setup and call time before redialing. When the provider refuses the conversation
+outright, no call exists, so the ordinary call goes out in the same attempt. A page that a
+restart cut short keeps the attempts it had left. A new page, such as one a person asks for
+with `wim night-watch escalate`, gets all of them again. Keep the conventional attempt interval and
 key window long enough for verification. If the database becomes unavailable the
 ordinary provider remains available, but restart accounting cannot be guaranteed.
 Disable new voice admissions, drain outstanding calls, then omit the adapter to revert.

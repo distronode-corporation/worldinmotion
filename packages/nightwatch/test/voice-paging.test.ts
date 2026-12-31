@@ -5,7 +5,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { parseConfig } from "../src/config.ts";
-import { emptyState, readState, type Incident } from "../src/state.ts";
+import { emptyState, readState, writeDecision, type Incident } from "../src/state.ts";
 import { TwilioProvider } from "../src/twilio.ts";
 import { Budget, estimate } from "../src/voice/budget.ts";
 import { voicePaging } from "../src/voice/paging.ts";
@@ -27,7 +27,7 @@ function fixture() {
   const standard = new FakeProvider([[{ status: "completed" }]], [], clock);
   const active = vi.fn(() => ["a"]);
   const voice = voicePaging({ twilio, budget, origin: "https://example.org", sleep: clock.sleep });
-  const provider = voice(standard, active, 2);
+  const provider = voice(standard, active, 2, false);
   return { db, budget, config, clock, http, enabled, twilio, standard, voice, provider, active };
 }
 
@@ -91,9 +91,9 @@ it("bounds ambiguous failures and never overlaps a prior voice call on restart",
     http.mockResolvedValueOnce(Response.json(value));
     await expect(provider.createCall(request)).rejects.toThrow("Conversation unavailable");
     const start = clock.t;
-    await voice(standard, active, 2).createCall(request);
+    await voice(standard, active, 2, true).createCall(request);
     expect(clock.t - start).toBe(145000);
-    await expect(voice(standard, active, 2).createCall(request)).rejects.toThrow("budget exhausted");
+    await expect(voice(standard, active, 2, true).createCall(request)).rejects.toThrow("budget exhausted");
     expect(standard.calls).toHaveLength(1);
   }
   const { active, http, provider } = fixture();
@@ -102,6 +102,34 @@ it("bounds ambiguous failures and never overlaps a prior voice call on restart",
   active.mockReturnValueOnce(["a"]).mockReturnValue([]);
   await expect(provider.createCall(request)).rejects.toThrow("closed");
   await expect(provider.createCall(request)).rejects.toThrow("closed");
+});
+
+it("rings the ordinary way at once when the provider refuses the conversation", async () => {
+  for (const status of [400, 401, 429]) {
+    const { http, provider, budget, standard, clock, db } = fixture();
+    http.mockResolvedValueOnce(Response.json({ code: 21205, message: "private" }, { status }));
+    const start = clock.t;
+    await provider.createCall(request);
+    expect(standard.calls).toHaveLength(1);
+    await provider.createCall({ ...request, attempt: 2 }).catch(() => undefined);
+    expect(clock.t).toBe(start);
+    expect(budget.remaining("a")).toBe(0);
+    // Released from the wait, never from the spend.
+    expect(db.prepare("SELECT cents FROM calls").all()).toHaveLength(1);
+  }
+  const lost = fixture();
+  lost.http.mockImplementationOnce(async () => {
+    lost.db.exec("DROP TABLE calls");
+    return new Response("", { status: 403 });
+  });
+  await lost.provider.createCall(request);
+  expect(lost.standard.calls).toHaveLength(1);
+  // A server error may come after the call was placed: nothing else rings beside it.
+  const unsure = fixture();
+  unsure.http.mockResolvedValueOnce(new Response("", { status: 503 }));
+  await expect(unsure.provider.createCall(request)).rejects.toThrow("Conversation unavailable");
+  expect(unsure.standard.calls).toHaveLength(0);
+  expect(unsure.budget.remaining("a")).toBeGreaterThan(0);
 });
 
 it("preserves ordinary paging on budget and provider failures", async () => {
@@ -120,13 +148,14 @@ it("preserves ordinary paging on budget and provider failures", async () => {
   expect(standard.calls).toHaveLength(2);
 });
 
-function watch() {
+function watch(cls: "wake" | "agent-confirm" = "wake") {
   const f = fixture();
   const base = baseConfig();
   const config = parseConfig(JSON.stringify({
     ...base, phone: { ...base.phone as object, call: { attempts: 2, finalSms: false } },
     sources: [{ type: "prometheus", name: "prom", url: "https://prom.example" }],
-    rules: [{ match: ['severity="critical"'], class: "wake" }],
+    rules: [{ match: ['severity="critical"'], class: cls }],
+    classes: { ...base.classes as object, wake: { channel: "call" }, "agent-confirm": { channel: "call" } },
   }));
   const dir = scratch();
   const deps: WatcherDeps = {
@@ -159,6 +188,7 @@ it("keeps the wake live until a persisted phone decision and never acknowledges 
   const saved = (await readState(dir)).state;
   expect(saved.incidents.key).toMatchObject({ by: "phone", status: "acked" });
   expect(saved.incidents.other!.status).toBe("paging");
+  expect(deps.log).toHaveBeenCalledWith("incident a: acknowledged by a verified caller");
   const restarted = new Watcher({ ...deps, state: saved });
   expect(restarted.state.incidents.key!.status).toBe("acked");
   expect(restarted.state.incidents.other!.status).toBe("waiting");
@@ -190,4 +220,32 @@ it("picks the first call for a conversation, then uses the normal retry loop on 
   expect(http).toHaveBeenCalledTimes(2);
   expect(standard.calls.map((r) => r.attempt)).toEqual([2]);
   expect(Object.values(watcher.state.incidents)[0]!.status).toBe("paged");
+});
+
+it("gives a page someone asks for again every call, and one a restart cut short only what was left", async () => {
+  const { watcher, http, standard, dir, budget, deps } = watch("agent-confirm");
+  const ended = [{ status: "completed" }];
+  standard.scenarios.push(ended, ended, ended);
+  http.mockResolvedValueOnce(Response.json({ sid })).mockResolvedValueOnce(Response.json({ status: "completed" }));
+  await watcher.tick();
+  await watcher.idle();
+  expect(standard.calls).toHaveLength(1);
+  const { id } = Object.values(watcher.state.incidents)[0]!;
+  await writeDecision(dir, { v: 1, id, action: "escalate", by: "person", at: 1 });
+  await watcher.tick();
+  await watcher.idle();
+  expect(standard.calls.map((r) => r.attempt)).toEqual([2, 1, 2]);
+  expect(http).toHaveBeenCalledTimes(2);
+  // A stop in the middle of a page: only the calls it had left, none when both were placed.
+  for (const [used, left] of [[1, 1], [2, 0]] as const) {
+    const state = structuredClone(watcher.state);
+    Object.values(state.incidents)[0]!.status = "paging";
+    budget.renew([id]);
+    for (let n = 0; n < used; n++) budget.attempt([id], 2);
+    const before = standard.calls.length;
+    const restarted = new Watcher({ ...deps, state });
+    await restarted.tick();
+    await restarted.idle();
+    expect(standard.calls.length - before).toBe(left);
+  }
 });
