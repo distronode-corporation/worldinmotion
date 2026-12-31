@@ -6,11 +6,13 @@
 // the words, the refusals and the real sockets, files and processes the commands use.
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { dirname, join } from "node:path";
+import { promises as fs } from "node:fs";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { Poll } from "@worldinmotion/protocol";
 import { runProgram, type Run } from "./autostart.ts";
 import { DEFAULT_CODEX, DESKTOP_NAME, desktopApp, desktopService, isThreadId, runDesktopWake } from "./codexdesktop.ts";
+import { headlessChat, SANDBOXES, type HeadlessSettings, type Sandbox } from "./codexheadless.ts";
 import { Backoff, Turns, connectCodex, controlSocket, DEFAULT_NAME, newestCodex, openSocket, panelBridge, panelUnits, runPanelWake, type Child, type CodexConnection, type WakerOptions } from "./codexwake.ts";
 import { SetupError } from "./errors.ts";
 import type { FsEnv } from "./fsx.ts";
@@ -19,6 +21,7 @@ import { agentEnv } from "./secretout.ts";
 import type { SessionFiles } from "./session.ts";
 
 export const CODEX_USAGE = `wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental)
+  wim codex panel-wake [units --launchd [server|wake]] --mode headless|auto --cwd <dir> [--sandbox read-only|workspace-write] [--model <name>] [--effort <level>] [--as <name>] (experimental: answers with no panel open)
   wim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)
   wim codex desktop-wake --thread <chat id> [--as <name>] [--codex <path>] [--once] | wim codex desktop-wake unit --launchd|--systemd --thread <chat id> [--as <name>] [--codex <path>] (experimental)`;
 
@@ -39,6 +42,8 @@ export type CodexDeps = {
   mesh: () => Promise<MeshFiles>;
   /** Opens the CLI session `name`, lets the relay hand over its queue, and closes it. */
   drain: (name: string, poll?: Poll, turnEnded?: boolean, polled?: () => void) => Promise<SessionFiles>;
+  /** Answers the messages and tasks with these ids as the CLI session `name`. */
+  tell: (name: string, ids: readonly string[], text: string) => Promise<void>;
   fsEnv: FsEnv;
   /** What runs this wim: the launchd agents run it. */
   wim: readonly string[];
@@ -65,9 +70,42 @@ const usage = (): never => {
 /** `$CODEX_HOME`, else `~/.codex`. */
 const codexHome = (d: CodexDeps): string => d.env["CODEX_HOME"] || join(d.homedir, ".codex");
 
+/** The flags of a headless chat, in the order the printed agent carries them. */
+const HEADLESS_FLAGS = ["mode", "cwd", "sandbox", "model", "effort"] as const;
+
+/** Whether `path` is `dir` or lies under it. */
+const within = (path: string, dir: string): boolean => {
+  const r = relative(dir, path);
+  return r !== ".." && !/^\.\.[\\/]/.test(r) && !isAbsolute(r);
+};
+
+/** The headless chat's settings from the flags, checked; undefined in the default mode, which takes none of them. */
+async function headlessSettings(d: CodexDeps): Promise<HeadlessSettings | undefined> {
+  const [mode = "panel", dir, sandbox = "read-only", model, effort] = HEADLESS_FLAGS.map((f) => d.flags.get(f));
+  if (mode !== "panel" && mode !== "headless" && mode !== "auto") throw new SetupError("--mode is panel, headless or auto");
+  if (mode === "panel") {
+    if (HEADLESS_FLAGS.some((f) => f !== "mode" && d.flags.has(f))) throw new SetupError("--cwd, --sandbox, --model and --effort are for --mode headless or auto: in the panel each chat keeps its own");
+    return undefined;
+  }
+  if (typeof dir !== "string" || !isAbsolute(dir)) throw new SetupError(`--mode ${mode} needs --cwd <dir>, the full path of the directory Codex works in when nobody is there`);
+  const cwd = await fs.realpath(dir).catch(() => undefined);
+  if (cwd === undefined || !(await fs.stat(cwd)).isDirectory()) throw new SetupError(`--cwd ${dir} is not a directory`);
+  if (typeof sandbox !== "string" || !Object.hasOwn(SANDBOXES, sandbox)) throw new SetupError("--sandbox is read-only or workspace-write: a chat with nobody at it never gets full access");
+  if (sandbox === "workspace-write") {
+    for (const kept of [d.homedir, d.wimHome, codexHome(d)]) {
+      const real = await fs.realpath(kept).catch(() => kept);
+      if (within(real, cwd)) throw new SetupError(`--sandbox workspace-write would let Codex change ${kept}, which is in ${dir}: choose a directory that does not hold it`);
+    }
+  }
+  if (model !== undefined && (typeof model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/.test(model))) throw new SetupError("--model takes a model's name");
+  if (effort !== undefined && (typeof effort !== "string" || !/^[a-z]{1,16}$/.test(effort))) throw new SetupError("--effort takes a reasoning effort, as low, medium or high");
+  return { auto: mode === "auto", cwd, sandbox: sandbox as Sandbox, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) };
+}
+
 /** Runs `wim codex ...`. */
 export async function codexCommand(d: CodexDeps): Promise<number> {
   const [action, ...rest] = d.positional;
+  if (action !== "panel-wake" && HEADLESS_FLAGS.some((f) => d.flags.has(f))) return usage();
   if (action === "desktop-wake") return desktopWake(d, rest);
   if ((action !== "panel-wake" && action !== "panel-bridge") || d.flags.has("thread") || d.flags.has("systemd")) return usage();
   if (action === "panel-bridge") return bridge(d, rest);
@@ -75,7 +113,9 @@ export async function codexCommand(d: CodexDeps): Promise<number> {
   if (rest[0] === "units") return units(d, rest.slice(1));
   if (rest.length > 0 || d.flags.has("launchd") || d.flags.has("codex")) return usage();
   const sock = d.sock ?? controlSocket(codexHome(d));
-  return runPanelWake({ ...(await waker(d)), turns: new Turns(), sock, connect: d.connect ?? ((s) => connectCodex(s, d.version)) });
+  const settings = await headlessSettings(d);
+  const headless = settings === undefined ? {} : { headless: headlessChat(settings, d.fsEnv, d.now, (ids, text) => d.tell(d.name(), ids, text)) };
+  return runPanelWake({ ...(await waker(d)), ...headless, turns: new Turns(), sock, connect: d.connect ?? ((s) => connectCodex(s, d.version)) });
 }
 
 /** Refuses to start or print a waker in an agent's shell: which chat a message may wake is the person's choice. */
@@ -129,9 +169,11 @@ async function desktopWake(d: CodexDeps, rest: readonly string[]): Promise<numbe
   return 0;
 }
 
-function units(d: CodexDeps, rest: readonly string[]): number {
+async function units(d: CodexDeps, rest: readonly string[]): Promise<number> {
   const only = rest[0];
   if (d.flags.get("launchd") !== true || rest.length > 1 || (only !== undefined && only !== "server" && only !== "wake") || d.flags.has("once") || d.flags.has("codex")) return usage();
+  const settings = await headlessSettings(d);
+  const args = settings === undefined ? [] : HEADLESS_FLAGS.flatMap((f) => (d.flags.has(f) ? [`--${f}`, f === "cwd" ? settings.cwd : String(d.flags.get(f))] : []));
   const path = [...new Set([dirname(d.wim[0]!), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"])].join(":");
   const home = d.env["CODEX_HOME"];
   const mesh = d.flags.get("mesh");
@@ -143,6 +185,7 @@ function units(d: CodexDeps, rest: readonly string[]): number {
       userHome: d.homedir,
       name: d.name(),
       path,
+      args,
       ...(home ? { codexHome: home } : {}),
       ...(meshId ? { mesh: meshId } : {}),
       ...(only === undefined ? {} : { only }),

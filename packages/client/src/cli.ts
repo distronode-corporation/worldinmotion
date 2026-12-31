@@ -169,7 +169,7 @@ type Args = { positional: string[]; flags: Map<string, string | true> };
 const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "thread", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd", "codex"]);
+const VALUE_FLAGS = new Set(["as", "thread", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd", "codex", "sandbox", "model", "effort"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -203,7 +203,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   // The worker, and the signer's words under their old name for one release (agentRoute).
   agent: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "as", "take", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "once", "config", "worker", "kit", "service", "cli", "senders", "accept-derived-from", "cwd", "dry-run", "wim"],
   run: ["prompt"],
-  codex: ["as", "once", "launchd", "systemd", "codex", "thread"],
+  codex: ["as", "once", "launchd", "systemd", "codex", "thread", "mode", "cwd", "sandbox", "model", "effort"],
   mcp: ["kind"],
   "crash-reports": [],
   "legacy-boxes": [],
@@ -747,6 +747,16 @@ export async function main(argv: readonly string[], env: Record<string, string |
               await s.listPeers();
               await s.settled();
               return s.files;
+            } finally {
+              await ctx.finish(s);
+            }
+          },
+          tell: async (name, ids, text) => {
+            const s = await ctx.session(name, { agent: true });
+            try {
+              // One the turn answered itself is refused: the others are still told.
+              const failed = (await Promise.allSettled(ids.map((id) => s.reply(id, "failed", text)))).find((r) => r.status === "rejected");
+              if (failed !== undefined) throw failed.reason;
             } finally {
               await ctx.finish(s);
             }

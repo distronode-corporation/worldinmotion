@@ -72,6 +72,21 @@ export class FakeCodex {
     });
   }
 
+  /**
+   * `thread/start` makes chats with these ids, and `thread/resume` takes only those: both answer
+   * with the permissions they were asked for, as Codex does.
+   */
+  chats(...ids: string[]): void {
+    const made = new Set<string>();
+    const answer = (id: string, p: Record<string, unknown>) => ({ thread: { id }, cwd: p["cwd"], approvalPolicy: p["approvalPolicy"], sandbox: { type: p["sandbox"] === "read-only" ? "readOnly" : "workspaceWrite", networkAccess: false } });
+    this.handlers.set("thread/start", (p) => {
+      const id = ids.shift()!;
+      made.add(id);
+      return answer(id, p);
+    });
+    this.handlers.set("thread/resume", (p) => (made.has(p["threadId"] as string) ? answer(p["threadId"] as string, p) : { error: { code: -32600, message: "no such thread" } }));
+  }
+
   methods(): string[] {
     return this.calls.map((c) => c.method);
   }

@@ -65,11 +65,16 @@ export function wakeText(messages: number, notices = 0): string {
 /** What waits in a session that may wake: how many messages and notices, and the newest item's number. */
 export type Waiting = { messages: number; notices: number; newest: number };
 
-/** The unread items in `files`' spool that may wake (wakeKind), counted; undefined when there are none. */
-export async function waitingIn(mesh: MeshFiles, files: SessionFiles, env: FsEnv, now: number): Promise<Waiting | undefined> {
+/** The unread items in `files`' spool that may wake (wakeKind). */
+export async function waitingItems(mesh: MeshFiles, files: SessionFiles, env: FsEnv, now: number): Promise<SpoolItem[]> {
   const config = await mesh.loadConfig();
   const paused = new Set((await readPauses(files.breakerPath, now)).map((p) => p.peer));
-  const items = (await new Spool(files.spoolDir, env, 0).unread()).map((i) => ({ cursor: i.cursor, kind: wakeKind(i, config, paused) })).filter((i) => i.kind !== undefined);
+  return (await new Spool(files.spoolDir, env, 0).unread()).filter((i) => wakeKind(i, config, paused) !== undefined);
+}
+
+/** Those items, counted; undefined when there are none. */
+export async function waitingIn(mesh: MeshFiles, files: SessionFiles, env: FsEnv, now: number): Promise<Waiting | undefined> {
+  const items = await waitingItems(mesh, files, env, now);
   if (items.length === 0) return undefined;
   const notices = items.filter((i) => i.kind === "notice").length;
   return { messages: items.length - notices, notices, newest: Math.max(...items.map((i) => i.cursor)) };

@@ -37,7 +37,8 @@ import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 import { listSessions, SessionFiles, SessionKeys } from "./session.ts";
 import { openPoll } from "./standby.ts";
-import { announce, announced, markIdle, releaseMark, waitingIn, waitingLine, withdraw, type MeshMark } from "./wake.ts";
+import type { SpoolItem } from "./spool.ts";
+import { announce, announced, markIdle, releaseMark, waitingIn, waitingItems, waitingLine, withdraw, type MeshMark } from "./wake.ts";
 
 /** How often the waker looks. */
 export const POLL_MS = 15_000;
@@ -162,7 +163,8 @@ export class CodexRpcError extends Error {}
 
 /**
  * JSON-RPC to the app-server over its control socket (Codex's flavour: no `jsonrpc` field). A
- * request the server makes of this client (an approval) is left for the panel to answer.
+ * request the server makes of this client (an approval) is left for the panel to answer, unless
+ * `refuse` says why not.
  */
 export class CodexConnection {
   private next = 1;
@@ -173,6 +175,8 @@ export class CodexConnection {
   private readonly ws: WebSocket;
   private readonly requestMs: number;
   private ended = false;
+  /** Why this client refuses a request the server makes of it, or undefined to leave it. A refusal is an error answer, never a decision. */
+  refuse: (method: string, params: unknown) => string | undefined = ignore;
 
   constructor(ws: WebSocket, requestMs = REQUEST_MS) {
     this.ws = ws;
@@ -199,6 +203,10 @@ export class CodexConnection {
     if (typeof msg !== "object" || msg === null) return;
     if (typeof msg.method === "string") {
       if (msg.id === undefined) for (const l of this.listeners) l(msg.method, msg.params);
+      else {
+        const why = this.refuse(msg.method, msg.params);
+        if (why !== undefined) this.ws.send(JSON.stringify({ id: msg.id, error: { code: -32000, message: why } }));
+      }
       return;
     }
     const w = typeof msg.id === "number" ? this.waiting.get(msg.id) : undefined;
@@ -225,6 +233,11 @@ export class CodexConnection {
 
   notify(method: string): void {
     this.ws.send(JSON.stringify({ method }));
+  }
+
+  /** Whether the connection has closed. */
+  get lost(): boolean {
+    return this.ended;
   }
 
   /** Calls `fn` for each notification until the returned function is called. */
@@ -466,7 +479,36 @@ export type WakerOptions = {
   once: boolean;
 };
 
+/** The headless chat's thread, and the last one it replaced. */
+export type OwnChat = { thread?: string; left?: string };
+
+/** The chat with nobody at it that `--mode headless|auto` keeps (codexheadless.ts). */
+export type Headless = {
+  /** An open idle chat goes first (`--mode auto`). */
+  auto: boolean;
+  /** What the waker says it does when it starts. */
+  what: string;
+  /** What each `turn/start` in the chat adds: its directory, permissions, model and effort. */
+  turn: Record<string, unknown>;
+  /**
+   * The chat as this check finds it: its thread id, none when there is none yet, and the one it
+   * replaced, which is no open chat either. `active` says whether a turn runs in a thread. A chat
+   * whose turn ran too long is left first, and `log` told.
+   */
+  find: (c: CodexConnection, files: SessionFiles, active: (thread: string) => boolean, log: (line: string) => void) => Promise<OwnChat>;
+  /** Resumes the chat, or makes a new one and says why. Rejects unless Codex confirms its permissions. */
+  open: (c: CodexConnection, files: SessionFiles, log: (line: string) => void) => Promise<string>;
+  /** Writes down the turn: before it is asked for, once it has an id, and once the waker stops watching it. */
+  starting: (files: SessionFiles) => Promise<void>;
+  started: (files: SessionFiles, id: string) => Promise<void>;
+  over: (files: SessionFiles, ended: boolean) => Promise<void>;
+  /** Answers the messages and tasks with these ids, as the session. */
+  tell: (ids: readonly string[], text: string) => Promise<void>;
+};
+
 export type PanelWakeOptions = WakerOptions & {
+  /** The chat to use with no panel open; none in the default mode. */
+  headless?: Headless;
   /** The turns this waker's checks saw start (one per process). */
   turns: Turns;
   sock: string;
@@ -477,7 +519,7 @@ export type PanelWakeOptions = WakerOptions & {
 export type Outcome = { woke: string } | { why: string };
 
 /** Runs the panel's waker (runWaker). */
-export const runPanelWake = (o: PanelWakeOptions): Promise<number> => runWaker(o, `panel-wake (experimental): wakes the Codex panel on ${o.sock}`, check);
+export const runPanelWake = (o: PanelWakeOptions): Promise<number> => runWaker(o, `panel-wake (experimental): ${o.headless?.what ?? "wakes the Codex panel"} on ${o.sock}`, check);
 
 /** Runs a waker until the signal aborts (or one check with `once`). Always 0: a check's trouble is said, never fatal. */
 export async function runWaker<O extends WakerOptions>(o: O, what: string, look: (o: O) => Promise<Outcome>): Promise<number> {
@@ -579,12 +621,12 @@ export async function check(o: PanelWakeOptions): Promise<Outcome> {
 
 async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome> {
   const now = o.now();
-  const rows = await loadedRows(c);
-  const thread = pickThread(rows);
+  const loaded = await loadedRows(c);
+  const { rows, target, headless } = await pick(c, o, loaded);
   const turns = o.turns.look(rows, now);
   // While a turn the person started runs, the check only checks in, as stayBusy does for a woken one.
-  const running = typeof thread !== "string" && thread.why === RUNNING && !o.once;
-  if (typeof thread !== "string" && !running) return thread;
+  const running = typeof target !== "string" && target.why === RUNNING && !o.once;
+  if (typeof target !== "string" && !running) return target;
   // One check alone promises no other, so its card says nothing.
   const poll = o.once ? undefined : running ? BUSY : POLL;
   const held = await heldNow(o.mesh, o.name, o.fsEnv, o.now);
@@ -598,7 +640,7 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   const files = await o.drain(poll, turns.came, turns.note).catch((error: unknown) => `cannot read the session ${o.name}: ${(error as Error).message}`);
   if (typeof files === "string") return { why: files };
   // What came stays unread in the spool: the turn reads it only if it looks, else it wakes afterwards.
-  if (typeof thread !== "string") return thread;
+  if (typeof target !== "string") return target;
   // The drain takes a while: a stop or the kill switch meanwhile takes no wake.
   const halt = await halted(o);
   if (halt !== undefined) return { why: halt };
@@ -606,11 +648,13 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   if (waiting === undefined) return { why: "nothing waiting that may wake" };
   const backoff = backingOff(o, waiting.newest);
   if (backoff !== undefined) return { why: backoff };
+  const items = headless === undefined ? [] : (await waitingItems(o.mesh, files, o.fsEnv, o.now())).filter((i) => i.cursor <= waiting.newest);
   const key = `codex-panel\0${o.name}`;
   const reserved = await reserveWake(files, key, waiting.newest, o.now, o.fsEnv);
   if (typeof reserved === "string") return { why: reserved };
   // No turn started: the reservation is given back, the mark with it.
   const giveBack = (): Promise<void> => release(files, key, waiting.newest, reserved, o.now, o.fsEnv);
+  let thread = target;
   // The session reads `busy-mesh` from here on, until a turn mark ends the mesh turn.
   let turnId: string | undefined;
   let done!: () => void;
@@ -624,8 +668,21 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   const over = new AbortController();
   let staying: Promise<void> | undefined;
   let asked = false;
+  let refusedAsk!: (how: string) => void;
+  const refusal = new Promise<string>((resolve) => (refusedAsk = resolve));
   try {
-    await c.request("thread/resume", { threadId: thread });
+    if (headless === undefined) await c.request("thread/resume", { threadId: thread });
+    else {
+      thread = await headless.open(c, files, (line) => say(o, line));
+      await headless.starting(files);
+      c.refuse = (method, params) => {
+        const p = params as { threadId?: unknown; conversationId?: unknown } | null | undefined;
+        const of = p?.threadId ?? p?.conversationId;
+        if (typeof of === "string" && of !== thread) return undefined;
+        refusedAsk(`asked for something only a person can give (${JSON.stringify(method.slice(0, 80))}), and nobody is there`);
+        return NOBODY;
+      };
+    }
     // The last look before the turn, with nothing awaited between it and turn/start: Ctrl-C,
     // SIGTERM or the kill switch while resuming asks for no turn.
     const stopped = await halted(o);
@@ -634,29 +691,40 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
       return { why: stopped };
     }
     asked = true;
-    const started = (await c.request("turn/start", { threadId: thread, input: [{ type: "text", text: panelWakeText(o.name, basename(o.mesh.dir), waiting.messages, waiting.notices) }] })) as { turn?: { id?: unknown } } | null;
+    const started = (await c.request("turn/start", { threadId: thread, input: [{ type: "text", text: panelWakeText(o.name, basename(o.mesh.dir), waiting.messages, waiting.notices, headless === undefined ? undefined : "This chat") }], ...headless?.turn })) as { turn?: { id?: unknown } } | null;
     turnId = typeof started?.turn?.id === "string" ? started.turn.id : undefined;
     if (o.backoff.refusals > 0) resetBackoff(o, "a turn started");
+    if (headless !== undefined && turnId !== undefined) await headless.started(files, turnId).catch(ignore);
     if (!o.once) staying = stayBusy(o, over.signal);
-    const how = await Promise.race([
+    let how = await Promise.race([
       completed.then(() => COMPLETED),
       c.closed.then(() => "was lost: the connection closed first"),
-      o.delay(TURN_MS, over.signal).then(() => `did not complete within ${TURN_MS / 60_000} minutes`),
-      stop.promise.then(() => "was left running: the waker stopped"),
+      o.delay(TURN_MS, over.signal).then(() => LATE),
+      stop.promise.then(() => STOPPING),
+      refusal,
     ]);
+    let ended = how === COMPLETED;
+    if (headless !== undefined) {
+      const settled = await settle(c, o, headless, { files, thread, turnId, how, items, completed }, async () => {
+        over.abort();
+        await staying;
+      });
+      ended = settled.ended;
+      how = settled.how;
+    }
     over.abort();
     // A turn that may still run keeps `busy-mesh`: that only marks more of what it sends as derived.
-    if (how === COMPLETED) await markIdle(files, o.now(), o.fsEnv).catch(ignore);
+    if (ended) await markIdle(files, o.now(), o.fsEnv).catch(ignore);
     await staying;
     // Only a turn seen to complete is over: what opens the session from here on says it is not busy,
     // and the relay hears so. After any other outcome the file keeps saying busy, for as long as
     // that counts: the next check that reaches the app-server says whether the turn still runs.
-    if (how === COMPLETED) {
+    if (ended) {
       const noted = (): void => o.turns.over(thread, o.now());
       if (staying === undefined) noted();
       else await openPoll(files, POLL, o.now(), o.fsEnv, true).then(noted, () => o.turns.missed());
     }
-    return { woke: `woke thread ${thread} (${waiting.messages} messages, ${waiting.notices} notices waiting); the turn ${how}${how === COMPLETED ? "" : ", and the session stays marked busy-mesh"}` };
+    return { woke: `woke ${headless === undefined ? "thread" : "the headless chat"} ${thread} (${waiting.messages} messages, ${waiting.notices} notices waiting); the turn ${how}${ended ? "" : ", and the session stays marked busy-mesh"}` };
   } catch (error) {
     // Nothing was asked yet, or the server refused the turn: no turn runs, so the items may wake
     // again and the mark is taken back. A turn/start with no answer may have started one:
@@ -674,6 +742,63 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
 }
 
 const COMPLETED = "completed";
+const LATE = `did not complete within ${TURN_MS / 60_000} minutes`;
+const STOPPING = "was left running: the waker stopped";
+/** The error every request gets in a headless turn. */
+const NOBODY = "refused by worldinmotion: this chat runs with nobody at it, so nothing is approved or answered";
+
+/**
+ * Where a wake goes: an open chat's thread, or `headless` with a thread that `open` gives later, or
+ * why nowhere; and the rows whose turns this session's peers hear of.
+ */
+async function pick(c: CodexConnection, o: PanelWakeOptions, loaded: ThreadRow[]): Promise<{ rows: ThreadRow[]; target: string | { why: string }; headless?: Headless }> {
+  const h = o.headless;
+  if (h === undefined) return { rows: loaded, target: pickThread(loaded) };
+  const files = await keyed(o.mesh, o.name, o.fsEnv, o.now);
+  const active = (thread: string): boolean => loaded.some((r) => r.id === thread && r.status === "active");
+  const own = files === undefined ? {} : await h.find(c, files, active, (line) => say(o, line));
+  const rows = loaded.filter((r) => r.id === own.thread || (h.auto && r.id !== own.left));
+  if (own.thread !== undefined && active(own.thread)) return { rows, target: { why: RUNNING } };
+  const open = h.auto ? pickThread(rows.filter((r) => r.id !== own.thread)) : { why: "" };
+  return typeof open === "string" || open.why === RUNNING ? { rows, target: open } : { rows, target: "", headless: h };
+}
+
+/**
+ * The end of a headless turn. One that asked for something, or ran too long, is interrupted: nobody
+ * else would. Then the senders hear why their messages got no answer, before the turn's mark ends,
+ * so what they get is derived. `quiesce` ends the check-ins, which hold the session.
+ */
+async function settle(
+  c: CodexConnection,
+  o: PanelWakeOptions,
+  h: Headless,
+  t: { files: SessionFiles; thread: string; turnId: string | undefined; how: string; items: readonly SpoolItem[]; completed: Promise<void> },
+  quiesce: () => Promise<void>,
+): Promise<{ ended: boolean; how: string }> {
+  let ended = t.how === COMPLETED;
+  let how = t.how;
+  let unanswered = t.items;
+  const cut = !ended && !o.signal.aborted && !c.lost;
+  if (cut) {
+    if (t.turnId !== undefined) await c.request("turn/interrupt", { threadId: t.thread, turnId: t.turnId }).catch(ignore);
+    ended = await Promise.race([t.completed.then(() => true), c.closed.then(() => false), o.delay(REQUEST_MS).then(() => false)]);
+    how = `${how}: ${ended ? "it was stopped" : "it did not stop when told to"}`;
+  }
+  await quiesce();
+  await h.over(t.files, ended).catch(ignore);
+  if (!cut) {
+    if (!ended) return { ended, how };
+    const unread = new Set((await waitingItems(o.mesh, t.files, o.fsEnv, o.now()).catch(() => [])).map((i) => i.id));
+    unanswered = t.items.filter((i) => unread.has(i.id));
+    if (unanswered.length === 0) return { ended, how };
+    how = `${how}, but left ${unanswered.length} of them unread: let Codex run wim inbox (docs/peers.md, answering with no panel open)`;
+  }
+  // A result or derived text gets no answer, or two such sessions could wake each other with these.
+  const ids = unanswered.filter((i) => i.kind === "task" || ((i.kind === "msg" || i.kind === "file") && i.direct === true && i.informs !== true)).map((i) => i.id);
+  const why = !cut ? "ended without reading it" : t.how === LATE ? "ran too long and was stopped" : "needed an approval, which nobody is there to give, and was stopped";
+  if (ids.length > 0) await h.tell(ids, `Automatic answer from wim, not from Codex: the Codex turn started for this message ${why}. The person at this device can see why in the log of wim codex panel-wake.`).catch((error: unknown) => say(o, `the sender was not told: ${(error as Error).message}`));
+  return { ended, how };
+}
 
 /** What the session's card says: how often it checks in. */
 export const POLL: Poll = { every: POLL_MS };
@@ -877,8 +1002,9 @@ export function plist(label: string, argv: readonly string[], env: Record<string
  * The launchd agents, printed for the person to install: the shared app-server (through the
  * bridge, which runs the newest extension's codex) and the waker. Never installed by wim. With
  * `only`, that one plist alone, as the file holds it; else both, each under the path it goes to.
+ * `args`: the waker's other options (its mode, and the headless chat's settings).
  */
-export function panelUnits(o: { wim: readonly string[]; wimHome: string; userHome: string; name: string; path: string; codexHome?: string; mesh?: string; only?: "server" | "wake" }): string {
+export function panelUnits(o: { wim: readonly string[]; wimHome: string; userHome: string; name: string; path: string; codexHome?: string; mesh?: string; only?: "server" | "wake"; args?: readonly string[] }): string {
   // The Codex home the command was given, so both agents and the panel's bridge share one socket.
   const env: Record<string, string> = { WIM_HOME: o.wimHome, PATH: o.path };
   if (o.codexHome !== undefined) env["CODEX_HOME"] = o.codexHome;
@@ -886,7 +1012,7 @@ export function panelUnits(o: { wim: readonly string[]; wimHome: string; userHom
   const units = {
     server: plist(LABELS.server, [...o.wim, "codex", "panel-bridge", "--", ...SERVER_ARGS], env, join(logs, "wim-codex-panel-appserver.log")),
     // The mesh the command was given: launchd's waker cannot choose one on a device in several.
-    wake: plist(LABELS.wake, [...o.wim, "codex", "panel-wake", "--as", o.name], o.mesh === undefined ? env : { ...env, WIM_MESH: o.mesh }, join(logs, "wim-codex-panel-wake.log")),
+    wake: plist(LABELS.wake, [...o.wim, "codex", "panel-wake", "--as", o.name, ...(o.args ?? [])], o.mesh === undefined ? env : { ...env, WIM_MESH: o.mesh }, join(logs, "wim-codex-panel-wake.log")),
   };
   if (o.only !== undefined) return `${units[o.only]}\n`;
   const where = (label: string): string => join(o.userHome, "Library", "LaunchAgents", `${label}.plist`);
