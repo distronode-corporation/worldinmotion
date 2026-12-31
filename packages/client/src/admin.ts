@@ -43,7 +43,7 @@ import {
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { withLock } from "./fsx.ts";
-import { Invites, ownInvite, PendingJoins, sameCode, screenJoin, type Screened } from "./joins.ts";
+import { EXPIRED, Invites, ownInvite, PendingJoins, sameCode, screenJoin, type Screened } from "./joins.ts";
 import { SetupError, type Device, type Home } from "./home.ts";
 import { DEFAULT_BREAKER, MeshFiles, setDevicePolicy, type MeshConfig } from "./mesh.ts";
 import { ClientError, relayRefusal, type MeshSession } from "./client.ts";
@@ -177,19 +177,20 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
   const pending = new PendingJoins(session.mesh, session.files.env);
   let others: Awaited<ReturnType<typeof pending.list>> = [];
   let over: Exclude<Screened, { outcome: "ok" }> | undefined;
+  const stop = (why: Exclude<Screened, { outcome: "ok" }>): Error => ((over = why), new Error(why.reason));
   try {
     await publishRoster(session, async (current) => {
       await session.joinsKept();
       // The person and the lock took a while: this invite may be over by now.
       const still = await screenJoin(invites, current, body, now());
-      if (still.outcome !== "ok") {
-        over = still;
-        throw new Error(still.reason);
-      }
+      if (still.outcome !== "ok") throw stop(still);
       // Read last, just before signing, so whatever came until now counts: also what came during that check.
       await session.joinsKept();
       others = (await pending.list(current, invites, now())).filter((p) => p.id === device.id && p.invite !== record.id);
-      return nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now());
+      // Reading them took a moment too: nothing is awaited between this look at the clock and the new roster.
+      const at = now();
+      if (record.exp <= at) throw stop(EXPIRED);
+      return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
     }, async () => {
       for (const id of [record.id, ...others.map((p) => p.invite)]) {
         await invites.markUsed(id);

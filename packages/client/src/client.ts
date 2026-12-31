@@ -677,6 +677,8 @@ export class MeshSession extends EventEmitter {
   private inbound: Promise<void> = Promise.resolve();
   /** The join requests received so far, being kept: beside the inbound queue, whose file downloads can take minutes. */
   private joins: Promise<void> = Promise.resolve();
+  /** The person's notifications about them. */
+  private announcing: Promise<void> = Promise.resolve();
   /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
   private heldLink: Link | undefined;
   /** Whether this session said it must be restarted to use the signer (inboundFailed). */
@@ -1349,6 +1351,7 @@ export class MeshSession extends EventEmitter {
     await this.ticked;
     await this.beaten;
     await this.inbound;
+    await this.announcing;
     // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
     await this.learning;
     try {
@@ -1608,9 +1611,7 @@ export class MeshSession extends EventEmitter {
         // `wim invite` decides these as they come; every session of an admin device also keeps
         // one that passes the checks for `wim devices admit`.
         this.emit("join", f.join);
-        this.joins = this.joins.then(() => this.keepJoin(f.join)).catch((e: unknown) => this.log(`wim: join request not kept: ${(e as Error).message}`));
-        // `settled` and `stop` wait for it too.
-        this.inbound = this.inbound.then(() => this.joins);
+        this.takeJoin(f.join);
         return;
       // Cards (SPEC section 17) only annotate peer rows: never spooled, never a wake.
       case "cards": {
@@ -1639,22 +1640,39 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
+   * Keeps a join request at once, beside the frames that came before it. One that is refused is checked
+   * again after them: a roster among them can have freed its name. `settled` and `stop` wait for both.
+   */
+  private takeJoin(body: JoinBody): void {
+    const failed = (e: unknown): void => this.log(`wim: join request not kept: ${(e as Error).message}`);
+    let again = false;
+    this.joins = this.joins.then(() => this.keepJoin(body)).then((kept) => void (again = !kept), failed);
+    const early = this.joins;
+    this.inbound = this.inbound.then(() => early).then(() => (again ? this.keepJoin(body) : undefined)).then(ignore, failed);
+  }
+
+  /**
    * Keeps a join request for the person (SPEC section 5): only one for an invite this device
    * issued that passes every check a person is not needed for. Its comparison code is not kept:
-   * the person types it from the new device's screen.
+   * the person types it from the new device's screen. Resolves once it is saved, or false when it was refused.
    */
-  private keepJoin(body: JoinBody): Promise<void> {
+  private keepJoin(body: JoinBody): Promise<boolean> {
     // Chained rather than awaited, so each decision sits in a plain function (see publishCard).
     return screenJoin(new Invites(this.o.mesh, this.o.env, this.now), this.roster, body, this.now()).then((screened) => {
-      if (screened.outcome !== "ok") return undefined;
-      return new PendingJoins(this.o.mesh, this.o.env).save(body, screened.record.exp, this.now()).then((fresh) => this.announceJoin(fresh, screened.device.name));
+      if (screened.outcome !== "ok") return false;
+      return new PendingJoins(this.o.mesh, this.o.env).save(body, screened.record.exp, this.now()).then((fresh) => {
+        this.announceJoin(fresh, screened.device.name);
+        return true;
+      });
     });
   }
 
-  /** Tells the person about a join request kept for the first time; one kept before is not news. */
-  private announceJoin(fresh: boolean, name: string): Promise<void> | undefined {
-    if (!fresh) return undefined;
-    return this.o.notifier?.notify(`worldinmotion: a device named ${name} asks to join the mesh (wim devices pending)`);
+  /** Tells the person about a join request kept for the first time; one kept before is not news. Its command can take a while: only `stop` waits for it. */
+  private announceJoin(fresh: boolean, name: string): void {
+    const notifier = this.o.notifier;
+    if (!fresh || notifier === undefined) return;
+    const told = notifier.notify(`worldinmotion: a device named ${name} asks to join the mesh (wim devices pending)`).catch((e: unknown) => this.log(`wim: join request not announced: ${(e as Error).message}`));
+    this.announcing = Promise.all([this.announcing, told]).then(ignore);
   }
 
   /** Takes a prekey from a card or message header: known at once, written for siblings in the background. */

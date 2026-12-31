@@ -84,6 +84,8 @@ export type Screened =
   | { outcome: "ignored" | "refused"; reason: string }
   | { outcome: "ok"; record: InviteRecord; device: JoinDevice; sas: string };
 
+export const EXPIRED = { outcome: "refused", reason: "the invite has expired" } as const;
+
 /**
  * The checks of SPEC section 5 that need no person: an invite this device issued, unused and
  * unexpired by its own clock; proof, signature and id; no published test-vector key; the name
@@ -93,7 +95,7 @@ export async function screenJoin(invites: Invites, roster: Roster, body: JoinBod
   const record = await invites.get(body.invite);
   if (record === undefined) return { outcome: "ignored", reason: "not an invite this device issued" };
   if (record.used) return { outcome: "refused", reason: "the invite was already used" };
-  if (record.exp <= now || record.secret === undefined) return { outcome: "refused", reason: "the invite has expired" };
+  if (record.exp <= now || record.secret === undefined) return EXPIRED;
   const v = verifyJoin(body, b64u.decode(record.secret));
   if (!v.ok) return { outcome: "refused", reason: v.reason };
   const device = v.value.device;
