@@ -746,6 +746,7 @@ function cardVectors() {
     const full = { cwd: "billing", branch: "fix-refunds", title: "Fixing the refund test", poll: { every: 15_000, busy: true }, client: { name: "cli", version: "2.4.0" } };
     const every = entry("01K700000000000000000006S1", T + 40, full);
     const unknown = entry("01K700000000000000000006S2", T + 80, { cwd: "billing", client: { name: "cli", version: "9.0.0", channel: "beta" }, later: { list: [1, null] } });
+    const longest = entry("01K700000000000000000006S3", T + 120, { client: { name: "\u{1f600}".repeat(32), version: "\u{1f600}".repeat(64) } });
     const one = { ...base, id: every.frame.id, at: T + 40 };
     const invalid = [
       { why: "a card with text", plaintext: { ...one, card: full, text: "hello" } },
@@ -758,16 +759,18 @@ function cardVectors() {
       { why: "a poll every 0 ms", plaintext: { ...one, card: { poll: { every: 0 } } } },
       { why: "a client without a version", plaintext: { ...one, card: { client: { name: "cli" } } } },
       { why: "a client name over 32 characters", plaintext: { ...one, card: { client: { name: "x".repeat(33), version: "1" } } } },
+      { why: "a client name of 33 characters outside the Basic Multilingual Plane", plaintext: { ...one, card: { client: { name: "\u{1f600}".repeat(33), version: "1" } } } },
       { why: "an empty client version", plaintext: { ...one, card: { client: { name: "cli", version: "" } } } },
       { why: "a client version over 64 characters", plaintext: { ...one, card: { client: { name: "cli", version: "x".repeat(65) } } } },
     ];
     for (const v of invalid) check(!plaintextSchema.safeParse(v.plaintext).success, `card invalid ${v.why}`);
     return {
       description:
-        "Peer cards (SPEC section 17), with the roster and prekeys of prekey.json. writer@alice's cards, each sealed to both devices' prekeys and opened by bob as history: `every_field` holds each field, and `unknown_fields` holds fields this version does not define, in the card and in its `client`. `plaintext` is what the box holds, whose canonical bytes a reader checks whole; `read` is the card a reader takes from it, without what it does not know. Each `invalid_plaintexts` entry MUST be refused (reason `plaintext_malformed` when it arrives sealed). `older_card_fields` are the fields a client up to 2.3 knows: its schema refuses a card with any other, so it MUST refuse both, and lists the session without labels.",
+        "Peer cards (SPEC section 17), with the roster and prekeys of prekey.json. writer@alice's cards, each sealed to both devices' prekeys and opened by bob as history: `every_field` holds each field, and `unknown_fields` holds fields this version does not define, in the card and in its `client`. `longest_client` holds a name and a version of the most code points allowed, each two UTF-16 code units. `plaintext` is what the box holds, whose canonical bytes a reader checks whole; `read` is the card a reader takes from it, without what it does not know. Each `invalid_plaintexts` entry MUST be refused (reason `plaintext_malformed` when it arrives sealed). `older_card_fields` are the fields a client up to 2.3 knows: its schema refuses a card with any other, so it MUST refuse all three, and lists the session without labels.",
       roster,
       every_field: every,
       unknown_fields: unknown,
+      longest_client: longest,
       invalid_plaintexts: invalid,
       older_card_fields: OLDER_CARD_FIELDS,
     };

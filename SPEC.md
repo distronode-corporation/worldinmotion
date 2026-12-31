@@ -1750,7 +1750,7 @@ escape.
 | `ping.json` | a ping and its pong, each a whole frame sealed to the other device's prekey, with the plaintexts each side opens; ping and pong plaintexts that MUST be refused |
 | `pause.json` | a `pause` with every field and one saying the pause was lifted, each a whole frame sealed to the paused device's prekey, with the plaintexts it opens; pause plaintexts that MUST be refused; and the kinds a client before `pause` knows, whose schema MUST refuse both |
 | `permit.json` | a `permit` request, its signed answer and a close, each a whole frame sealed to the receiver's prekey, with the plaintexts it opens; the request, the bytes its digest is taken over and the digest; decisions that MUST give no verdict (another call, session, device, id or expiry, late, changed or signed by another key or as another type); permit plaintexts that MUST be refused; and the kinds a client before `permit` knows, whose schema MUST refuse all three |
-| `card.json` | peer cards, each a whole frame sealed to the other device's prekey, with the plaintext it opens and the card a reader takes from it: one with every field, one with fields the reader does not know; card plaintexts that MUST be refused; and the card fields a client up to 2.3 knows, whose strict schema MUST refuse both |
+| `card.json` | peer cards, each a whole frame sealed to the other device's prekey, with the plaintext it opens and the card a reader takes from it: one with every field, one with fields the reader does not know, one whose client name and version are as long as they may be, in characters outside the Basic Multilingual Plane; card plaintexts that MUST be refused; and the card fields a client up to 2.3 knows, whose strict schema MUST refuse all three |
 | `prekey.json` | two signed prekeys with their secrets; one scheme 2 box by hand with every HPKE value (info, AAD, ephemeral secret, enc, shared secret, key, base nonce, ciphertext); a whole frame carrying `pk`, its plaintext, and tamper cases (`key_expired`, `decrypt_failed`, `bad_signature`) with the prekeys held; prekeys that MUST fail verification, with their reasons |
 | `blob.json` | a 2-chunk file with a fixed key and nonces |
 | `ci.json` | section 18: a recipient code, both audiences, a rule tag, a CI sender id and counting key; a GitHub and a GitLab notice sealed by hand (one-time key, `xk`, prekey, HPKE values, plaintext, the `ci` signature) with a fixture RSA issuer key and its JWKS; tokens that MUST be refused, with their reasons |
@@ -1769,7 +1769,8 @@ A card tells the other sessions of a mesh what a session is working on, for thei
 - A card is a sealed message (section 6) whose plaintext has `kind` `card`, no `text`, and
   `card: { "cwd"?: <at most 512 characters>, "branch"?: <at most 255>, "title"?: <at most 120>,
   "poll"?: { "every": <whole milliseconds, at least 1>, "busy"?: true },
-  "client"?: { "name": <1 to 32 characters>, "version": <1 to 64> } }`.
+  "client"?: { "name": <1 to 32 characters>, "version": <1 to 64> } }`. Characters are Unicode code
+  points here, so one outside the Basic Multilingual Plane counts as one.
   It is sealed to every roster device and addressed `"to": ["*"]`, like a broadcast; any other
   `to` is invalid. Its `seq` is always 0: cards have their own seq space and never collide with
   message seqs.

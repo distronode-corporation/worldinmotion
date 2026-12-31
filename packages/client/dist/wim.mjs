@@ -110390,6 +110390,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   rowsFrom(rows) {
     this.changed = new Map(rows.map((p4) => [p4.address, this.change(p4, p4.since - this.relayOffset)]));
+    this.cardsOpened = this.cardsOpened.then(() => {
+      const live = /* @__PURE__ */ new Set([`${this.device.id}/${this.state.sid}`, ...rows.map((p4) => this.cardKey(p4))]);
+      for (const kept of [this.cards, this.polls, this.clients]) for (const key3 of kept.keys()) if (!live.has(key3)) kept.delete(key3);
+    });
   }
   /** The same for one row the relay pushed as it changed: that is now, whatever either clock says. */
   rowChanged(p4) {
@@ -111857,10 +111861,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * Bounded, since `stop` waits for the card and the page may never come.
    */
   async keptCard(link3) {
+    await this.allCardsRead(link3);
+    return this.takeEchoed(link3);
+  }
+  /** Waits until every page of cards came and is read: at once when they have, and no longer than for an answer. */
+  async allCardsRead(link3) {
     let timer2;
     await Promise.race([this.allCardsIn.then(() => this.cardsOpened), link3.closed, new Promise((resolve8) => timer2 = setTimeout(resolve8, this.answerMs))]);
     clearTimeout(timer2);
-    return this.takeEchoed(link3);
   }
   /** The part of keptCard after its await, kept synchronous (see publishCard). */
   takeEchoed(link3) {
@@ -112812,6 +112820,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const link3 = await this.ready();
     const answer = await link3.peers(this.answerMs);
     this.config = await this.o.mesh.loadConfig();
+    await this.allCardsRead(link3);
     await this.cardsOpened;
     return answer.peers.map((p4) => {
       const card = this.cards.get(this.cardKey(p4));

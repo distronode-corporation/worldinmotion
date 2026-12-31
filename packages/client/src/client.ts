@@ -1285,6 +1285,12 @@ export class MeshSession extends EventEmitter {
    */
   private rowsFrom(rows: readonly Peer[]): void {
     this.changed = new Map(rows.map((p) => [p.address, this.change(p, p.since - this.relayOffset)]));
+    // The list is whole, so what is kept of any other session's card goes: that session ended. After
+    // the cards that came before the list, one of which may still be opening.
+    this.cardsOpened = this.cardsOpened.then(() => {
+      const live = new Set([`${this.device.id}/${this.state.sid}`, ...rows.map((p) => this.cardKey(p))]);
+      for (const kept of [this.cards, this.polls, this.clients]) for (const key of kept.keys()) if (!live.has(key)) kept.delete(key);
+    });
   }
 
   /** The same for one row the relay pushed as it changed: that is now, whatever either clock says. */
@@ -3032,10 +3038,15 @@ export class MeshSession extends EventEmitter {
    * Bounded, since `stop` waits for the card and the page may never come.
    */
   private async keptCard(link: Link): Promise<boolean> {
+    await this.allCardsRead(link);
+    return this.takeEchoed(link);
+  }
+
+  /** Waits until every page of cards came and is read: at once when they have, and no longer than for an answer. */
+  private async allCardsRead(link: Link): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([this.allCardsIn.then(() => this.cardsOpened), link.closed, new Promise<void>((resolve) => (timer = setTimeout(resolve, this.answerMs)))]);
     clearTimeout(timer);
-    return this.takeEchoed(link);
   }
 
   /** The part of keptCard after its await, kept synchronous (see publishCard). */
@@ -4136,7 +4147,8 @@ export class MeshSession extends EventEmitter {
     const link = await this.ready();
     const answer = await link.peers(this.answerMs);
     this.config = await this.o.mesh.loadConfig();
-    // The cards that came before this answer are read: a command that lists once has no later look.
+    // Every page of cards is read, and the cards that came before this answer: a command that lists once has no later look.
+    await this.allCardsRead(link);
     await this.cardsOpened;
     return answer.peers.map((p) => {
       const card = this.cards.get(this.cardKey(p));

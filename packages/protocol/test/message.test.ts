@@ -499,6 +499,12 @@ describe("peer cards", () => {
     for (const client of [{ name: "cli", version: "2.4.0" }, { name: "n".repeat(32), version: "v".repeat(64) }]) {
       expect(open(seal(at(client)), server)).toMatchObject({ ok: true, value: { card: { ...card, client } } });
     }
+    // Counted in code points: one character outside the first plane is one, though JavaScript stores two units.
+    for (const client of [{ name: "\u{1f600}".repeat(32), version: "\u{1f600}".repeat(64) }, { name: "\u{1f600}".repeat(17), version: "\u{1f600}".repeat(33) }]) {
+      expect(open(seal(at(client)), server)).toMatchObject({ ok: true, value: { card: { ...card, client } } });
+    }
+    expect(() => seal(at({ name: "\u{1f600}".repeat(33), version: "1" }))).toThrow(/card.client/);
+    expect(() => seal(at({ name: "cli", version: "\u{1f600}".repeat(65) }))).toThrow(/card.client/);
     for (const client of [{}, { name: "cli" }, { version: "2.4.0" }, { name: "", version: "1" }, { name: "cli", version: "" }, { name: "n".repeat(33), version: "1" }, { name: "cli", version: "v".repeat(65) }, { name: 1, version: "1" }, "cli 2.4.0", null]) {
       expect(() => seal(at(client)), JSON.stringify(client)).toThrow(/card.client/);
     }
