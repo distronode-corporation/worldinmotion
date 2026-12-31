@@ -130,6 +130,12 @@ $WIM_HOME/
       codex-panel-wakes.json   the times of the wakes started in the last hour (`wim codex panel-wake`
                                and `desktop-wake`, at most 12 together), locked writes; a wake whose
                                turn or notice never starts is taken out again
+      codex-headless.json      the chat `wim codex panel-wake --mode headless|auto` keeps for the session:
+                               its thread id, when it was made, how many turns it had, and the turn
+                               the waker started in it until that one is seen to end (its id, and
+                               until when it may run). A chat that is 7 days old or had 50 turns, that
+                               Codex cannot resume or does not confirm with the permissions asked for, or
+                               whose turn runs past its time, is left and a new one is made
       held/                    messages held for the person's approval (and approve/refuse marks)
       dismiss/                 dismiss marks for relayed items
       files/                   received files (safe names)

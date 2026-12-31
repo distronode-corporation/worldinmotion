@@ -2054,7 +2054,27 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
 - **Who can reach the socket.** The control socket is Codex's, under `~/.codex` (or `$CODEX_HOME`
   when set), open to any process of the same OS user, which can start turns on it with or without
   wim (section 5.8). The waker adds no access to it.
-- **What it does not cover.** A woken turn runs with the panel's own permissions and sandbox, as a
+- **A chat with nobody at it (`--mode headless`, `--mode auto`).** Off unless the person chooses it.
+  The turn then runs in a chat wim keeps for the session, and these differ:
+  - *Its permissions are wim's, not another chat's.* The person must name the working directory
+    (`--cwd`). The sandbox is `read-only` with no network unless they choose `--sandbox
+    workspace-write`, which still has no network and is refused for a directory that holds their home,
+    wim's or Codex's. Full access cannot be chosen. The approval policy is always `never`: what the
+    sandbox does not allow fails, and Codex asks nobody. wim sends all of this when it makes or
+    resumes the chat and again with each turn, and starts no turn unless Codex's answer says it holds.
+  - *Nothing is approved.* Any request Codex still makes during such a turn is answered with an error,
+    never a yes, and the turn is interrupted. So is a turn that runs past 30 minutes.
+  - *The sender is told.* When a turn is stopped, or ends with the messages unread, wim answers each
+    direct message or task of that wake with a fixed line that says why. The line holds nothing a peer or
+    Codex wrote and is marked derived. A result, or a message that was itself derived, gets no such
+    answer, so two sessions like this cannot keep waking each other with them.
+  - *What reading allows.* Codex's read-only sandbox can read what the OS user can, wim's and Codex's
+    own files included, and a peer's text can ask it to. A trusted device's message reaches a model
+    that nobody watches. The headless worker (`wim agent install --cli codex`) reads only its own
+    directory: use that for senders you would not give read access to this account.
+  - *The commands it needs.* The sandbox stops `wim inbox` and `wim send` too, so the person allows
+    those two in Codex's own rules. wim writes no such rule.
+- **What it does not cover.** A woken turn in the panel runs with the panel's own permissions and sandbox, as a
   turn the person starts does. Codex's `wim inbox` can find the session busy for the moment a check
   holds it, and then says so (exit 3). The commands were checked
   on macOS against a real panel (Codex 0.179.0): a normal wake, and one whose `turn/start` was

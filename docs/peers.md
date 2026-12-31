@@ -929,6 +929,64 @@ metrics_exporter = "none"
 On Linux the commands are the same: run the app-server through the bridge and the waker with a
 service manager of your own.
 
+### Answering with no panel open
+
+By default a message goes to a chat that is open in the panel, and waits while none is. `--mode`
+changes that:
+
+| Mode | Where a message goes |
+|---|---|
+| `panel` (default) | The newest idle chat that is open, as described above. |
+| `headless` | One chat that wim keeps for this session. VS Code does not have to run. |
+| `auto` | An open idle chat when there is one, otherwise the headless chat. While a turn runs in an open chat, it waits. |
+
+```sh
+wim codex panel-wake --mode headless --cwd /Users/you/src/app
+```
+
+`wim codex panel-wake units --launchd` takes the same options and writes them into the waker's agent.
+Set up the shared app-server as in steps 1 and 3 above. The wrapper and the VS Code setting (steps 2
+and 4) are needed only for `panel` and `auto`, and to open the headless chat in the panel.
+
+**Let Codex run the two wim commands.** The headless chat cannot use the network or write files, so
+`wim inbox` and `wim send` fail there until you allow them. Add these lines to
+`~/.codex/rules/default.rules` (with your session's name if you use `--as`), and restart the shared
+app-server. They apply to all your Codex chats:
+
+```
+prefix_rule(pattern = ["wim", "inbox", "--as", "codex-panel"], decision = "allow")
+prefix_rule(pattern = ["wim", "send", "--as", "codex-panel"], decision = "allow")
+```
+
+Without them the turn ends with the message unread. The waker's log says so, and the sender gets an
+answer that says so.
+
+- **Permissions.** `--cwd` is required: the directory Codex works in. `--sandbox` is `read-only`
+  (default) or `workspace-write`, which lets Codex change files under `--cwd`. Neither has network
+  access. Codex is told never to ask for an approval, because nobody is there: what the sandbox does
+  not allow fails. If Codex asks for something anyway, wim refuses and stops the turn. A turn also
+  stops after 30 minutes. If Codex does not confirm these permissions, wim starts no turn.
+- **What Codex can read.** `read-only` limits writing, not reading: Codex can read every file your
+  account can.
+- **Model and effort** come from your Codex configuration, unless you give `--model` or `--effort`.
+- **The same chat each time.** The conversation goes on after the app-server or the computer
+  restarts. wim starts a new one after 7 days or 50 turns, when Codex cannot resume it, or when it was
+  used with other permissions, for example after you took a turn in it in the panel. The log says
+  when and why.
+- **When a turn fails,** the sender of a direct message or a task gets a short answer from wim that
+  says why.
+- **Going back.** Start the waker without `--mode`, or print and install its agent again without it.
+  To forget the headless chat, delete `codex-headless.json` in the session's directory. Take the two
+  rules out if you no longer want them.
+
+**This or a headless worker?** Use this mode for a session that should remember earlier messages, with
+senders you trust with read access to your account. Use a
+[headless worker](#headless-workers-for-codex-and-antigravity) when each task stands alone, or when Codex
+should see only one directory. They share no code: a worker runs one `codex exec` for each task.
+
+This mode was built without a Codex to test against. Only the automated tests ran, against a stand-in
+for the app-server.
+
 ### Stopping and removing it
 
 - **Pause every wake:** `touch "<wim state directory>/codex-panel-wake.off"` (the state directory
@@ -944,7 +1002,7 @@ service manager of your own.
 
 - While the setting is on, every window of that profile shares one app-server, which keeps
   running when VS Code quits.
-- A woken turn runs with the panel's own permissions and sandbox, like a turn you start.
+- A woken turn in the panel runs with the panel's own permissions and sandbox, like a turn you start.
 - A check opens the session for a moment, also while a turn runs. A `wim inbox`
   that Codex runs in that moment waits for it to end, at most 5 seconds; one that takes longer says
   the session is busy (exit 3), and running it again works.

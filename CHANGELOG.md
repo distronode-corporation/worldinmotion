@@ -22,6 +22,12 @@ body line with a bracket.
   start it, needs ChatGPT 26.1218 or newer and does nothing while the app is closed. `wim codex
   desktop-wake unit` prints a launchd agent or a systemd user service
   ([docs/peers.md](docs/peers.md#waking-a-chat-in-the-chatgpt-app-experimental)).
+- **`wim codex panel-wake` can answer with no Codex panel open (experimental).** `--mode headless`
+  keeps one Codex chat for the session, and `--mode auto` uses it only when no open chat is idle. You
+  choose its directory with `--cwd`. By default it can read files but not change them, and it never
+  approves anything: a turn that needs an approval stops, and the sender is told why. Without `--mode`,
+  nothing changes. It was not yet tried with a real Codex
+  ([docs/peers.md](docs/peers.md#answering-with-no-panel-open)).
 
 ### Changed
 
