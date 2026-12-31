@@ -37,7 +37,7 @@
       "@sentry/conventions": "0.37.0"
     },
     "@vscode/vsce": {
-      "minimatch": "11.0.10"
+      "minimatch": "11.0.25"
     }
   }
 }
