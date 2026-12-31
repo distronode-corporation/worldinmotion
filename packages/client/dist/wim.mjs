@@ -156757,8 +156757,12 @@ function headlessChat(at, tell) {
       }
       const turn = state2.turn;
       if (at.now() < turn.until) return { rows, busy: RUNNING };
-      turn.id ??= await runningTurn(c5, turn.thread);
-      if (turn.id === void 0) return { rows, busy: STUCK };
+      if (turn.id === void 0) {
+        const id3 = await runningTurn(c5, turn.thread);
+        if (id3 === void 0) return { rows, busy: STUCK };
+        turn.id = id3;
+        await save();
+      }
       await c5.request("turn/interrupt", { threadId: turn.thread, turnId: turn.id }).catch(() => void 0);
       return { rows, busy: OVERDUE };
     },
@@ -156804,7 +156808,10 @@ function headlessChat(at, tell) {
   };
 }
 async function turnsOf(c5, thread) {
-  const answer = await c5.request("thread/read", { threadId: thread, includeTurns: true }).catch(() => null);
+  const answer = await c5.request("thread/read", { threadId: thread, includeTurns: true }).catch((error64) => {
+    if (error64 instanceof CodexRpcError) return null;
+    throw error64;
+  });
   const turns = answer?.thread?.turns;
   return Array.isArray(turns) ? turns : [];
 }

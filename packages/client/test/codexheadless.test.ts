@@ -748,6 +748,60 @@ describe("a turn that nobody can help", () => {
     expect(w.told).toEqual([{ ids: w.ids, text: expect.stringContaining("was interrupted before it was finished"), presence: "busy-mesh" }]);
   });
 
+  it("that no waker saw end, whose id only a later check found: the sender hears that it was stopped", async () => {
+    const w = await world();
+    const id = await w.item();
+    // The answer to turn/start never came.
+    w.f.handlers.set("turn/start", (_p, conn) => (conn.ws.terminate(), NO_ANSWER));
+    await check(w.o);
+    await w.read();
+    w.f.threads([{ id: "c1", status: "active", turns: [{ id: "t1", status: "inProgress" }] }]);
+    w.clock.now = T0 + TURN_MS;
+    // Written down before Codex is asked to stop it.
+    let known: unknown;
+    w.f.handlers.set("turn/interrupt", async () => {
+      known = ((await w.state())["turn"] as { id?: unknown }).id;
+      w.f.threads([{ id: "c1", status: "idle", turns: [{ id: "t1", status: "interrupted" }] }]);
+      return {};
+    });
+    expect(await check(w.o)).toEqual({ why: OVERDUE });
+    expect(known).toBe("t1");
+    await check(w.o);
+    expect(w.told).toMatchObject([{ ids: [id], text: expect.stringContaining("was interrupted before it was finished") }]);
+  });
+
+  it("that no waker saw fail: no answer from Codex about it ends the check and keeps the record, an error does not", async () => {
+    const w = await lostTurn();
+    await w.read();
+    w.turn("failed");
+    const read = w.f.handlers.get("thread/read")!;
+    w.f.handlers.set("thread/read", (p, conn) => (p["includeTurns"] === true ? (conn.ws.terminate(), NO_ANSWER) : read(p, conn)));
+    expect(await check(w.again())).toEqual({ why: "the app-server: the app-server closed the connection" });
+    expect(await w.state()).toMatchObject({ turn: { id: "t1", items: w.ids } });
+    w.f.handlers.set("thread/read", read);
+    await check(w.again());
+    expect(w.told).toMatchObject([{ ids: w.ids, text: expect.stringContaining("failed before it was finished") }]);
+    // A chat that Codex says it cannot read holds up nothing.
+    const gone = await lostTurn();
+    gone.turn("failed");
+    const inner = gone.f.handlers.get("thread/read")!;
+    gone.f.handlers.set("thread/read", (p, conn) => (p["includeTurns"] === true ? { error: { code: -32600, message: "gone" } } : inner(p, conn)));
+    expect(await check(gone.again())).toEqual({ why: NOTHING_NEW });
+    expect(gone.told).toMatchObject([{ ids: gone.ids, text: expect.stringContaining("ended without reading it") }]);
+    expect(await gone.state()).toEqual({ v: 1, chat: chat("c1", 1) });
+  });
+
+  it("that ran past its time is not called unknown when the connection drops while its id is looked up", async () => {
+    const w = await world();
+    await w.save("c9", {}, { until: T0 });
+    w.f.threads([{ id: "c9", status: "active", turns: [{ id: "t1", status: "inProgress" }] }]);
+    const read = w.f.handlers.get("thread/read")!;
+    w.f.handlers.set("thread/read", (p, conn) => (p["includeTurns"] === true ? (conn.ws.terminate(), NO_ANSWER) : read(p, conn)));
+    expect(await check(w.o)).toEqual({ why: "the app-server: the app-server closed the connection" });
+    w.f.handlers.set("thread/read", read);
+    expect(await check(w.o)).toEqual({ why: OVERDUE });
+  });
+
   it("that no waker saw end: its record waits until the senders can be told, also while another turn runs", async () => {
     const w = await lostTurn();
     // The app-server was restarted, and has nothing loaded.

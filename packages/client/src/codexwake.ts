@@ -882,7 +882,7 @@ async function tellSenders(o: PanelWakeOptions, h: Headless, ids: readonly strin
 /**
  * The end of a turn no waker saw, as after a lost connection or a restart of the waker: its senders hear
  * what they would have heard then, by settle's rule. Its record goes first, so they hear it once; when
- * that or the look at the mail fails, the next check tries again.
+ * that or the look at the mail fails, or Codex gave no answer about it (look), the next check tries again.
  */
 async function settleLost(o: PanelWakeOptions, h: Headless, files: SessionFiles, t: LostTurn): Promise<void> {
   const unread = new Set((await waitingItems(o.mesh, files, o.fsEnv, o.now())).map((i) => i.id));

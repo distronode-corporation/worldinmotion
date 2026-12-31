@@ -224,8 +224,13 @@ export function headlessChat(at: HeadlessPlace, tell: Headless["tell"]): Headles
       }
       const turn = state.turn;
       if (at.now() < turn.until) return { rows, busy: RUNNING };
-      turn.id ??= await runningTurn(c, turn.thread);
-      if (turn.id === undefined) return { rows, busy: STUCK };
+      if (turn.id === undefined) {
+        const id = await runningTurn(c, turn.thread);
+        if (id === undefined) return { rows, busy: STUCK };
+        // Written down before it is stopped: a later check looks up by it how the turn ended (endOf).
+        turn.id = id;
+        await save();
+      }
       await c.request("turn/interrupt", { threadId: turn.thread, turnId: turn.id }).catch(() => undefined);
       return { rows, busy: OVERDUE };
     },
@@ -275,9 +280,12 @@ export function headlessChat(at: HeadlessPlace, tell: Headless["tell"]): Headles
   };
 }
 
-/** The turns of `thread`, as far as Codex says. */
+/** The turns of `thread`: none when Codex answers with an error, as for a chat that is gone. Rejects when it gives no answer, which says nothing about them. */
 async function turnsOf(c: CodexConnection, thread: string): Promise<Array<{ id?: unknown; status?: unknown } | null>> {
-  const answer = (await c.request("thread/read", { threadId: thread, includeTurns: true }).catch(() => null)) as { thread?: { turns?: unknown } | null } | null;
+  const answer = (await c.request("thread/read", { threadId: thread, includeTurns: true }).catch((error: unknown) => {
+    if (error instanceof CodexRpcError) return null;
+    throw error;
+  })) as { thread?: { turns?: unknown } | null } | null;
   const turns = answer?.thread?.turns;
   return Array.isArray(turns) ? turns : [];
 }
