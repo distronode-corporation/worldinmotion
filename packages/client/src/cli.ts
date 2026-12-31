@@ -1263,12 +1263,15 @@ async function invite(ctx: Ctx): Promise<number> {
     };
     // What the relay had queued came before this command listened.
     await tellOthers();
+    let asked = false;
     for (;;) {
       if (ctx.io.signal.aborted || ctx.io.now() >= made.exp) {
         ctx.io.err(
           ctx.io.signal.aborted
             ? `wim: stopped waiting. The invite stays valid until ${until}: \`wim devices pending\` lists a device that asks to join, and \`wim devices admit <name> <code>\` admits it.`
-            : "wim: the invite expired unused.",
+            : asked
+              ? "wim: the invite expired."
+              : "wim: the invite expired, and no request reached this computer before that. A device already in the mesh can have used it: `wim devices` lists them.",
         );
         return 1;
       }
@@ -1297,6 +1300,7 @@ async function invite(ctx: Ctx): Promise<number> {
         await tellOthers();
         continue;
       }
+      asked = true;
       const decision = await decideJoin(s, request, (p) => typedCode(ctx, p), ctx.io.now);
       if (decision.outcome === "admitted") {
         ctx.io.out(`Admitted ${decision.name}.`);

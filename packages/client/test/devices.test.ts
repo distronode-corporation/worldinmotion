@@ -424,20 +424,37 @@ describe("wim invite, join and devices", () => {
     await fs.rmdir(join(devices[0]!.home.root, "invite.proof"));
     // A held code nobody collects before the invite expires: the invite was never usable.
     expect(await inviteExpiring(piped, clock, "--auto")).toBe(1);
-    expect(said(piped)).toContain("wim: the invite expired unused.");
+    expect(said(piped)).toContain("wim: the invite expired, and no request reached this computer before that. A device already in the mesh can have used it: `wim devices` lists them.");
     expect(said(piped)).not.toMatch(/wim[12][_-]/);
     expect(await fs.access(join(devices[0]!.home.root, "invite.proof")).then(() => true, () => false)).toBe(false);
     expect(await run(piped, "invite", "shw")).toBe(1);
     expect(said(piped)).toContain("usage: wim invite [--exp 1h] [--auto] [--full] | wim invite show");
   }, 20_000);
 
-  it("says when an invite expired unused, and refuses a request whose code the person will not confirm", async () => {
+  it("does not say that no request came when one did, and was refused, before the invite expired", async () => {
+    const relay = new RelayHarness();
+    const { devices } = await makeMesh(relay, ["admin", "taken"]);
+    const clock = inviteClock();
+    const a = term(devices[0]!.root, relay, { now: clock.now });
+    a.answers.push("n");
+    const inviting = run(a, "invite");
+    await until(() => said(a).includes("wim1_"));
+    // Its name is in use: refused without a question, and the command goes on waiting.
+    await joining(relay, "taken", inviteCodeOf(a));
+    await until(() => said(a).includes("the name taken is taken"));
+    clock.skew(2 * 3_600_000);
+    expect(await inviting).toBe(1);
+    expect(said(a)).toContain("wim: the invite expired.");
+    expect(said(a)).not.toContain("no request reached");
+  }, 20_000);
+
+  it("says when an invite expired with no request, without claiming that nobody used it, and refuses a request whose code the person will not confirm", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);
     const clock = inviteClock();
     const a = term(devices[0]!.root, relay, { now: clock.now });
     expect(await inviteExpiring(a, clock)).toBe(1);
-    expect(said(a)).toContain("wim: the invite expired unused.");
+    expect(said(a)).toContain("wim: the invite expired, and no request reached this computer before that. A device already in the mesh can have used it: `wim devices` lists them.");
     a.out.length = 0;
     a.err.length = 0;
     // Three wrong codes refuse it, and the request is not kept for later.

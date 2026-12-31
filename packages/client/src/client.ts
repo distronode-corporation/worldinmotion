@@ -675,6 +675,8 @@ export class MeshSession extends EventEmitter {
   private readonly answerMs: number;
   private conn!: Connection;
   private inbound: Promise<void> = Promise.resolve();
+  /** The join requests received so far, being kept: beside the inbound queue, whose file downloads can take minutes. */
+  private joins: Promise<void> = Promise.resolve();
   /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
   private heldLink: Link | undefined;
   /** Whether this session said it must be restarted to use the signer (inboundFailed). */
@@ -1297,6 +1299,11 @@ export class MeshSession extends EventEmitter {
     return this.inbound;
   }
 
+  /** Resolves once every join request received so far is kept (`wim devices pending`), without waiting for the frames before it. */
+  joinsKept(): Promise<void> {
+    return this.joins;
+  }
+
   /** Waits for the session to be connected. */
   ready(timeoutMs = 15_000): Promise<Link> {
     return this.conn.ready(timeoutMs);
@@ -1599,9 +1606,11 @@ export class MeshSession extends EventEmitter {
         return;
       case "join.request":
         // `wim invite` decides these as they come; every session of an admin device also keeps
-        // one that passes the checks for `wim devices admit`, after the frames before it.
+        // one that passes the checks for `wim devices admit`.
         this.emit("join", f.join);
-        this.inbound = this.inbound.then(() => this.keepJoin(f.join)).catch((e: unknown) => this.log(`wim: join request not kept: ${(e as Error).message}`));
+        this.joins = this.joins.then(() => this.keepJoin(f.join)).catch((e: unknown) => this.log(`wim: join request not kept: ${(e as Error).message}`));
+        // `settled` and `stop` wait for it too.
+        this.inbound = this.inbound.then(() => this.joins);
         return;
       // Cards (SPEC section 17) only annotate peer rows: never spooled, never a wake.
       case "cards": {

@@ -109834,6 +109834,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   answerMs;
   conn;
   inbound = Promise.resolve();
+  /** The join requests received so far, being kept: beside the inbound queue, whose file downloads can take minutes. */
+  joins = Promise.resolve();
   /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
   heldLink;
   /** Whether this session said it must be restarted to use the signer (inboundFailed). */
@@ -110395,6 +110397,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
   settled() {
     return this.inbound;
   }
+  /** Resolves once every join request received so far is kept (`wim devices pending`), without waiting for the frames before it. */
+  joinsKept() {
+    return this.joins;
+  }
   /** Waits for the session to be connected. */
   ready(timeoutMs = 15e3) {
     return this.conn.ready(timeoutMs);
@@ -110643,7 +110649,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
         return;
       case "join.request":
         this.emit("join", f7.join);
-        this.inbound = this.inbound.then(() => this.keepJoin(f7.join)).catch((e6) => this.log(`wim: join request not kept: ${e6.message}`));
+        this.joins = this.joins.then(() => this.keepJoin(f7.join)).catch((e6) => this.log(`wim: join request not kept: ${e6.message}`));
+        this.inbound = this.inbound.then(() => this.joins);
         return;
       // Cards (SPEC section 17) only annotate peer rows: never spooled, never a wake.
       case "cards": {
@@ -143536,18 +143543,28 @@ async function decideJoin(session, body2, confirm, now) {
   const { record: record2, device, sas } = screened;
   const own2 = ownInvite(record2);
   if (!record2.auto && !await confirm({ name: device.name, id: device.id, sas, own: own2 })) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
-  const still = await screenJoin(invites, session.roster, body2, now());
-  if (still.outcome !== "ok") return still;
   const pending2 = new PendingJoins(session.mesh, session.files.env);
   let others = [];
-  await publishRoster(session, async (current) => {
-    await session.settled();
-    others = (await pending2.list(current, invites, now())).filter((p4) => p4.id === device.id && p4.invite !== record2.id);
-    return nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now());
-  });
-  for (const id3 of [record2.id, ...others.map((p4) => p4.invite)]) {
-    await invites.markUsed(id3);
-    await pending2.remove(id3);
+  let over;
+  try {
+    await publishRoster(session, async (current) => {
+      await session.joinsKept();
+      others = (await pending2.list(current, invites, now())).filter((p4) => p4.id === device.id && p4.invite !== record2.id);
+      const still = await screenJoin(invites, current, body2, now());
+      if (still.outcome !== "ok") {
+        over = still;
+        throw new Error(still.reason);
+      }
+      return nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now());
+    }, async () => {
+      for (const id3 of [record2.id, ...others.map((p4) => p4.invite)]) {
+        await invites.markUsed(id3);
+        await pending2.remove(id3);
+      }
+    });
+  } catch (error64) {
+    if (over !== void 0) return over;
+    throw error64;
   }
   if (!own2 || !others.every((p4) => p4.own)) return { outcome: "admitted", name: device.name, ...own2 || others.some((p4) => p4.own) ? { withheld: true } : {} };
   await setDevicePolicy(session.mesh, device.id, "deliver");
@@ -143569,7 +143586,7 @@ async function admitPending(session, name, typed, now, invite2) {
   }
   return decideJoin(session, match2.body, async () => true, now);
 }
-async function publishRoster(session, make) {
+async function publishRoster(session, make, then) {
   return withLock(session.mesh.rosterLock, async () => {
     await session.book.reload();
     const next = await make(session.roster);
@@ -143583,6 +143600,7 @@ async function publishRoster(session, make) {
     if (answer.t === "error") throw relayRefusal("the relay refused the roster", answer);
     const accepted2 = await session.book.accept([next]);
     if (!accepted2.ok) throw new ClientError(`the new roster did not verify here: ${accepted2.reason}`, accepted2.reason);
+    await then?.();
     return next;
   }, session.files.env);
 }
@@ -165399,10 +165417,11 @@ async function invite(ctx) {
       if (otherSaid) ctx.io.out("Another device waits to join with another invite. `wim devices pending` shows it.");
     };
     await tellOthers();
+    let asked = false;
     for (; ; ) {
       if (ctx.io.signal.aborted || ctx.io.now() >= made.exp) {
         ctx.io.err(
-          ctx.io.signal.aborted ? `wim: stopped waiting. The invite stays valid until ${until}: \`wim devices pending\` lists a device that asks to join, and \`wim devices admit <name> <code>\` admits it.` : "wim: the invite expired unused."
+          ctx.io.signal.aborted ? `wim: stopped waiting. The invite stays valid until ${until}: \`wim devices pending\` lists a device that asks to join, and \`wim devices admit <name> <code>\` admits it.` : asked ? "wim: the invite expired." : "wim: the invite expired, and no request reached this computer before that. A device already in the mesh can have used it: `wim devices` lists them."
         );
         return 1;
       }
@@ -165430,6 +165449,7 @@ async function invite(ctx) {
         await tellOthers();
         continue;
       }
+      asked = true;
       const decision = await decideJoin(s3, request2, (p4) => typedCode(ctx, p4), ctx.io.now);
       if (decision.outcome === "admitted") {
         ctx.io.out(`Admitted ${decision.name}.`);

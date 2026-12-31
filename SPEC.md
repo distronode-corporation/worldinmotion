@@ -508,8 +508,9 @@ sends:
   counts for neither, whether or not the relay has removed it yet.
 - A connection of that device that missed the answer MAY send its `join` again on the invite it waited
   on: the relay answers `joined` and asks no admin. So it does for any `join` of a device the roster lists,
-  also on a new invite, which is then used for that device. A relay sends no admin the joins of a device the
-  roster lists or has revoked.
+  also on a new invite, which is then used for that device. No admin is told. So when an invite expires, a
+  client MUST NOT say that nobody used it, only that no request reached it: a device already in the mesh can
+  have used it. A relay sends no admin the joins of a device the roster lists or has revoked.
 - The published roster names no invite, so one admission answers every request of that device that still
   waits. The admin client counts those that wait with it when it signs, treats all of their invites as used,
   and gives the device the smallest trust among them, so own-device trust (section 6a) only when every one of

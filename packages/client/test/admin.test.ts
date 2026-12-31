@@ -22,13 +22,13 @@ import {
 } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMesh, decideJoin, Invites, issueInvite, joinMesh, promoteDevice, publishRoster, recoverMesh, revokeDevice } from "../src/admin.ts";
 import { MeshSession } from "../src/client.ts";
-import { MeshFiles } from "../src/mesh.ts";
+import { MeshFiles, setDevicePolicy } from "../src/mesh.ts";
 import type { Dialer, WireSocket } from "../src/wire.ts";
 import { fsOps, withLock } from "../src/fsx.ts";
-import { FS, makeMesh, newDevice, openSession, RELAY, RelayHarness, until, rosterSeqs, keysOf } from "./helpers.ts";
+import { FS, makeMesh, newDevice, openSession, RELAY, RelayHarness, until, rosterSeqs, keysOf, scratch } from "./helpers.ts";
 
 const open: MeshSession[] = [];
 afterEach(async () => {
@@ -121,15 +121,15 @@ describe("invites and joining", () => {
     const own = await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now });
     const ordinary = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
     // Work before it holds the second request back until the decision waits for what was received.
-    const inner = admin as unknown as { inbound: Promise<void> };
+    const inner = admin as unknown as { joins: Promise<void> };
     let go!: () => void;
     const gate = new Promise<void>((resolve) => (go = resolve));
-    const settled = admin.settled.bind(admin);
-    admin.settled = () => (go(), settled());
+    const kept = admin.joinsKept.bind(admin);
+    admin.joinsKept = () => (go(), kept());
     const body = new Promise<JoinBody>((resolve) => admin.once("join", resolve));
     const joins = [join(own.code)];
     const decision = decideJoin(admin, await body, async () => {
-      inner.inbound = inner.inbound.then(() => gate);
+      inner.joins = inner.joins.then(() => gate);
       const second = new Promise((resolve) => admin.once("join", resolve));
       joins.push(join(ordinary.code));
       await second;
@@ -183,6 +183,98 @@ describe("invites and joining", () => {
     expect(await decideJoin(admin, body, async () => ((ahead = 60_000), true), () => Date.now() + ahead)).toEqual({ outcome: "refused", reason: "the invite has expired" });
     expect(admin.roster.devices.map((d) => d.name)).not.toContain("newbox");
   });
+
+  it.each(["expired", "was used for another device"])("signs nothing when the invite %s while it waited to sign", async (what) => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter" });
+    const inv = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
+    const invites = new Invites(admin.mesh, FS, Date.now);
+    const body = (name: string): JoinBody => {
+      const { t: _t, ...b } = createJoin(parseInvite(inv.code), name, generateDeviceKeys(), b64u.encode(new Uint8Array(32).fill(4)));
+      return b;
+    };
+    let ahead = 0;
+    const sleep = fsOps.sleep;
+    let decision!: Promise<unknown>;
+    try {
+      await withLock(admin.mesh.rosterLock, async () => {
+        const waits = new Promise<void>((resolve) => (fsOps.sleep = (ms) => (resolve(), sleep(ms))));
+        decision = decideJoin(admin, body("newbox"), async () => true, () => Date.now() + ahead);
+        await waits;
+        if (what === "expired") ahead = 60_000;
+        else await invites.markUsed(inv.inviteId);
+      }, FS);
+    } finally {
+      fsOps.sleep = sleep;
+    }
+    expect(await decision).toEqual({ outcome: "refused", reason: what === "expired" ? "the invite has expired" : "the invite was already used" });
+    expect(admin.roster.devices.map((d) => d.name)).not.toContain("newbox");
+  });
+
+  it("keeps the invite when the relay refuses the roster, and says so", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter" });
+    const inv = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
+    const { t: _t, ...body } = createJoin(parseInvite(inv.code), "newbox", generateDeviceKeys(), b64u.encode(new Uint8Array(32).fill(4)));
+    relay.toRelay = (text) => (text.startsWith('{"t":"roster.publish"') ? text.replace('"newbox"', '"oldbox"') : text);
+    await expect(decideJoin(admin, body, async () => true, Date.now)).rejects.toThrow(/the relay refused the roster/);
+    expect((await new Invites(admin.mesh, FS, Date.now).get(inv.inviteId))!.used).toBe(false);
+  });
+
+  it("marks an invite used before another process can sign", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter" });
+    const inv = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
+    const { t: _t, ...body } = createJoin(parseInvite(inv.code), "newbox", generateDeviceKeys(), b64u.encode(new Uint8Array(32).fill(4)));
+    const locked: boolean[] = [];
+    const mark = vi.spyOn(Invites.prototype, "markUsed").mockImplementation(async () => void locked.push(await fs.stat(admin.mesh.rosterLock).then(() => true, () => false)));
+    try {
+      expect(await decideJoin(admin, body, async () => true, Date.now)).toMatchObject({ outcome: "admitted" });
+    } finally {
+      mark.mockRestore();
+    }
+    expect(locked).toEqual([true]);
+  });
+
+  it("does not wait for a file download to admit a device, nor makes another process wait to revoke one", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin", "peer", "old"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter", answerMs: 60_000 });
+    const other = await session(devices[0]!, mesh, relay, { name: "other" });
+    const peer = await session(devices[1]!, mesh, relay, { name: "peer" });
+    await setDevicePolicy(admin.mesh, devices[1]!.device.id, "deliver");
+    admin.config = await admin.mesh.loadConfig();
+    // The relay takes its time over the file, so it stays at the head of the queue.
+    let asked!: () => void;
+    const downloading = new Promise<void>((resolve) => (asked = resolve));
+    relay.toRelay = (text) => (text.startsWith('{"t":"blob.get"') ? void asked() : text);
+    const file = join(await scratch("slow"), "f.txt");
+    await fs.writeFile(file, "slow");
+    await peer.sendFile("inviter@admin", file);
+    await downloading;
+    let queueDone = false;
+    void admin.settled().then(() => (queueDone = true));
+    // The request comes behind the file, and its own-device invite counts with the ordinary one.
+    const joiner = await newDevice("newbox");
+    const own = await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now });
+    const ordinary = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
+    const join1 = (code: string) => joinMesh({ home: joiner.home, device: joiner.device, code, dialer: relay.dialer, now: Date.now, showSas: () => undefined }).catch(() => undefined);
+    const next = () => new Promise<JoinBody>((resolve) => admin.once("join", resolve));
+    let came = next();
+    const joins = [join1(ordinary.code)];
+    await came;
+    came = next();
+    joins.push(join1(own.code));
+    expect(await decideJoin(admin, await came, async () => true, Date.now)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+    const after = await revokeDevice(other, "old", Date.now);
+    expect(after.devices.map((d) => d.name)).toContain("newbox");
+    expect(after.devices.map((d) => d.name)).not.toContain("old");
+    expect(queueDone).toBe(false);
+    await Promise.all(joins);
+  }, 10_000);
 
   it("checks every join request it acts on", async () => {
     const relay = new RelayHarness();

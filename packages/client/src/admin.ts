@@ -43,7 +43,7 @@ import {
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { withLock } from "./fsx.ts";
-import { Invites, ownInvite, PendingJoins, sameCode, screenJoin } from "./joins.ts";
+import { Invites, ownInvite, PendingJoins, sameCode, screenJoin, type Screened } from "./joins.ts";
 import { SetupError, type Device, type Home } from "./home.ts";
 import { DEFAULT_BREAKER, MeshFiles, setDevicePolicy, type MeshConfig } from "./mesh.ts";
 import { ClientError, relayRefusal, type MeshSession } from "./client.ts";
@@ -174,21 +174,31 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
   const { record, device, sas } = screened;
   const own = ownInvite(record);
   if (!record.auto && !(await confirm({ name: device.name, id: device.id, sas, own }))) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
-  // The person took a while: this invite may be over by now.
-  const still = await screenJoin(invites, session.roster, body, now());
-  if (still.outcome !== "ok") return still;
   const pending = new PendingJoins(session.mesh, session.files.env);
   let others: Awaited<ReturnType<typeof pending.list>> = [];
-  await publishRoster(session, async (current) => {
-    // Read just before signing: what came while the person decided, or while this waited for its turn, counts too.
-    await session.settled();
-    others = (await pending.list(current, invites, now())).filter((p) => p.id === device.id && p.invite !== record.id);
-    return nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now());
-  });
-  for (const id of [record.id, ...others.map((p) => p.invite)]) {
-    await invites.markUsed(id);
-    // Other requests on this invite (someone else's who also held the code) can never be admitted now.
-    await pending.remove(id);
+  let over: Exclude<Screened, { outcome: "ok" }> | undefined;
+  try {
+    await publishRoster(session, async (current) => {
+      // Read just before signing: what came while the person decided, or while this waited for its turn, counts too.
+      await session.joinsKept();
+      others = (await pending.list(current, invites, now())).filter((p) => p.id === device.id && p.invite !== record.id);
+      // Both waits take a while: this invite may be over by now.
+      const still = await screenJoin(invites, current, body, now());
+      if (still.outcome !== "ok") {
+        over = still;
+        throw new Error(still.reason);
+      }
+      return nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now());
+    }, async () => {
+      for (const id of [record.id, ...others.map((p) => p.invite)]) {
+        await invites.markUsed(id);
+        // Other requests on this invite (someone else's who also held the code) can never be admitted now.
+        await pending.remove(id);
+      }
+    });
+  } catch (error) {
+    if (over !== undefined) return over;
+    throw error;
   }
   if (!own || !others.every((p) => p.own)) return { outcome: "admitted", name: device.name, ...(own || others.some((p) => p.own) ? { withheld: true } : {}) };
   await setDevicePolicy(session.mesh, device.id, "deliver");
@@ -219,8 +229,8 @@ export async function admitPending(session: MeshSession, name: string, typed: st
   return decideJoin(session, match.body, async () => true, now);
 }
 
-/** Signs and publishes the next roster under the device's signing lock (SPEC section 4). */
-export async function publishRoster(session: MeshSession, make: (current: Roster) => Roster | Promise<Roster>): Promise<Roster> {
+/** Signs and publishes the next roster under the device's signing lock (SPEC section 4); `then` runs before the lock is let go. */
+export async function publishRoster(session: MeshSession, make: (current: Roster) => Roster | Promise<Roster>, then?: () => Promise<void>): Promise<Roster> {
   return withLock(session.mesh.rosterLock, async () => {
     await session.book.reload();
     const next = await make(session.roster);
@@ -234,6 +244,7 @@ export async function publishRoster(session: MeshSession, make: (current: Roster
     if (answer.t === "error") throw relayRefusal("the relay refused the roster", answer);
     const accepted = await session.book.accept([next]);
     if (!accepted.ok) throw new ClientError(`the new roster did not verify here: ${accepted.reason}`, accepted.reason);
+    await then?.();
     return next;
   }, session.files.env);
 }

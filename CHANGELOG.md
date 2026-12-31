@@ -40,7 +40,7 @@ body line with a bracket.
   an earlier invite could give trust that the later one did not. When the trust is not given, `wim` says so
   and names the command that adds it. All of those invites are then used.
 - **`wim invite` asks only about the invite it made.** If another device waits with another invite, it
-  says so once; `wim devices pending` shows it.
+  says so once; `wim devices pending` shows it. When the invite expires, it no longer claims that nobody used it.
 - **A relay keeps a limited record of roster forks for each mesh.** It takes a fork report only for
   rosters that follow one it holds, keeps each pair once, and limits how often a session or device can
   report. A device whose pinned roster does not match is noted once, under a separate limit. Rows an
