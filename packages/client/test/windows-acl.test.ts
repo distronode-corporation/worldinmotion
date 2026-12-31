@@ -67,6 +67,11 @@ describe("secureWindowsStateTree", () => {
   ])("refuses on %s", async (_, r, message) => {
     await expect(secureWindowsStateTree("D:\\wim", false, answering(r).run)).rejects.toThrow(new Error(message));
   });
+
+  it("refuses when PowerShell cannot be started", async () => {
+    const run: Run = () => Promise.reject(new Error("spawn EPERM"));
+    await expect(secureWindowsStateTree("D:\\wim", false, run)).rejects.toThrow(new Error("could not check who can open it (spawn EPERM)"));
+  });
 });
 
 describe("secureStateRoot", () => {
