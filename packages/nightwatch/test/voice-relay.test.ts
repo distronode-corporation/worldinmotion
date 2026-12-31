@@ -60,6 +60,7 @@ it("checks the external URL, all form fields, account, direction and local numbe
   expect(hook().post()).toContain("<Hangup/>");
   const xml = hook({ ...form, Direction: "outbound-api", To: FAKE_FROM, From: FAKE_TO }).post();
   expect(xml).toContain('reportInputDuringAgentSpeech="any"');
+  expect(xml).toContain('echoPromptFiltering="true" partialPromptOnHangup="false"');
   expect(xml).not.toContain(FAKE_TO);
 });
 
@@ -74,6 +75,23 @@ it("reserves once, signs the upgrade and consumes or expires its ticket", () => 
   const other = ticket();
   expire();
   expect(other.claim()).toBeUndefined();
+});
+
+it("accepts the default port in the signed URL, and no other port, host or path", () => {
+  const { relay, ticket } = fixture();
+  const fields = { ...form, CallSid: "CA" + "4".repeat(32) };
+  const body = new URLSearchParams(fields).toString();
+  const data = Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : 1)).flat().join("");
+  for (const base of ["https://voice.example.org:8443", "https://voice.example.com:443", "http://voice.example.org:80"]) {
+    expect(relay.webhook(sign(base + "/voice", data), body)).toBeUndefined();
+  }
+  expect(relay.webhook(sign(origin + ":443/other", data), body)).toBeUndefined();
+  expect(relay.webhook(sign(origin + ":443/voice", data), body)).toContain("<ConversationRelay");
+  for (const base of [origin, "wss://voice.example.org"]) {
+    const { path } = ticket();
+    expect(relay.claim(path, sign(base + ":8443" + path))).toBeUndefined();
+    expect(relay.claim(path, sign(base + ":443" + path))?.call).toBe(call);
+  }
 });
 
 it("correlates setup once, ignores partial transcripts, delivers early keys and cancels late speech", () => {
