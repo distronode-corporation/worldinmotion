@@ -103131,6 +103131,24 @@ var TwilioProvider = class {
     if (id3 === void 0) throw new ProviderError(void 0, void 0, "Twilio created a call but named no sid");
     return { ref: { id: id3, marker }, status: str2(call.status) ?? "queued" };
   }
+  /** An opt-in ConversationRelay call uses a signed answer webhook instead of the
+   * conference. Never interpret the end of this call as a page-wide key press. */
+  async startVoice(r6, url2, seconds3) {
+    const call = await this.request("POST", "Calls.json", {
+      To: r6.to,
+      From: r6.from,
+      Url: url2,
+      Method: "POST",
+      Timeout: String(r6.ringSeconds),
+      TimeLimit: String(seconds3)
+    });
+    const id3 = str2(call.sid);
+    if (!id3 || !/^CA[0-9a-f]{32}$/i.test(id3)) throw new ProviderError(void 0, void 0, "No conversation call SID");
+    return { id: id3, marker: "voice" };
+  }
+  async readVoice(ref2) {
+    return { ...await this.call(ref2.id), acknowledged: false };
+  }
   async call(id3) {
     const call = await this.request("GET", `Calls/${id3}.json`, {});
     const answeredBy = str2(call.answered_by);
@@ -103691,6 +103709,32 @@ var Watcher = class {
     this.saving = Promise.allSettled([write2]);
     await write2;
   }
+  /** Only the trusted, in-process voice host gets this method. No decision file,
+   * MCP tool or worker message can reach it. Serialize with normal snapshots and
+   * keep the live retry loop armed until the exact decision is durable. */
+  async acknowledgePhone(id3, authorized) {
+    if (!this.d.voice || !this.d.phone) return false;
+    const commit = this.saving.then(async () => {
+      const incident = Object.values(this.state.incidents).find((i6) => i6.id === id3);
+      if (!incident?.firing || incident.status !== "paging" && incident.status !== "paged" || !authorized()) return false;
+      const copy = structuredClone(this.state);
+      const target = copy.incidents[incident.key];
+      target.status = "acked";
+      target.by = "phone";
+      await writeState(this.d.stateDir, copy);
+      if (this.state.incidents[incident.key] !== incident || !incident.firing || incident.status !== "paging" && incident.status !== "paged") {
+        await writeState(this.d.stateDir, this.state);
+        return false;
+      }
+      incident.status = "acked";
+      incident.by = "phone";
+      this.d.log(`incident ${id3}: acknowledged by a verified caller`);
+      const saved = (await readState(this.d.stateDir)).state.incidents[incident.key];
+      return saved?.id === id3 && saved.status === "acked" && saved.by === "phone";
+    });
+    this.saving = Promise.allSettled([commit]);
+    return commit;
+  }
   sourceState(name) {
     if (!Object.hasOwn(this.state.sources, name)) this.state.sources[name] = { failures: 0, firing: 0 };
     return this.state.sources[name];
@@ -104000,6 +104044,7 @@ var Watcher = class {
    */
   page(channel, incidents, now) {
     const owner = ++this.attempts;
+    const resumed = incidents.every((i6) => this.underWay.has(i6.id));
     for (const i6 of incidents) {
       this.owner.set(i6.id, owner);
       i6.status = "paging";
@@ -104025,7 +104070,7 @@ var Watcher = class {
       this.d.log(`${incidents.length} more alert(s) page at once, beside the page in progress, which places no call`);
     }
     const ids = new Set(incidents.map((i6) => i6.id));
-    const page = { ids, calls, joined: /* @__PURE__ */ new Map(), owner };
+    const page = { ids, calls, joined: /* @__PURE__ */ new Map(), owner, resumed };
     this.pages.add(page);
     const summary = summaryOf(incidents);
     this.background(
@@ -104150,9 +104195,10 @@ var Watcher = class {
       page.calls = true;
     }
     const ids = page.ids;
+    const provider = this.d.voice && p4.call.attempts > 1 ? this.d.voice(phone.provider, () => Object.values(this.state.incidents).filter((i6) => ids.has(i6.id) && i6.firing && i6.status === "paging").map((i6) => i6.id), p4.call.attempts, page.resumed) : phone.provider;
     const r6 = await escalate(
       { to: phone.to, from: p4.from, smsFrom, message: message4, summary, call: p4.call },
-      { provider: phone.provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), onAttempt: () => void (page.attempt = ++this.mark), summary: () => this.spoken(page), ...this.d.signal === void 0 ? {} : { signal: this.d.signal } }
+      { provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), onAttempt: () => void (page.attempt = ++this.mark), summary: () => this.spoken(page), ...this.d.signal === void 0 ? {} : { signal: this.d.signal } }
     );
     return r6.acknowledged ? "acknowledged" : r6.stopped === true ? "stopped" : "unacknowledged";
   }

@@ -67,3 +67,37 @@ incident label or free-form tool output is read aloud. A recognizable allowed wo
 can still be sensitive. Keep this path synthetic until provider boundaries are reviewed.
 Speech uses local templates and streams sentence tokens. Timing counters measure
 application response and cancellation, not when audio actually reaches a phone.
+
+## One retry loop
+
+At the source level, pass `voicePaging(...)` as the optional `WatcherDeps.voice` in the
+same trusted process that owns the state lock. The adapter can replace only the first
+attempt for a single active alert when at least two attempts are configured. It dials
+the allowlisted destination with a signed answer URL and a provider time limit. No
+incident summary goes to the REST call. Multiple alerts, a missing route, a depleted
+voice allowance or a disabled adapter select the conventional provider. Keep the SMS
+and ordinary call policy configured and tested independently.
+
+A signed answer alone cannot acknowledge. The trusted host passes a verified action
+to `Watcher.acknowledgePhone`, with an authorization check run inside the write queue.
+The watcher writes a copy, applies the result only to the same live incident, and checks
+the state file before the caller hears success. The existing decision-file path still
+refuses wake actions. A separate incident keeps its own place on the page.
+
+A voice disconnect is an unanswered attempt. The normal loop owns subsequent calls.
+Use one private SQLite database per deployment to persist call reservations and shared
+attempt counts. After an uncertain dial or restart the adapter waits out the reserved
+ring, setup and call time before redialing. When the provider refuses the conversation
+outright, no call exists, so the ordinary call goes out in the same attempt. A page that a
+restart cut short keeps the attempts it had left. A new page, such as one a person asks for
+with `wim night-watch escalate`, gets all of them again. Keep the conventional attempt interval and
+key window long enough for verification. If the database becomes unavailable the
+ordinary provider remains available, but restart accounting cannot be guaranteed.
+Disable new voice admissions, drain outstanding calls, then omit the adapter to revert.
+
+The budget reserves whole minutes for the maximum duration plus 30 seconds of setup
+against a rolling 24-hour cap. Rows expire after two days on the next admission.
+Use a conservative combined cents-per-minute estimate and provider-side limits. This
+estimate excludes number rental, taxes, rejected inbound traffic, regular paging and
+any separately billed model usage. It is not a carrier billing limit. Keep the judge
+number, storage and spending account separate from operational alerts.
