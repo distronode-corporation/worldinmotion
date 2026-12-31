@@ -31,6 +31,8 @@ export type SessionRow = {
   since: number;
   rooms: string[];
   card?: Card;
+  /** The client the session says it runs: a label. */
+  client?: { name: string; version: string };
   check_in?: CheckIn;
   local: boolean;
 };
@@ -230,6 +232,10 @@ export function sessionRow(x: unknown): SessionRow {
     since: num(o, "since"),
     rooms: strings(o, "rooms"),
     card,
+    client: opt(o, "client", (o, k) => {
+      const c = obj(o[k], k);
+      return { name: str(c, "name"), version: str(c, "version") };
+    }),
     check_in: opt(o, "check_in", (o, k) => {
       const c = obj(o[k], k);
       return { state: oneOf(c, "state", ["standby", "busy"]), every: num(c, "every"), last: num(c, "last") };

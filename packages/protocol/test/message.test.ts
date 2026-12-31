@@ -9,6 +9,7 @@ import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
 import { describe, expect, it } from "vitest";
 import {
   b64u,
+  canon,
   canonBytes,
   cardSchema,
   hash,
@@ -491,6 +492,42 @@ describe("peer cards", () => {
       expect(() => seal(at(poll)), JSON.stringify(poll)).toThrow(/card.poll/);
       expect(cardSchema.safeParse({ ...card, poll }).success, JSON.stringify(poll)).toBe(false);
     }
+  });
+
+  it("carries the client's name and version, and refuses one that breaks its limits", () => {
+    const at = (client: unknown) => ({ kind: "card" as const, text: undefined, to: ["*"], recipients: allIds, card: { ...card, client } as Card });
+    for (const client of [{ name: "cli", version: "2.4.0" }, { name: "n".repeat(32), version: "v".repeat(64) }]) {
+      expect(open(seal(at(client)), server)).toMatchObject({ ok: true, value: { card: { ...card, client } } });
+    }
+    // Counted in code points: one character outside the first plane is one, though JavaScript stores two units.
+    for (const client of [{ name: "\u{1f600}".repeat(32), version: "\u{1f600}".repeat(64) }, { name: "\u{1f600}".repeat(17), version: "\u{1f600}".repeat(33) }]) {
+      expect(open(seal(at(client)), server)).toMatchObject({ ok: true, value: { card: { ...card, client } } });
+    }
+    expect(() => seal(at({ name: "\u{1f600}".repeat(33), version: "1" }))).toThrow(/card.client/);
+    expect(() => seal(at({ name: "cli", version: "\u{1f600}".repeat(65) }))).toThrow(/card.client/);
+    for (const client of [{}, { name: "cli" }, { version: "2.4.0" }, { name: "", version: "1" }, { name: "cli", version: "" }, { name: "n".repeat(33), version: "1" }, { name: "cli", version: "v".repeat(65) }, { name: 1, version: "1" }, "cli 2.4.0", null]) {
+      expect(() => seal(at(client)), JSON.stringify(client)).toThrow(/card.client/);
+    }
+  });
+
+  it("ignores card fields it does not know, and still takes only the canonical bytes of all that was sent", () => {
+    const h = header({ to: ["*"], seq: 0 });
+    const { text: _text, ...base } = body(h);
+    const cardBody = (c: unknown): Record<string, unknown> => ({ ...base, kind: "card", card: c });
+    const read = (bytes: Uint8Array) => open(craft(laptop, h, bytes, [server]), server);
+    const known = { ...card, client: { name: "cli", version: "9.0.0" } };
+    expect(read(canonBytes(cardBody({ ...known, client: { ...known.client, build: "x" }, later: { deep: [1, { a: null }] } })))).toMatchObject({ ok: true, value: { card: known } });
+    const opened = read(canonBytes(cardBody({ later: 1 })));
+    expect(opened.ok && opened.value.kind === "card" ? opened.value.card : undefined).toEqual({});
+    const malformed = { ok: false, reason: "plaintext_malformed" };
+    // Not canonical, in the unknown part alone: another key order, a number no canonical text holds, too deep.
+    expect(read(utf8(JSON.stringify(cardBody({ later: { b: 1, a: 2 } }))))).toEqual(malformed);
+    const swapped = canon(cardBody({ later: { a: 2, b: 1 } })).replace('{"a":2,"b":1}', '{"b":1,"a":2}');
+    expect(read(utf8(swapped))).toEqual(malformed);
+    expect(read(utf8(canon(cardBody({ later: 1 })).replace('"later":1', '"later":1.5')))).toEqual(malformed);
+    expect(read(utf8(canon(cardBody({ later: 1 })).replace('"later":1', `"later":${"[".repeat(500)}${"]".repeat(500)}`)))).toEqual(malformed);
+    // An unknown field beside the card, not in it, is refused as before.
+    expect(read(canonBytes({ ...cardBody({}), later: 1 }))).toEqual(malformed);
   });
 
   it("refuses a card with text, to anything but *, over-long fields, secrets or over 64 KiB", () => {

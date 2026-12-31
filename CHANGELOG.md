@@ -23,6 +23,11 @@ body line with a bracket.
   desktop-wake unit` prints a launchd agent or a systemd user service
   ([docs/peers.md](docs/peers.md#waking-a-chat-in-the-chatgpt-app-experimental)).
 
+- **`wim peers` can show which version each session runs.** The listing, `--probe`, `--json`, the
+  `peers` tool, the Claude Code plugin and VS Code show the program and version a session names. No
+  session names it yet: clients up to 2.3 would show no folder or branch for one that does, so this
+  release learns to read it and a later one sends it (SPEC section 17).
+
 ### Changed
 
 - **The commands that verify a download also check the release tag.** `gh attestation verify` now
@@ -31,6 +36,10 @@ body line with a bracket.
 
 ### Fixed
 
+- **The first `wim peers` in a large mesh shows every session's folder and branch.** The relay sends them in
+  parts when there are many, and a listing now waits for the last one, for a few seconds at most. A
+  session that runs for weeks also no longer keeps what it knew of sessions that ended.
+- **A listing shows only the card a session sent itself.**
 - **A relay keeps a limited record of roster forks for each mesh.** It takes a fork report only for
   rosters that follow one it holds, keeps each pair once, and limits how often a session or device can
   report. A device whose pinned roster does not match is noted once, under a separate limit. Rows an

@@ -1180,7 +1180,8 @@ test('ListAgents passes cwd and branch through from _peers', async ($, on) => {
         json({
           peers: [
             { address: 'reviewer@laptop', kind: 'claude-code', status: 'idle', rooms: [], cwd: '/src/app', branch: 'main' },
-            { address: 'bot@ci', kind: 'bot', status: 'busy', rooms: ['#ci'] },
+            { address: 'bot@ci', kind: 'bot', status: 'busy', rooms: ['#ci'], client: { name: 'bot', version: '2.4.0' } },
+            { address: 'old@ci', kind: 'bot', status: 'idle', rooms: [], client: 'bot' },
           ],
         }),
     },
@@ -1193,12 +1194,13 @@ test('ListAgents passes cwd and branch through from _peers', async ($, on) => {
   const listed = await $.tool.call({ tool: 'ListAgents' })
   const result = listed.result as { listing: string; sections?: { kind: string; total: number; rows: unknown[] }[] }
   expect(result.listing).toContain('reviewer@laptop  claude-code  idle  -  cwd=/src/app branch=main')
-  expect(result.listing).toContain('bot@ci  bot  busy  #ci')
+  expect(result.listing).toContain('bot@ci  bot  busy  #ci  client=bot/2.4.0\nold@ci  bot  idle  -')
   const section = result.sections?.find(one => one.kind === 'worldinmotion')
-  expect(section?.total).toBe(2)
+  expect(section?.total).toBe(3)
   expect(section?.rows).toEqual([
     { name: 'reviewer@laptop', type: 'claude-code', status: 'idle', cwd: '/src/app', branch: 'main' },
     { name: 'bot@ci', type: 'bot', status: 'busy' },
+    { name: 'old@ci', type: 'bot', status: 'idle' },
   ])
 })
 
