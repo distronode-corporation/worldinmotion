@@ -28,12 +28,24 @@ const textSchema = z.string().refine((s) => fitsUtf8(s, LIMITS.textBytes), { mes
 export const pollSchema = z.strictObject({ every: z.int().min(1), busy: z.literal(true).optional() });
 export type Poll = z.infer<typeof pollSchema>;
 
-/** A peer card (SPEC section 17): labels for a session's peer row, never trusted input. */
-export const cardSchema = z.strictObject({
+/**
+ * The program that runs a session, by its own word (SPEC section 17). A label a person reads:
+ * nothing may depend on it. Every session would send it, and clients up to 2.3 refuse a card with
+ * a field they do not know, so this release reads it and sends none (`SessionOptions.client`).
+ */
+export const clientInfoSchema = z.object({ name: z.string().min(1).max(32), version: z.string().min(1).max(64) });
+export type ClientInfo = z.infer<typeof clientInfoSchema>;
+
+/**
+ * A peer card (SPEC section 17): labels for a session's peer row, never trusted input. A field this
+ * client does not know is left out, not refused, so a later version can add one.
+ */
+export const cardSchema = z.object({
   cwd: z.string().max(512).optional(),
   branch: z.string().max(255).optional(),
   title: z.string().max(120).optional(),
   poll: pollSchema.optional(),
+  client: clientInfoSchema.optional(),
 });
 export type Card = z.infer<typeof cardSchema>;
 
@@ -508,6 +520,15 @@ function checkFrame(
   return ok({ f, req: { mesh: roster.mesh, sender: sender.id, recipient: me.deviceId, senderBox: b64u.decode(sender.box), box, aad: headerAad(f) } });
 }
 
+/** Whether `bytes` are the canonical encoding of `value`; false for a value that has none. */
+function isCanonical(value: unknown, bytes: Uint8Array): boolean {
+  try {
+    return bytesEqual(canonBytes(value), bytes);
+  } catch {
+    return false;
+  }
+}
+
 /** The checks after decryption: the plaintext is canonical and repeats the header's fields. */
 function checkPlaintext(f: SendFrame, opened: Opened): Result<Plaintext> {
   if (typeof opened === "string") return fail(opened);
@@ -517,15 +538,15 @@ function checkPlaintext(f: SendFrame, opened: Opened): Result<Plaintext> {
   } catch {
     return fail("decrypt_failed");
   }
-  const bytes = opened;
 
   const json = parseJson(text);
   if (!json.ok) return fail("plaintext_malformed");
   const result = safeParse(plaintextSchema, json.value);
   if (!result.success) return fail("plaintext_malformed");
   const body = result.data;
-  // Only one byte string may encode a plaintext, so no two parsers can disagree about it.
-  if (!bytesEqual(canonBytes(body), bytes)) return fail("plaintext_malformed");
+  // Only one byte string may encode a plaintext, so no two parsers can disagree about it. The value
+  // as parsed, not `body`: a card field this client does not know is in the bytes and not in `body`.
+  if (!isCanonical(json.value, opened)) return fail("plaintext_malformed");
 
   if ((body.kind === "card") !== (f.seq === 0)) return fail("seq_kind_mismatch");
   if (body.id !== f.id) return fail("id_mismatch");

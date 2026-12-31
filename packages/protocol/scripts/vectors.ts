@@ -59,6 +59,7 @@ import {
   verifyPrekey,
   plaintextSchema,
   type DeviceKeys,
+  type Card,
   type PauseInfo,
   type PermitDecision,
   type PermitInfo,
@@ -710,6 +711,69 @@ function pauseVectors() {
   });
 }
 
+/** The card fields a client up to 2.3 reads, in a schema that refuses any other. */
+const OLDER_CARD_FIELDS = ["cwd", "branch", "title", "poll"];
+
+function cardVectors() {
+  const pks = vectorPrekeys();
+  const genesis = createGenesisRoster({ name: "alice", keys: alice, now: T, meshId: MESH });
+  const roster = nextRoster(genesis, { add: [makeDeviceRecord("bob", bob, "member", T)] }, { keys: alice }, T);
+  const writer = { session: "writer", sid: "01K700000000000000000005F1" };
+  const atBob = { deviceId: id(bob), keys: bob, address: "reviewer@bob", sid: "01K700000000000000000005F2", prekey: (p: string) => (p === pks.bob.prekey.id ? pks.bob.secret : undefined) };
+  return withRandomSource(stream("wim vectors card"), () => {
+    const seal = (msgId: string, at: number, card: object) =>
+      sealMessage({
+        roster,
+        sender: { deviceId: id(alice), keys: alice },
+        ...writer,
+        to: ["*"],
+        seq: 0,
+        at,
+        id: msgId,
+        kind: "card",
+        card: card as Card,
+        recipients: [id(alice), id(bob)],
+        prekeys: { [id(alice)]: pks.alice.prekey, [id(bob)]: pks.bob.prekey },
+        prekey: pks.alice.prekey,
+      });
+    const base = { v: 1, from: { device: id(alice), ...writer }, to: ["*"], roster: { seq: 2, hash: hash(roster) }, kind: "card" };
+    const entry = (msgId: string, at: number, sent: object) => {
+      const frame = seal(msgId, at, sent);
+      const opened = openMessage(frame, { roster, me: atBob, now: at + 20, history: true });
+      if (!opened.ok || opened.value.kind !== "card") throw new Error("vectors: a card does not open");
+      return { receiver: { device: "bob", address: atBob.address, sid: atBob.sid }, now: at + 20, frame, plaintext: { ...base, id: msgId, at, card: sent }, read: opened.value.card };
+    };
+    const full = { cwd: "billing", branch: "fix-refunds", title: "Fixing the refund test", poll: { every: 15_000, busy: true }, client: { name: "cli", version: "2.4.0" } };
+    const every = entry("01K700000000000000000006S1", T + 40, full);
+    const unknown = entry("01K700000000000000000006S2", T + 80, { cwd: "billing", client: { name: "cli", version: "9.0.0", channel: "beta" }, later: { list: [1, null] } });
+    const one = { ...base, id: every.frame.id, at: T + 40 };
+    const invalid = [
+      { why: "a card with text", plaintext: { ...one, card: full, text: "hello" } },
+      { why: "a card to one session", plaintext: { ...one, card: full, to: ["reviewer@bob"] } },
+      { why: "a plaintext without its card", plaintext: { ...one } },
+      { why: "an unknown field beside the card", plaintext: { ...one, card: full, later: 1 } },
+      { why: "a cwd over 512 characters", plaintext: { ...one, card: { cwd: "x".repeat(513) } } },
+      { why: "a branch over 255 characters", plaintext: { ...one, card: { branch: "x".repeat(256) } } },
+      { why: "a title over 120 characters", plaintext: { ...one, card: { title: "x".repeat(121) } } },
+      { why: "a poll every 0 ms", plaintext: { ...one, card: { poll: { every: 0 } } } },
+      { why: "a client without a version", plaintext: { ...one, card: { client: { name: "cli" } } } },
+      { why: "a client name over 32 characters", plaintext: { ...one, card: { client: { name: "x".repeat(33), version: "1" } } } },
+      { why: "an empty client version", plaintext: { ...one, card: { client: { name: "cli", version: "" } } } },
+      { why: "a client version over 64 characters", plaintext: { ...one, card: { client: { name: "cli", version: "x".repeat(65) } } } },
+    ];
+    for (const v of invalid) check(!plaintextSchema.safeParse(v.plaintext).success, `card invalid ${v.why}`);
+    return {
+      description:
+        "Peer cards (SPEC section 17), with the roster and prekeys of prekey.json. writer@alice's cards, each sealed to both devices' prekeys and opened by bob as history: `every_field` holds each field, and `unknown_fields` holds fields this version does not define, in the card and in its `client`. `plaintext` is what the box holds, whose canonical bytes a reader checks whole; `read` is the card a reader takes from it, without what it does not know. Each `invalid_plaintexts` entry MUST be refused (reason `plaintext_malformed` when it arrives sealed). `older_card_fields` are the fields a client up to 2.3 knows: its schema refuses a card with any other, so it MUST refuse both, and lists the session without labels.",
+      roster,
+      every_field: every,
+      unknown_fields: unknown,
+      invalid_plaintexts: invalid,
+      older_card_fields: OLDER_CARD_FIELDS,
+    };
+  });
+}
+
 function permitVectors() {
   const pks = vectorPrekeys();
   const genesis = createGenesisRoster({ name: "alice", keys: alice, now: T, meshId: MESH });
@@ -954,6 +1018,7 @@ export function buildVectors(): Record<string, string> {
     "ping.json": json(pingVectors()),
     "pause.json": json(pauseVectors()),
     "permit.json": json(permitVectors()),
+    "card.json": json(cardVectors()),
     "blob.json": json(blobVectors()),
     "ci.json": json(ciVectors()),
   };
