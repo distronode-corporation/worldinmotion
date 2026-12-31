@@ -109007,8 +109007,11 @@ var PendingJoins = class {
   /** Keeps a screened request. True when it was not kept before. */
   async save(body2, exp, now) {
     const path2 = this.path(body2.invite, body2.device.id);
-    const fresh = await readJson(path2).catch(() => void 0) === void 0;
-    await writeJson(path2, { v: 1, at: now, exp, body: body2 }, this.env);
+    const fresh = await withLock(`${this.files.joinsDir}.lock`, async () => {
+      const first = await readJson(path2).catch(() => void 0) === void 0;
+      await writeJson(path2, { v: 1, at: now, exp, body: body2 }, this.env);
+      return first;
+    }, this.env);
     const names3 = (await this.entries()).sort((x2, y) => x2.file.at - y.file.at).map((e6) => e6.name);
     for (const name of names3.slice(0, Math.max(0, names3.length - PENDING_MAX))) await tryRemove(join15(this.files.joinsDir, name), this.env);
     return fresh;
@@ -109734,6 +109737,7 @@ var ignore = () => void 0;
 var CAUGHT_UP_MS = 2e3;
 var caughtUp = (link3) => link3.caughtUp(CAUGHT_UP_MS);
 var PASS_WAIT_MS = 2e3;
+var NOTIFY_WAIT_MS = 16e3;
 var overWithin = (work, ms) => {
   let timer2;
   const late = new Promise((resolve8) => timer2 = setTimeout(() => resolve8(false), ms));
@@ -110439,7 +110443,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await this.ticked;
     await this.beaten;
     await this.inbound;
-    await this.announcing;
+    if (!await overWithin(this.announcing, NOTIFY_WAIT_MS)) this.log("wim: stopped waiting for join notifications");
     await this.learning;
     try {
       await this.savePauses();
@@ -110686,7 +110690,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
     let again = false;
     this.joins = this.joins.then(() => this.keepJoin(body2)).then((kept) => void (again = !kept), failed);
     const early = this.joins;
-    this.inbound = this.inbound.then(() => early).then(() => again ? this.keepJoin(body2) : void 0).then(ignore, failed);
+    this.inbound = this.inbound.then(() => early).then(() => {
+      if (!again) return void 0;
+      this.joins = this.joins.then(() => this.keepJoin(body2)).then(ignore, failed);
+      return this.joins;
+    });
   }
   /**
    * Keeps a join request for the person (SPEC section 5): only one for an invite this device
@@ -143571,11 +143579,17 @@ async function decideJoin(session, body2, confirm, now) {
       await session.joinsKept();
       const still = await screenJoin(invites, current, body2, now());
       if (still.outcome !== "ok") throw stop(still);
-      await session.joinsKept();
-      others = (await pending2.list(current, invites, now())).filter((p4) => p4.id === device.id && p4.invite !== record2.id);
-      const at = now();
-      if (record2.exp <= at) throw stop(EXPIRED);
-      return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const received = session.joinsKept();
+        await received;
+        const rows = await pending2.list(current, invites, now());
+        if (received !== session.joinsKept()) continue;
+        const at = now();
+        if (record2.exp <= at) throw stop(EXPIRED);
+        others = rows.filter((p4) => p4.id === device.id && p4.invite !== record2.id && p4.exp > at);
+        return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
+      }
+      throw new Error("Join requests changed during admission. Try again.");
     }, async () => {
       for (const id3 of [record2.id, ...others.map((p4) => p4.invite)]) {
         await invites.markUsed(id3);

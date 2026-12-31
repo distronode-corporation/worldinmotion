@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMesh, decideJoin, Invites, issueInvite, joinMesh, promoteDevice, publishRoster, recoverMesh, revokeDevice } from "../src/admin.ts";
 import { MeshSession } from "../src/client.ts";
-import { PendingJoins } from "../src/joins.ts";
+import { PendingJoins, type PendingRow } from "../src/joins.ts";
 import { MeshFiles, setDevicePolicy } from "../src/mesh.ts";
 import type { Dialer, WireSocket } from "../src/wire.ts";
 import { fsOps, withLock } from "../src/fsx.ts";
@@ -350,8 +350,22 @@ describe("invites and joining", () => {
     const kept = async (): Promise<string[]> => (await pending.list(admin.roster, new Invites(admin.mesh, FS, Date.now), Date.now())).map((p) => p.id);
     await admin.joinsKept();
     expect(await kept()).toEqual([]);
-    release();
-    await admin.settled();
+    // The second look is one of the requests that an admission waits for.
+    let waited = true;
+    const save = PendingJoins.prototype.save;
+    const saving = vi.spyOn(PendingJoins.prototype, "save").mockImplementation(async function (this: PendingJoins, ...a) {
+      void admin.joinsKept().then(() => (waited = false));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(waited).toBe(true);
+      return save.apply(this, a);
+    });
+    try {
+      release();
+      await admin.settled();
+      expect(saving).toHaveBeenCalledTimes(1);
+    } finally {
+      saving.mockRestore();
+    }
     expect(await kept()).toEqual([joiner.device.id]);
     expect(await decideJoin(admin, body, async () => true, Date.now)).toMatchObject({ outcome: "admitted" });
     await joined;
@@ -380,6 +394,88 @@ describe("invites and joining", () => {
     fail(new Error("the command timed out"));
     await stopping;
     expect(logs).toContain("wim: join request not announced: the command timed out");
+  });
+
+  it("gives a stop up when a notification of a request never ends", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const logs: string[] = [];
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter", notifier: { notify: () => new Promise<void>(() => undefined) }, log: (l) => logs.push(l) });
+    const inv = await issueInvite(admin, { ttlMs: 60_000, auto: true, now: Date.now });
+    const joiner = await newDevice("newbox");
+    const came = new Promise<JoinBody>((resolve) => admin.once("join", resolve));
+    const joined = joinMesh({ home: joiner.home, device: joiner.device, code: inv.code, dialer: relay.dialer, now: Date.now, showSas: () => undefined });
+    await decideJoin(admin, await came, async () => true, Date.now);
+    await joined;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let stopped = false;
+      void admin.stop().then(() => (stopped = true));
+      for (const until = Date.now() + 4000; !stopped && Date.now() < until; ) {
+        vi.advanceTimersByTime(1000);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(stopped).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(logs).toContain("wim: stopped waiting for join notifications");
+  });
+
+  /** An admin with an own-device request to decide and an ordinary invite, `list` run around each read of the waiting requests under the lock. */
+  async function deciding(list: (rows: PendingRow[], w: { admin: MeshSession; ordinary: string; join: (code: string) => Promise<void>; reads: number }) => Promise<void>, ordinaryMs = 60_000) {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter" });
+    const joiner = await newDevice("newbox");
+    const joins: Promise<unknown>[] = [];
+    /** The joiner asks with `code`; resolves once the request is kept. */
+    const join = async (code: string): Promise<void> => {
+      const came = new Promise((resolve) => admin.once("join", resolve));
+      joins.push(joinMesh({ home: joiner.home, device: joiner.device, code, dialer: relay.dialer, now: Date.now, showSas: () => undefined }).catch(() => undefined));
+      await came;
+      await admin.joinsKept();
+    };
+    const own = await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now });
+    const ordinary = await issueInvite(admin, { ttlMs: ordinaryMs, auto: false, now: Date.now });
+    const body = new Promise<JoinBody>((resolve) => admin.once("join", resolve));
+    await join(own.code);
+    const read = PendingJoins.prototype.list;
+    const w = { admin, ordinary: ordinary.code, join, reads: 0 };
+    const spy = vi.spyOn(PendingJoins.prototype, "list").mockImplementation(async function (this: PendingJoins, ...a) {
+      const rows = await read.apply(this, a);
+      w.reads++;
+      await list(rows, w);
+      return rows;
+    });
+    const decide = async (now: () => number = Date.now) => decideJoin(admin, await body, async () => true, now).finally(() => spy.mockRestore());
+    return { ...w, w, ordinary, decide, done: () => Promise.all(joins) };
+  }
+
+  it("counts a request that came while the waiting ones were read", async () => {
+    const t = await deciding(async (_rows, w) => void (w.reads === 1 && (await w.join(w.ordinary))));
+    expect(await t.decide()).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+    expect(t.w.reads).toBe(2);
+    expect((await new Invites(t.admin.mesh, FS, Date.now).get(t.ordinary.inviteId))!.used).toBe(true);
+    await t.done();
+  });
+
+  it("signs nothing when requests keep coming at each read", async () => {
+    const t = await deciding(async (_rows, w) => {
+      const inner = w.admin as unknown as { joins: Promise<void> };
+      inner.joins = inner.joins.then(() => undefined);
+    });
+    await expect(t.decide()).rejects.toThrow("Join requests changed during admission. Try again.");
+    expect(t.w.reads).toBe(3);
+    expect(t.admin.roster.devices.map((d) => d.name)).not.toContain("newbox");
+  });
+
+  it("does not count another request whose invite expired while they were read", async () => {
+    let ahead = 0;
+    const t = await deciding(async () => void (ahead = 30_000), 20_000);
+    await t.join(t.ordinary.code);
+    expect(await t.decide(() => Date.now() + ahead)).toEqual({ outcome: "admitted", name: "newbox", trusted: true });
+    await t.done();
   });
 
   it("signs nothing when the invite expires while the other requests are read", async () => {

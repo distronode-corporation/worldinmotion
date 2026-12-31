@@ -511,6 +511,8 @@ const CAUGHT_UP_MS = 2000;
 const caughtUp = (link: Link): Promise<boolean> => link.caughtUp(CAUGHT_UP_MS);
 /** How long a stop that asks whether the session may end waits for a housekeeping pass: less than `wim mcp` gets to close. */
 const PASS_WAIT_MS = 2000;
+/** How long a stop waits for the person's notifications: a little more than their command may run. */
+const NOTIFY_WAIT_MS = 16_000;
 /** Whether `work`, which never fails, is over within `ms`. */
 const overWithin = (work: Promise<void>, ms: number): Promise<boolean> => {
   let timer: NodeJS.Timeout | undefined;
@@ -1351,7 +1353,7 @@ export class MeshSession extends EventEmitter {
     await this.ticked;
     await this.beaten;
     await this.inbound;
-    await this.announcing;
+    if (!(await overWithin(this.announcing, NOTIFY_WAIT_MS))) this.log("wim: stopped waiting for join notifications");
     // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
     await this.learning;
     try {
@@ -1648,7 +1650,11 @@ export class MeshSession extends EventEmitter {
     let again = false;
     this.joins = this.joins.then(() => this.keepJoin(body)).then((kept) => void (again = !kept), failed);
     const early = this.joins;
-    this.inbound = this.inbound.then(() => early).then(() => (again ? this.keepJoin(body) : undefined)).then(ignore, failed);
+    this.inbound = this.inbound.then(() => early).then(() => {
+      if (!again) return undefined;
+      this.joins = this.joins.then(() => this.keepJoin(body)).then(ignore, failed);
+      return this.joins;
+    });
   }
 
   /**

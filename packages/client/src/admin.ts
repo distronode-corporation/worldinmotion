@@ -184,13 +184,19 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
       // The person and the lock took a while: this invite may be over by now.
       const still = await screenJoin(invites, current, body, now());
       if (still.outcome !== "ok") throw stop(still);
-      // Read last, just before signing, so whatever came until now counts: also what came during that check.
-      await session.joinsKept();
-      others = (await pending.list(current, invites, now())).filter((p) => p.id === device.id && p.invite !== record.id);
-      // Reading them took a moment too: nothing is awaited between this look at the clock and the new roster.
-      const at = now();
-      if (record.exp <= at) throw stop(EXPIRED);
-      return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
+      // Read last, just before signing, so whatever came until now counts: when one came during the read, again.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const received = session.joinsKept();
+        await received;
+        const rows = await pending.list(current, invites, now());
+        if (received !== session.joinsKept()) continue;
+        // Nothing is awaited between this look at the clock and the new roster.
+        const at = now();
+        if (record.exp <= at) throw stop(EXPIRED);
+        others = rows.filter((p) => p.id === device.id && p.invite !== record.id && p.exp > at);
+        return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
+      }
+      throw new Error("Join requests changed during admission. Try again.");
     }, async () => {
       for (const id of [record.id, ...others.map((p) => p.invite)]) {
         await invites.markUsed(id);

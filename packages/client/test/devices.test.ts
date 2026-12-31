@@ -105,6 +105,7 @@ describe("join requests kept on an admin device", () => {
     const pending = new PendingJoins(s.mesh, FS);
     const invites = new Invites(s.mesh, FS, Date.now);
     await until(async () => (await pending.list(s.roster, invites, Date.now())).length === 1);
+    await s.joinsKept();
     expect(notes).toEqual(["worldinmotion: a device named newbox asks to join the mesh (wim devices pending)"]);
     // A second session gets the same request: kept once, told once.
     const s2 = await session(devices[0]!, mesh, relay, { name: "second" });
@@ -298,6 +299,12 @@ describe("join requests kept on an admin device", () => {
     expect(await pending.save(again, inv.exp, now + 101)).toBe(false);
     // What does not read, or does not verify, is dropped; other names are left alone.
     await fs.writeFile(join(files.joinsDir, "broken.json"), "{");
+    // Two sessions that save one request at once: it is new to one of them, also over a damaged file.
+    const path = join(files.joinsDir, `${again.invite}.${again.device.id}.json`);
+    for (const damaged of [false, true]) {
+      await (damaged ? fs.writeFile(path, "{") : fs.rm(path, { force: true }));
+      expect((await Promise.all([1, 2].map(() => new PendingJoins(files, FS).save(again, inv.exp, now)))).sort()).toEqual([false, true]);
+    }
     await fs.writeFile(join(files.joinsDir, "odd.json"), JSON.stringify({ v: 1, at: now, exp: inv.exp, body: { ...again, sig: again.proof } }));
     await fs.writeFile(join(files.joinsDir, "partial.json"), JSON.stringify({ v: 1, exp: inv.exp, body: again }));
     await fs.writeFile(join(files.joinsDir, "notes.txt"), "kept");

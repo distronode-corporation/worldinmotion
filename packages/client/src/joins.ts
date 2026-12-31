@@ -9,7 +9,7 @@
 
 import { b64u, isVectorKey, sasFor, verifyJoin, type JoinBody, type JoinDevice, type Roster } from "@worldinmotion/protocol";
 import { join } from "node:path";
-import { listFiles, readJson, removeFile, tryRemove, writeJson, type FsEnv } from "./fsx.ts";
+import { listFiles, readJson, removeFile, tryRemove, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 
 export type InviteRecord = {
@@ -146,8 +146,13 @@ export class PendingJoins {
   /** Keeps a screened request. True when it was not kept before. */
   async save(body: JoinBody, exp: number, now: number): Promise<boolean> {
     const path = this.path(body.invite, body.device.id);
-    const fresh = (await readJson(path).catch(() => undefined)) === undefined;
-    await writeJson(path, { v: 1, at: now, exp, body } satisfies PendingFile, this.env);
+    // Under a lock, so that of two sessions that save it at once only one calls it new. One for all
+    // requests: a lock leaves a small file behind (`.ns`), which one for each would leave for each.
+    const fresh = await withLock(`${this.files.joinsDir}.lock`, async () => {
+      const first = (await readJson(path).catch(() => undefined)) === undefined;
+      await writeJson(path, { v: 1, at: now, exp, body } satisfies PendingFile, this.env);
+      return first;
+    }, this.env);
     const names = (await this.entries()).sort((x, y) => x.file.at - y.file.at).map((e) => e.name);
     for (const name of names.slice(0, Math.max(0, names.length - PENDING_MAX))) await tryRemove(join(this.files.joinsDir, name), this.env);
     return fresh;
