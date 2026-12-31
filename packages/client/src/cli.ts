@@ -1269,7 +1269,7 @@ async function invite(ctx: Ctx): Promise<number> {
         ctx.io.err(
           ctx.io.signal.aborted
             ? `wim: stopped waiting. The invite stays valid until ${until}: \`wim devices pending\` lists a device that asks to join, and \`wim devices admit <name> <code>\` admits it.`
-            : asked
+            : asked || joins.some((b) => (b as { invite: string }).invite === made.inviteId)
               ? "wim: the invite expired."
               : "wim: the invite expired, and no request reached this computer before that. A device already in the mesh can have used it: `wim devices` lists them.",
         );

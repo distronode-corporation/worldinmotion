@@ -179,15 +179,16 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
   let over: Exclude<Screened, { outcome: "ok" }> | undefined;
   try {
     await publishRoster(session, async (current) => {
-      // Read just before signing: what came while the person decided, or while this waited for its turn, counts too.
       await session.joinsKept();
-      others = (await pending.list(current, invites, now())).filter((p) => p.id === device.id && p.invite !== record.id);
-      // Both waits take a while: this invite may be over by now.
+      // The person and the lock took a while: this invite may be over by now.
       const still = await screenJoin(invites, current, body, now());
       if (still.outcome !== "ok") {
         over = still;
         throw new Error(still.reason);
       }
+      // Read last, just before signing, so whatever came until now counts: also what came during that check.
+      await session.joinsKept();
+      others = (await pending.list(current, invites, now())).filter((p) => p.id === device.id && p.invite !== record.id);
       return nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now());
     }, async () => {
       for (const id of [record.id, ...others.map((p) => p.invite)]) {

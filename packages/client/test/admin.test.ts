@@ -173,6 +173,41 @@ describe("invites and joining", () => {
     await Promise.all(joins);
   });
 
+  it("counts a request that came while the invite was read under the lock", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter" });
+    const joiner = await newDevice("newbox");
+    const join = (code: string) => joinMesh({ home: joiner.home, device: joiner.device, code, dialer: relay.dialer, now: Date.now, showSas: () => undefined }).catch(() => undefined);
+    const own = await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now });
+    const ordinary = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
+    const body = new Promise<JoinBody>((resolve) => admin.once("join", resolve));
+    const joins = [join(own.code)];
+    const request = await body;
+    await admin.joinsKept();
+    // The second request comes, and is kept, during the first read of the invite under the lock.
+    const get = Invites.prototype.get;
+    let came = false;
+    const read = vi.spyOn(Invites.prototype, "get").mockImplementation(async function (this: Invites, id) {
+      const record = await get.call(this, id);
+      if (came || id !== own.inviteId || !(await fs.stat(admin.mesh.rosterLock).then(() => true, () => false))) return record;
+      came = true;
+      const second = new Promise((resolve) => admin.once("join", resolve));
+      joins.push(join(ordinary.code));
+      await second;
+      await admin.joinsKept();
+      return record;
+    });
+    try {
+      expect(await decideJoin(admin, request, async () => true, Date.now)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+    } finally {
+      read.mockRestore();
+    }
+    expect(came).toBe(true);
+    expect((await new Invites(admin.mesh, FS, Date.now).get(ordinary.inviteId))!.used).toBe(true);
+    await Promise.all(joins);
+  });
+
   it("admits nobody on an invite that expired while the person decided", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);

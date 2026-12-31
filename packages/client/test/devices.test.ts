@@ -448,6 +448,25 @@ describe("wim invite, join and devices", () => {
     expect(said(a)).not.toContain("no request reached");
   }, 20_000);
 
+  it("does not say that no request came when one is waiting as the invite expires", async () => {
+    const relay = new RelayHarness();
+    const { devices } = await makeMesh(relay, ["admin"]);
+    const clock = inviteClock();
+    const a = term(devices[0]!.root, relay, { now: clock.now });
+    a.answers.push("n");
+    const inviting = run(a, "invite");
+    await until(() => said(a).includes("wim1_"));
+    // The invite expires in the same step in which the request comes in, right before it.
+    relay.toClient = (text) => {
+      if (text.startsWith('{"t":"join.request"')) setImmediate(() => clock.skew(2 * 3_600_000));
+      return text;
+    };
+    await joining(relay, "newbox", inviteCodeOf(a));
+    expect(await inviting).toBe(1);
+    expect(said(a)).toContain("wim: the invite expired.");
+    expect(said(a)).not.toContain("no request reached");
+  }, 20_000);
+
   it("says when an invite expired with no request, without claiming that nobody used it, and refuses a request whose code the person will not confirm", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);

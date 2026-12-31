@@ -143549,12 +143549,13 @@ async function decideJoin(session, body2, confirm, now) {
   try {
     await publishRoster(session, async (current) => {
       await session.joinsKept();
-      others = (await pending2.list(current, invites, now())).filter((p4) => p4.id === device.id && p4.invite !== record2.id);
       const still = await screenJoin(invites, current, body2, now());
       if (still.outcome !== "ok") {
         over = still;
         throw new Error(still.reason);
       }
+      await session.joinsKept();
+      others = (await pending2.list(current, invites, now())).filter((p4) => p4.id === device.id && p4.invite !== record2.id);
       return nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now());
     }, async () => {
       for (const id3 of [record2.id, ...others.map((p4) => p4.invite)]) {
@@ -165421,7 +165422,7 @@ async function invite(ctx) {
     for (; ; ) {
       if (ctx.io.signal.aborted || ctx.io.now() >= made.exp) {
         ctx.io.err(
-          ctx.io.signal.aborted ? `wim: stopped waiting. The invite stays valid until ${until}: \`wim devices pending\` lists a device that asks to join, and \`wim devices admit <name> <code>\` admits it.` : asked ? "wim: the invite expired." : "wim: the invite expired, and no request reached this computer before that. A device already in the mesh can have used it: `wim devices` lists them."
+          ctx.io.signal.aborted ? `wim: stopped waiting. The invite stays valid until ${until}: \`wim devices pending\` lists a device that asks to join, and \`wim devices admit <name> <code>\` admits it.` : asked || joins.some((b6) => b6.invite === made.inviteId) ? "wim: the invite expired." : "wim: the invite expired, and no request reached this computer before that. A device already in the mesh can have used it: `wim devices` lists them."
         );
         return 1;
       }
