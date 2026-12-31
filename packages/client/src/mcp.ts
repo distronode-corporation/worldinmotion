@@ -303,9 +303,10 @@ export type McpOptions = {
   /**
    * The state directory and why it is the one, for the `status` op. A handshake that comes while
    * a session cannot open yet is answered with a link file under it (`links/`), written once the
-   * session opens: the plugin reads files from a timer, but may not call MCP from one.
+   * session opens: the plugin reads files from a timer, but may not call MCP from one. `usable`
+   * makes the directory when it is missing, and says whether it may be written (Home.mayUse).
    */
-  stateDir?: { path: string; why: string };
+  stateDir?: { path: string; why: string; usable?: () => Promise<boolean> };
   /** `WIM_SESSION_KEY`, for agents without a plugin handshake. */
   sessionKey?: string;
   /** `WIM_CHANNEL=1`: push items as Claude Code channel notifications. */
@@ -456,8 +457,12 @@ export class WimMcp {
     return this.retrying;
   }
 
-  /** Writes the link file a pending handshake waits on: the link, or the problem that stands. */
+  /**
+   * Writes the link file a pending handshake waits on: the link, or the problem that stands. None
+   * goes into a state directory that may not be used: each tool call then says why.
+   */
   private async writeLinkFile(body: Record<string, unknown>): Promise<void> {
+    if ((await this.o.stateDir!.usable?.()) === false) return;
     await ensureDir(join(this.pending!.file, ".."));
     await writeJson(this.pending!.file, body, this.sessionOpts?.env ?? LOCAL_FS);
   }

@@ -56,7 +56,12 @@ export const fsOps = {
   sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-export type FsEnv = { platform: Platform; pid: number };
+export type FsEnv = {
+  platform: Platform;
+  pid: number;
+  /** Tests put another check of the state directory here; wim uses `secureWindowsStateTree` (windows-acl.ts). */
+  secureWindowsState?: (root: string, create: boolean) => Promise<boolean>;
+};
 
 export const realFsEnv: FsEnv = { platform: process.platform, pid: process.pid };
 

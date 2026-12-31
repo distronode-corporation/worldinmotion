@@ -29,6 +29,37 @@ describe("Home", () => {
     await expect(h.createDevice("Bad Name")).rejects.toThrow(/invalid device name/);
   });
 
+  it("on Windows checks a directory of the person's choice before it makes or reads keys", async () => {
+    const root = join(await scratch("home-win"), "custom");
+    const asked: boolean[] = [];
+    const secureWindowsState = async (path: string, create: boolean): Promise<boolean> => {
+      asked.push(create);
+      if (create) await fs.mkdir(path, { recursive: true });
+      return create;
+    };
+    const h = new Home(root, { platform: "win32", pid: process.pid, uid, secureWindowsState });
+    expect(await h.meshIds()).toEqual([]);
+    await h.createDevice("laptop");
+    expect(asked).toEqual([true]);
+    expect((await h.requireDevice()).name).toBe("laptop");
+    expect(await h.rootProblem()).toBeUndefined();
+  });
+
+  it("on Windows neither writes nor reads anything in a directory that is not private", async () => {
+    const root = await scratch("home-win-open");
+    const secureWindowsState = async (): Promise<boolean> => {
+      throw new Error("others can open it");
+    };
+    const h = new Home(root, { platform: "win32", pid: process.pid, uid, secureWindowsState });
+    const refused = `refusing to use ${root}: others can open it`;
+    await expect(h.createDevice("laptop")).rejects.toThrow(refused);
+    await expect(h.loadDevice()).rejects.toThrow(refused);
+    await expect(h.meshIds()).rejects.toThrow(refused);
+    expect(await h.rootProblem()).toBe("others can open it");
+    expect(await h.mayUse(true)).toBe(false);
+    expect(await fs.readdir(root)).toEqual([]);
+  });
+
   it("refuses a key file that group or others can read, or a link", async () => {
     const h = await home();
     await h.createDevice("laptop");
@@ -51,8 +82,9 @@ describe("Home", () => {
 
   it("rethrows unexpected stat errors", async () => {
     // A path no file system accepts fails with an error other than "not found", on every platform.
-    const h = new Home(join(await scratch("home"), "bad\0name"), { ...FS, uid });
-    await expect(h.loadDevice()).rejects.toThrow();
+    // On Windows the check of the directory comes first: here it passes.
+    const h = new Home(join(await scratch("home"), "bad\0name"), { ...FS, uid, secureWindowsState: async () => true });
+    await expect(h.loadDevice()).rejects.toThrow(/null bytes/);
   });
 
   it("lists and picks meshes", async () => {

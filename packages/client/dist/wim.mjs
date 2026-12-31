@@ -22763,7 +22763,7 @@ var require_dist_cjs9 = __commonJS({
     var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { CredentialsProviderError: CredentialsProviderError2 } = (init_config2(), __toCommonJS(config_exports));
     var { NodeHttpHandler } = require_dist_cjs8();
-    var fs30 = __require("node:fs/promises");
+    var fs31 = __require("node:fs/promises");
     var { HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
     var { sdkStreamMixin: sdkStreamMixin3, parseRfc3339DateTime: parseRfc3339DateTime2 } = (init_serde(), __toCommonJS(serde_exports));
     var ECS_CONTAINER_HOST = "169.254.170.2";
@@ -22890,7 +22890,7 @@ Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
       const provider = retryWrapper(async () => {
         const request2 = createGetRequest(url2);
         if (tokenFile) {
-          request2.headers.Authorization = validateToken((await fs30.readFile(tokenFile)).toString());
+          request2.headers.Authorization = validateToken((await fs31.readFile(tokenFile)).toString());
         } else if (token) {
           request2.headers.Authorization = validateToken(token);
         }
@@ -30801,7 +30801,7 @@ var require_dist_cjs14 = __commonJS({
     var { HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
     var { createHash: createHash14, createPrivateKey: createPrivateKey2, createPublicKey: createPublicKey2, sign: sign3 } = __require("node:crypto");
     var { promises } = __require("node:fs");
-    var { homedir: homedir5 } = __require("node:os");
+    var { homedir: homedir6 } = __require("node:os");
     var { dirname: dirname22, join: join39 } = __require("node:path");
     var LoginCredentialsFetcher = class _LoginCredentialsFetcher {
       profileData;
@@ -30968,7 +30968,7 @@ var require_dist_cjs14 = __commonJS({
         await promises.writeFile(tokenFilePath, JSON.stringify(token, null, 2), "utf8");
       }
       getTokenFilePath() {
-        const directory = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? join39(homedir5(), ".aws", "login", "cache");
+        const directory = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? join39(homedir6(), ".aws", "login", "cache");
         const loginSessionBytes = Buffer.from(this.loginSession, "utf8");
         const loginSessionSha256 = createHash14("sha256").update(loginSessionBytes).digest("hex");
         return join39(directory, `${loginSessionSha256}.json`);
@@ -47658,7 +47658,7 @@ var require_util2 = __commonJS({
     exports.removeUndefinedValuesInObject = removeUndefinedValuesInObject;
     exports.isValidFile = isValidFile;
     exports.getWellKnownCertificateConfigFileLocation = getWellKnownCertificateConfigFileLocation;
-    var fs30 = __require("fs");
+    var fs31 = __require("fs");
     var os = __require("os");
     var path2 = __require("path");
     var WELL_KNOWN_CERTIFICATE_CONFIG_FILE = "certificate_config.json";
@@ -47746,7 +47746,7 @@ var require_util2 = __commonJS({
     }
     async function isValidFile(filePath) {
       try {
-        const stats = await fs30.promises.lstat(filePath);
+        const stats = await fs31.promises.lstat(filePath);
         return stats.isFile();
       } catch (e6) {
         return false;
@@ -49701,10 +49701,10 @@ var require_getCredentials = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.getCredentials = getCredentials;
     var path2 = __require("path");
-    var fs30 = __require("fs");
+    var fs31 = __require("fs");
     var util_1 = __require("util");
     var errorWithCode_1 = require_errorWithCode();
-    var readFile10 = fs30.readFile ? (0, util_1.promisify)(fs30.readFile) : async () => {
+    var readFile10 = fs31.readFile ? (0, util_1.promisify)(fs31.readFile) : async () => {
       throw new errorWithCode_1.ErrorWithCode("use key rather than keyFile.", "MISSING_CREDENTIALS");
     };
     var ExtensionFiles;
@@ -51381,12 +51381,12 @@ var require_filesubjecttokensupplier = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.FileSubjectTokenSupplier = void 0;
     var util_1 = __require("util");
-    var fs30 = __require("fs");
-    var readFile10 = (0, util_1.promisify)(fs30.readFile ?? (() => {
+    var fs31 = __require("fs");
+    var readFile10 = (0, util_1.promisify)(fs31.readFile ?? (() => {
     }));
-    var realpath = (0, util_1.promisify)(fs30.realpath ?? (() => {
+    var realpath = (0, util_1.promisify)(fs31.realpath ?? (() => {
     }));
-    var lstat3 = (0, util_1.promisify)(fs30.lstat ?? (() => {
+    var lstat3 = (0, util_1.promisify)(fs31.lstat ?? (() => {
     }));
     var FileSubjectTokenSupplier = class {
       filePath;
@@ -51504,7 +51504,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.CertificateSubjectTokenSupplier = exports.InvalidConfigurationError = exports.CertificateSourceUnavailableError = exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE = void 0;
     var util_1 = require_util2();
-    var fs30 = __require("fs");
+    var fs31 = __require("fs");
     var crypto_1 = __require("crypto");
     var https2 = __require("https");
     exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE = "GOOGLE_API_CERTIFICATE_CONFIG";
@@ -51598,7 +51598,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
         const configPath2 = this.certificateConfigPath;
         let fileContents;
         try {
-          fileContents = await fs30.promises.readFile(configPath2, "utf8");
+          fileContents = await fs31.promises.readFile(configPath2, "utf8");
         } catch (err) {
           throw new CertificateSourceUnavailableError(`Failed to read certificate config file at: ${configPath2}`);
         }
@@ -51623,14 +51623,14 @@ var require_certificatesubjecttokensupplier = __commonJS({
       async #getKeyAndCert(certPath, keyPath) {
         let cert, key3;
         try {
-          cert = await fs30.promises.readFile(certPath);
+          cert = await fs31.promises.readFile(certPath);
           new crypto_1.X509Certificate(cert);
         } catch (err) {
           const message4 = err instanceof Error ? err.message : String(err);
           throw new CertificateSourceUnavailableError(`Failed to read certificate file at ${certPath}: ${message4}`);
         }
         try {
-          key3 = await fs30.promises.readFile(keyPath);
+          key3 = await fs31.promises.readFile(keyPath);
           (0, crypto_1.createPrivateKey)(key3);
         } catch (err) {
           const message4 = err instanceof Error ? err.message : String(err);
@@ -51649,7 +51649,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
           return JSON.stringify([leafCert.raw.toString("base64")]);
         }
         try {
-          const chainPems = await fs30.promises.readFile(this.trustChainPath, "utf8");
+          const chainPems = await fs31.promises.readFile(this.trustChainPath, "utf8");
           const pemBlocks = chainPems.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g) ?? [];
           const chainCerts = pemBlocks.map((pem, index) => {
             try {
@@ -52351,7 +52351,7 @@ var require_pluggable_auth_handler = __commonJS({
     exports.PluggableAuthHandler = exports.ExecutableError = void 0;
     var executable_response_1 = require_executable_response();
     var childProcess = __require("child_process");
-    var fs30 = __require("fs");
+    var fs31 = __require("fs");
     var ExecutableError = class extends Error {
       /**
        * The exit code returned by the executable.
@@ -52436,14 +52436,14 @@ var require_pluggable_auth_handler = __commonJS({
         }
         let filePath;
         try {
-          filePath = await fs30.promises.realpath(this.outputFile);
+          filePath = await fs31.promises.realpath(this.outputFile);
         } catch {
           return void 0;
         }
-        if (!(await fs30.promises.lstat(filePath)).isFile()) {
+        if (!(await fs31.promises.lstat(filePath)).isFile()) {
           return void 0;
         }
-        const responseString = await fs30.promises.readFile(filePath, {
+        const responseString = await fs31.promises.readFile(filePath, {
           encoding: "utf8"
         });
         if (responseString === "") {
@@ -52854,7 +52854,7 @@ var require_gdchclient = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GdchClient = exports.GDCH_SERVICE_ACCOUNT_TYPE = void 0;
     var crypto2 = __require("crypto");
-    var fs30 = __require("fs");
+    var fs31 = __require("fs");
     var https2 = __require("https");
     var oauth2client_1 = require_oauth2client();
     var DEFAULT_LIFETIME_IN_SECONDS = 3600;
@@ -53077,7 +53077,7 @@ var require_gdchclient = __commonJS({
         const currentPath = this.caCertPath;
         this.caAgentPromise = (async () => {
           try {
-            const ca = await fs30.promises.readFile(currentPath);
+            const ca = await fs31.promises.readFile(currentPath);
             return new https2.Agent({ ca });
           } catch (err) {
             if (this.cachedCaCertPath === currentPath) {
@@ -53137,7 +53137,7 @@ var require_googleauth = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.GoogleAuth = exports.GoogleAuthExceptionMessages = void 0;
     var child_process_1 = __require("child_process");
-    var fs30 = __require("fs");
+    var fs31 = __require("fs");
     var gaxios_1 = require_src2();
     var gcpMetadata = require_src4();
     var os = __require("os");
@@ -53439,7 +53439,7 @@ var require_googleauth = __commonJS({
           return null;
         }
         const location = path2.join(configDir, "application_default_credentials.json");
-        if (!fs30.existsSync(location)) {
+        if (!fs31.existsSync(location)) {
           return null;
         }
         const client = await this._getApplicationCredentialsFromFilePath(location, options);
@@ -53456,8 +53456,8 @@ var require_googleauth = __commonJS({
           throw new Error("The file path is invalid.");
         }
         try {
-          filePath = fs30.realpathSync(filePath);
-          if (!fs30.lstatSync(filePath).isFile()) {
+          filePath = fs31.realpathSync(filePath);
+          if (!fs31.lstatSync(filePath).isFile()) {
             throw new Error();
           }
         } catch (err) {
@@ -53466,7 +53466,7 @@ var require_googleauth = __commonJS({
           }
           throw err;
         }
-        const readStream = fs30.createReadStream(filePath);
+        const readStream = fs31.createReadStream(filePath);
         return this.fromStream(readStream, options);
       }
       /**
@@ -53794,7 +53794,7 @@ var require_googleauth = __commonJS({
           return this._cacheClientFromJSON(this.jsonContent, this.clientOptions);
         } else if (this.keyFilename) {
           const filePath = path2.resolve(this.keyFilename);
-          const stream = fs30.createReadStream(filePath);
+          const stream = fs31.createReadStream(filePath);
           return await this.fromStreamAsync(stream, this.clientOptions);
         } else if (this.apiKey) {
           const client = await this.fromAPIKey(this.apiKey, this.clientOptions);
@@ -65294,12 +65294,12 @@ var require_dist3 = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f7;
     };
-    function addFormats(ajv, list4, fs30, exportName) {
+    function addFormats(ajv, list4, fs31, exportName) {
       var _a5;
       var _b;
       (_a5 = (_b = ajv.opts.code).formats) !== null && _a5 !== void 0 ? _a5 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f7 of list4)
-        ajv.addFormat(f7, fs30[f7]);
+        ajv.addFormat(f7, fs31[f7]);
     }
     module2.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -105035,9 +105035,9 @@ import { posix as posix3, win32 as win323 } from "node:path";
 function pathFor(platform2) {
   return platform2 === "win32" ? win323 : posix3;
 }
-function homeChoice(env4, platform2, homedir5) {
+function homeChoice(env4, platform2, homedir6) {
   const path2 = pathFor(platform2);
-  const config2 = platform2 === "win32" ? env4["APPDATA"] ?? path2.join(homedir5, "AppData", "Roaming") : env4["XDG_CONFIG_HOME"] ?? path2.join(homedir5, ".config");
+  const config2 = platform2 === "win32" ? env4["APPDATA"] ?? path2.join(homedir6, "AppData", "Roaming") : env4["XDG_CONFIG_HOME"] ?? path2.join(homedir6, ".config");
   const base2 = path2.join(config2, "worldinmotion");
   const explicit = env4["WIM_HOME"];
   if (explicit !== void 0 && explicit !== "") return { root: explicit, why: "WIM_HOME is set", base: base2 };
@@ -110416,10 +110416,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
       const question = opts.ended;
       const ask3 = () => Promise.resolve().then(question).catch(() => false);
       const link3 = this.link;
-      const passed2 = await overWithin(this.ticked, PASS_WAIT_MS);
+      const passed3 = await overWithin(this.ticked, PASS_WAIT_MS);
       this.deaf = true;
       await this.inbound;
-      ended3 = passed2 && await ask3();
+      ended3 = passed3 && await ask3();
       await this.readied();
       const now = this.link;
       if (ended3 && link3 === void 0 && now !== void 0) ended3 = await caughtUp(now) && await ask3();
@@ -128385,8 +128385,8 @@ var GeminiNextGenEnvironmentFiles = class {
       try {
         const req = globalThis.require;
         if (req) {
-          const fs30 = req("fs");
-          buffer = fs30.readFileSync(params.file);
+          const fs31 = req("fs");
+          buffer = fs31.readFileSync(params.file);
         }
       } catch (_j) {
       }
@@ -128394,8 +128394,8 @@ var GeminiNextGenEnvironmentFiles = class {
         try {
           const mod2 = (_b = (_a5 = globalThis.process.mainModule) === null || _a5 === void 0 ? void 0 : _a5.require) !== null && _b !== void 0 ? _b : globalThis.require;
           if (mod2) {
-            const fs30 = mod2("fs");
-            buffer = fs30.readFileSync(params.file);
+            const fs31 = mod2("fs");
+            buffer = fs31.readFileSync(params.file);
           }
         } catch (_k) {
         }
@@ -142555,14 +142555,14 @@ async function runCi(config2, io, deps = {}) {
 }
 
 // src/cli.ts
-import { promises as fs29 } from "node:fs";
+import { promises as fs30 } from "node:fs";
 import { basename as basename12, join as pathJoin, resolve as pathResolve } from "node:path";
 
 // src/admin.ts
 import { rm as rm2 } from "node:fs/promises";
 
 // src/home.ts
-import { promises as fs10 } from "node:fs";
+import { promises as fs12 } from "node:fs";
 import { join as join21 } from "node:path";
 
 // src/vault.ts
@@ -142662,12 +142662,611 @@ function openPrekeySecret(data, prekey, sealed) {
   return aeadOpen(data, bytes3.subarray(0, 12), prekeyAad(prekey), bytes3.subarray(12));
 }
 
+// src/windows-acl.ts
+import { promises as fs11 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import { win32 as win324 } from "node:path";
+
+// src/autostart.ts
+import { spawn as nodeSpawn } from "node:child_process";
+import { promises as fs10 } from "node:fs";
+import { dirname as dirname13 } from "node:path";
+function realToolTrust(platform2, stat5 = fs10.stat) {
+  return async (path2) => {
+    if (platform2 === "win32") return "ok";
+    for (const p4 of [path2, dirname13(path2)]) {
+      let st;
+      try {
+        st = await stat5(p4);
+      } catch (error64) {
+        const code2 = error64.code;
+        if (p4 === path2 && code2 === "ENOENT") return "missing";
+        return `${p4} cannot be checked (${String(code2)}), so it is not trusted to ask you`;
+      }
+      if (st.uid !== 0 || (st.mode & 18) !== 0) return `${p4} is not root's alone, so it is not trusted to ask you (a program put in its place would answer for you)`;
+    }
+    return "ok";
+  };
+}
+function windowsRoot2(systemRoot) {
+  return systemRoot !== void 0 && /^[A-Za-z]:\\[^\\/:*?"<>|]+$/.test(systemRoot) ? systemRoot : "C:\\Windows";
+}
+function dialogProgram(name, root5 = windowsRoot2(process.env["SystemRoot"])) {
+  return name === "powershell" ? `${root5}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe` : `/usr/bin/${name}`;
+}
+function systemProgram(name, root5 = windowsRoot2(process.env["SystemRoot"])) {
+  return name === "schtasks" || name === "where" || name === "taskkill" ? `${root5}\\System32\\${name}.exe` : `/usr/bin/${name}`;
+}
+function runProgram(cmd, args, input2 = "", options = {}, spawn2 = nodeSpawn) {
+  return new Promise((resolve8, reject) => {
+    const child = spawn2(cmd, [...args], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    let stopped = false;
+    let force;
+    const stop = () => {
+      stopped = true;
+      child.kill();
+      if (options.killMs === void 0) return;
+      force ??= setTimeout(() => {
+        child.kill("SIGKILL");
+        for (const pipe2 of [child.stdin, child.stdout, child.stderr]) pipe2.destroy();
+        done();
+        resolve8({ code: null, stdout, stderr, stopped });
+      }, options.killMs);
+    };
+    const timer2 = options.timeoutMs === void 0 ? void 0 : setTimeout(stop, options.timeoutMs);
+    options.signal?.addEventListener("abort", stop, { once: true });
+    if (options.signal?.aborted === true) stop();
+    const done = () => {
+      clearTimeout(timer2);
+      clearTimeout(force);
+      options.signal?.removeEventListener("abort", stop);
+    };
+    child.once("error", (error64) => {
+      done();
+      reject(error64);
+    });
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (d6) => stdout += d6);
+    child.stderr.on("data", (d6) => stderr += d6);
+    child.once("close", (code2) => {
+      done();
+      resolve8({ code: code2, stdout, stderr, ...stopped ? { stopped } : {} });
+    });
+    child.stdin.on("error", () => void 0);
+    child.stdin.end(input2);
+  });
+}
+var NO_DISPLAY = /(cannot|failed to) open display|could not connect to display/i;
+function cancelled(platform2, r6) {
+  return platform2 === "darwin" ? r6.code === 1 && r6.stderr.includes("(-128)") : r6.code === 1 && !NO_DISPLAY.test(r6.stderr);
+}
+function howItEnded(cmd, r6) {
+  const error64 = /\((-\d{1,6})\)\s*$/.exec(r6.stderr)?.[1];
+  return `${cmd}: ${NO_DISPLAY.test(r6.stderr) ? "it reached no display" : `exit ${String(r6.code)}${error64 === void 0 ? "" : `, error ${error64}`}${r6.code === 0 ? ", with no answer that can be read" : ""}`}`;
+}
+function unlessMissing(error64) {
+  if (error64.code === "ENOENT") return void 0;
+  throw error64;
+}
+var GUI_TITLE = "worldinmotion";
+var GUI_ASK = "Passphrase for this device's worldinmotion keys (it starts the signer):";
+var GUI_AGAIN = "That passphrase did not open the keys. Passphrase for this device's worldinmotion keys:";
+function psQuote(s3) {
+  return `'${s3.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`;
+}
+function psEncoded(script) {
+  return Buffer.from(script, "utf16le").toString("base64");
+}
+function appleDialog(before, dialog, after, text2) {
+  return { cmd: dialogProgram("osascript"), args: [...["on run argv", ...before, `set r to ${dialog}`, ...after, "end run"].flatMap((line) => ["-e", line]), "--", text2] };
+}
+function guiPrompts(platform2, text2, title = GUI_TITLE) {
+  if (platform2 === "darwin") {
+    const dialog = `display dialog (item 1 of argv) default answer "" with hidden answer with title "${title}" buttons {"Cancel", "OK"} default button "OK"`;
+    return [appleDialog(["activate"], dialog, ["return text returned of r"], text2)];
+  }
+  if (platform2 === "win32") {
+    const message4 = title === GUI_TITLE ? text2 : `${title}
+
+${text2}`;
+    const script = [
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+      `$c = Get-Credential -UserName ${psQuote(GUI_TITLE)} -Message ${psQuote(message4)}`,
+      "if ($null -eq $c) { exit 1 }",
+      "[Console]::Out.Write($c.GetNetworkCredential().Password)"
+    ].join("; ");
+    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
+  }
+  return [
+    { cmd: dialogProgram("zenity"), args: ["--entry", "--hide-text", `--title=${title}`, `--text=${text2}`] },
+    { cmd: dialogProgram("kdialog"), args: ["--title", title, "--password", text2] }
+  ];
+}
+async function askGui(platform2, run2, text2, trust) {
+  const prompts = guiPrompts(platform2, text2);
+  let failure4;
+  for (const [i6, p4] of prompts.entries()) {
+    if (!await trusted(trust, p4.cmd)) continue;
+    const got = answered(platform2, await run2(p4.cmd, p4.args).catch(unlessMissing), p4.cmd, i6 === prompts.length - 1);
+    if (typeof got === "string") return got;
+    failure4 = got?.failed ?? failure4;
+  }
+  throw new SetupError(
+    failure4 === void 0 ? "no passphrase prompt is available here (on Linux it needs zenity or kdialog in a desktop session): start the signer with `wim signer start` in your own terminal" : `no passphrase prompt could be shown (${failure4}): start the signer with \`wim signer start\` in your own terminal`
+  );
+}
+function answered(platform2, r6, cmd, last) {
+  if (r6 === void 0) return void 0;
+  if (r6.code === 0) return r6.stdout.replace(/\r?\n$/, "");
+  if (platform2 === "darwin" ? cancelled(platform2, r6) : last || !NO_DISPLAY.test(r6.stderr)) throw new SetupError("the passphrase prompt was cancelled");
+  return { failed: howItEnded(cmd, r6) };
+}
+var CONFIRM_SECONDS = 300;
+function kdialogRich(text2, wraps = false) {
+  const html = text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "&#92;").replace(/\t/g, "        ").replace(wraps ? / (?= )|^ /gm : / /g, "&nbsp;");
+  return `<qt>${html.replace(/\n/g, "<br>")}</qt>`;
+}
+var SIGN = "Sign";
+function confirmPrompts(platform2, text2, title = GUI_TITLE) {
+  if (platform2 === "darwin") {
+    const dialog = `display dialog (item 1 of argv) with title "${title}" buttons {"Cancel", "${SIGN}"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
+    return [appleDialog([], dialog, ["if gave up of r then error number -128", "return button returned of r"], text2)];
+  }
+  if (platform2 === "win32") {
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      "Add-Type -AssemblyName System.Windows.Forms",
+      `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text2)}, ${psQuote(title)}, 'YesNo', 'Warning', 'Button2')`,
+      `if ($r -eq 'Yes') { '${SIGN}' } else { exit 2 }`
+    ].join("; ");
+    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
+  }
+  return [
+    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, `--ok-label=${SIGN}`, "--cancel-label=Cancel", `--title=${title}`, `--text=${text2}`] },
+    { cmd: dialogProgram("kdialog"), args: ["--title", title, "--yesno", kdialogRich(text2, true)] }
+  ];
+}
+async function confirmGui(platform2, run2, lines, trust, signal2, title) {
+  const prompts = confirmPrompts(platform2, lines.join("\n"), title);
+  let failure4;
+  for (const p4 of prompts) {
+    if (!await trusted(trust, p4.cmd)) continue;
+    const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: CONFIRM_SECONDS * 1e3, ...signal2 === void 0 ? {} : { signal: signal2 } }).catch(unlessMissing);
+    if (r6 === void 0) continue;
+    if (r6.stopped === true) return false;
+    if (r6.code === 0 && (platform2 !== "darwin" && platform2 !== "win32" || r6.stdout.trim() === SIGN)) return true;
+    if (r6.code === 2 || r6.code === 5 || platform2 !== "win32" && cancelled(platform2, r6)) return false;
+    failure4 = howItEnded(p4.cmd, r6);
+  }
+  throw new SetupError(
+    failure4 === void 0 ? "the signer has no dialog to ask you in (on Linux it needs zenity or kdialog in a desktop session): run it with `wim signer start --foreground` in your own terminal, which asks there" : `the signer could not show its dialog (${failure4}): run it with \`wim signer start --foreground\` in your own terminal, which asks there`
+  );
+}
+var PERMIT_TITLE = "worldinmotion: approve a tool call?";
+var PERMIT_PASSPHRASE_TITLE = "worldinmotion: passphrase for the tool call you approved";
+var SETTING_TITLE = "worldinmotion: CHANGE A SETTING, this is not a tool call";
+var APPROVE = "Approve once";
+var REJECT = "Reject";
+var NOT_NOW = "Not now";
+function choosePrompts(platform2, text2, seconds3) {
+  const buttons = /* @__PURE__ */ new Map([[APPROVE, "allow"], [REJECT, "deny"], [NOT_NOW, "later"]]);
+  const named2 = (r6) => r6.code === 0 ? buttons.get(r6.stdout.trim()) : void 0;
+  if (platform2 === "darwin") {
+    const dialog = `display dialog (item 1 of argv) with title "${PERMIT_TITLE}" buttons {"${REJECT}", "${NOT_NOW}", "${APPROVE}"} default button "${NOT_NOW}" with icon caution giving up after ${seconds3}`;
+    return [{ ...appleDialog(["activate"], dialog, [`if gave up of r then return "${NOT_NOW}"`, "return button returned of r"], text2), read: named2 }];
+  }
+  if (platform2 === "win32") {
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      "Add-Type -AssemblyName System.Windows.Forms",
+      "$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }",
+      `$r = [System.Windows.Forms.MessageBox]::Show($o, ${psQuote(`${text2}
+
+Yes: approve once. No: reject. Cancel: not now.`)}, ${psQuote(PERMIT_TITLE)}, 'YesNoCancel', 'Warning', 'Button3')`,
+      `if ($r -eq 'Yes') { '${APPROVE}' } elseif ($r -eq 'No') { '${REJECT}' } else { '${NOT_NOW}' }`
+    ].join("; ");
+    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)], read: named2 }];
+  }
+  return [
+    {
+      cmd: dialogProgram("zenity"),
+      args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${seconds3}`, `--ok-label=${APPROVE}`, `--cancel-label=${NOT_NOW}`, `--extra-button=${REJECT}`, `--title=${PERMIT_TITLE}`, `--text=${text2}`],
+      // The extra button exits 1 as Cancel does, with its label on stdout; 5 is the time running out.
+      read: (r6) => {
+        if (r6.code === 0) return "allow";
+        if (r6.code === 1 && r6.stdout.trim() === REJECT) return "deny";
+        return r6.code === 5 || cancelled(platform2, r6) ? "later" : void 0;
+      }
+    },
+    {
+      // A list, since kdialog's Yes is always what Return presses: here it is Not now.
+      cmd: dialogProgram("kdialog"),
+      args: ["--title", PERMIT_TITLE, "--menu", kdialogRich(text2), NOT_NOW, NOT_NOW, REJECT, REJECT, APPROVE, APPROVE, "--default", NOT_NOW],
+      read: (r6) => cancelled(platform2, r6) ? "later" : named2(r6)
+    }
+  ];
+}
+async function chooseGui(platform2, run2, lines, ms, trust, signal2) {
+  let failure4 = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
+  for (const p4 of choosePrompts(platform2, lines.join("\n"), Math.ceil(ms / 1e3))) {
+    if (!await trusted(trust, p4.cmd)) continue;
+    const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: ms, ...signal2 === void 0 ? {} : { signal: signal2 } }).catch(unlessMissing);
+    if (r6 === void 0) continue;
+    const choice = r6.stopped === true ? "later" : p4.read(r6);
+    if (choice !== void 0) return choice;
+    failure4 = howItEnded(p4.cmd, r6);
+  }
+  throw new SetupError(`the signer could not show its dialog or read its answer: ${failure4}`);
+}
+async function passphraseGui(platform2, run2, lines, ms, trust, signal2, title) {
+  let failure4 = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
+  for (const p4 of guiPrompts(platform2, lines.join("\n"), title)) {
+    if (!await trusted(trust, p4.cmd)) continue;
+    const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: ms, ...signal2 === void 0 ? {} : { signal: signal2 } }).catch(unlessMissing);
+    if (r6 === void 0) continue;
+    if (r6.stopped === true) return void 0;
+    if (r6.code === 0) return r6.stdout.replace(/\r?\n$/, "");
+    if (cancelled(platform2, r6)) return void 0;
+    failure4 = howItEnded(p4.cmd, r6);
+  }
+  throw new SetupError(`the signer could not ask for the passphrase: ${failure4}`);
+}
+async function trusted(trust, path2) {
+  const t2 = await trust(path2);
+  if (t2 === "missing") return false;
+  if (t2 !== "ok") throw new SetupError(t2);
+  return true;
+}
+function keyringKind(platform2) {
+  if (platform2 === "darwin") return "keychain";
+  return platform2 === "win32" ? void 0 : "libsecret";
+}
+var NO_KEYRING = "--keyring is not offered on Windows: Credential Manager gives a stored passphrase to any program you run, agents included, without asking. Use the passphrase dialog instead (`wim signer autostart enable`)";
+var KEYRING_WARNING = {
+  keychain: [
+    "The passphrase goes into your login keychain in an item that trusts no program, so macOS asks you each time something reads it, the signer included.",
+    "Choose Allow when the signer starts at log in. Never choose Always Allow: that lets any program read it silently from then on, agents included. A prompt you did not expect means something else asked: choose Deny."
+  ],
+  libsecret: [
+    "WARNING: your keyring (libsecret) gives this passphrase to any program you run while the keyring is unlocked, which is all the time you are logged in. That includes agents and the tools they run.",
+    "An agent that reads it can decrypt device.json offline and act as this device: this undoes the protection the signer gives against agents. The passphrase dialog (`wim signer autostart enable` without --keyring) does not."
+  ]
+};
+var SERVICE = "worldinmotion-signer";
+function keyringAccount(root5) {
+  return Buffer.from(sha2562(utf8(root5))).toString("hex").slice(0, 16);
+}
+function keyringOf(platform2) {
+  const kind = keyringKind(platform2);
+  if (kind === void 0) throw new SetupError(NO_KEYRING);
+  return kind;
+}
+function notInstalled(name) {
+  return new SetupError(`${name} is not installed${name === "secret-tool" ? " (the libsecret-tools package)" : ""}`);
+}
+function tool(name) {
+  return (error64) => {
+    unlessMissing(error64);
+    throw notInstalled(name);
+  };
+}
+async function keyringTool(name, trust) {
+  const path2 = systemProgram(name);
+  const t2 = await trust(path2);
+  if (t2 === "missing") return void 0;
+  if (t2 !== "ok") throw new SetupError(`the keyring is not used: ${t2}`);
+  return path2;
+}
+async function needTool(name, trust) {
+  const path2 = await keyringTool(name, trust);
+  if (path2 === void 0) throw notInstalled(name);
+  return path2;
+}
+async function keyringStore(platform2, run2, trust, account, passphrase2) {
+  const kind = keyringOf(platform2);
+  const hex3 = Buffer.from(passphrase2, "utf8").toString("hex");
+  if (kind === "keychain") {
+    const security = await needTool("security", trust);
+    await run2(security, ["delete-generic-password", "-a", account, "-s", SERVICE]).catch(tool("security"));
+    await run2(security, ["-i"], `add-generic-password -a ${account} -s ${SERVICE} -l ${SERVICE} -T "" -w ${hex3}
+`).catch(tool("security"));
+    stored(await run2(security, ["find-generic-password", "-a", account, "-s", SERVICE]).catch(tool("security")));
+    return;
+  }
+  stored(await run2(await needTool("secret-tool", trust), ["store", `--label=${SERVICE}`, "service", SERVICE, "account", account], hex3).catch(tool("secret-tool")));
+}
+function stored(r6) {
+  if (r6.code !== 0) throw new SetupError(`the keyring did not store the passphrase: ${(r6.stderr.trim() || `exit code ${r6.code}`).slice(0, 300)}`);
+}
+async function keyringRead(platform2, run2, trust, account) {
+  const r6 = keyringOf(platform2) === "keychain" ? await run2(await needTool("security", trust), ["find-generic-password", "-a", account, "-s", SERVICE, "-w"]).catch(tool("security")) : await run2(await needTool("secret-tool", trust), ["lookup", "service", SERVICE, "account", account]).catch(tool("secret-tool"));
+  return decodeStored(r6);
+}
+function decodeStored(r6) {
+  const hex3 = r6.stdout.trim();
+  if (r6.code !== 0 || !/^(?:[0-9a-f]{2})+$/.test(hex3)) {
+    throw new SetupError("no passphrase could be read from the keyring (not stored, or the read was denied): `wim signer autostart enable --keyring` stores it");
+  }
+  return Buffer.from(hex3, "hex").toString("utf8");
+}
+async function keyringClear(platform2, run2, trust, account) {
+  const kind = keyringKind(platform2);
+  if (kind === void 0) return;
+  const cmd = await keyringTool(kind === "keychain" ? "security" : "secret-tool", trust);
+  if (cmd === void 0) return;
+  if (kind === "keychain") await run2(cmd, ["delete-generic-password", "-a", account, "-s", SERVICE]).catch(unlessMissing);
+  else await run2(cmd, ["clear", "service", SERVICE, "account", account]).catch(unlessMissing);
+}
+function jobOf(o3, source2) {
+  if (o3.job === "approvals") return { name: "approvals", args: ["approvals", "serve", ...o3.mesh === void 0 ? [] : [`--mesh=${o3.mesh}`]], log: "approvals.log", does: "Shows other devices' approval requests" };
+  return { name: "signer", args: ["signer", "start", "--foreground", `--${source2}`], log: "autostart.log", does: "Starts the worldinmotion signer, which asks for the passphrase of this device's keys" };
+}
+function xml3(s3) {
+  return s3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function execArg(a5) {
+  if (/[\n\r]/.test(a5)) throw new SetupError(`a login item cannot run a path with a line break in it: ${JSON.stringify(a5)}`);
+  const quoted2 = /^[A-Za-z0-9_\-./=:@+,]+$/.test(a5) ? a5 : `"${a5.replace(/["`$\\]/g, "\\$&")}"`;
+  return quoted2.replace(/\\/g, "\\\\").replace(/%/g, "%%");
+}
+function windowsUser2(env4) {
+  const user = env4["USERNAME"];
+  if (user === void 0 || user === "") throw new SetupError("USERNAME is not set, so the logon task cannot name its user");
+  const domain3 = env4["USERDOMAIN"];
+  return domain3 === void 0 || domain3 === "" ? user : `${domain3}\\${user}`;
+}
+function loginItem(o3, source2) {
+  const path2 = pathFor(o3.platform);
+  const id3 = keyringAccount(o3.root);
+  const job = jobOf(o3, source2);
+  const command5 = [...o3.programs.wim, ...job.args];
+  const log3 = path2.join(o3.root, "agent", job.log);
+  if (o3.platform === "darwin") {
+    const label = `worldinmotion.${job.name}.${id3}`;
+    const strings2 = (items) => items.map((s3) => `    <string>${xml3(s3)}</string>`).join("\n");
+    const text3 = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+      '<plist version="1.0">',
+      "<dict>",
+      `  <key>Label</key><string>${label}</string>`,
+      "  <key>ProgramArguments</key>",
+      "  <array>",
+      strings2(command5),
+      "  </array>",
+      `  <key>EnvironmentVariables</key><dict><key>WIM_HOME</key><string>${xml3(o3.root)}</string></dict>`,
+      `  <key>StandardOutPath</key><string>${xml3(log3)}</string>`,
+      `  <key>StandardErrorPath</key><string>${xml3(log3)}</string>`,
+      "  <key>RunAtLoad</key><true/>",
+      "  <key>ProcessType</key><string>Interactive</string>",
+      "</dict>",
+      "</plist>",
+      ""
+    ].join("\n");
+    return { kind: "launchd", where: path2.join(o3.homedir, "Library", "LaunchAgents", `${label}.plist`), text: text3, log: log3 };
+  }
+  if (o3.platform === "win32") {
+    const user = xml3(windowsUser2(o3.env));
+    const script = `$env:WIM_HOME = ${psQuote(o3.root)}; & ${command5.map(psQuote).join(" ")} *>> ${psQuote(log3)}; exit $LASTEXITCODE`;
+    const text3 = [
+      '<?xml version="1.0" encoding="UTF-16"?>',
+      '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+      `  <RegistrationInfo><Description>Starts the worldinmotion ${job.name} at log on: wim ${xml3(job.args.join(" "))}</Description></RegistrationInfo>`,
+      `  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${user}</UserId></LogonTrigger></Triggers>`,
+      `  <Principals><Principal id="Author"><UserId>${user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>`,
+      "  <Settings>",
+      "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+      "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
+      "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
+      // The signer runs for the whole session: no time limit, which would otherwise end it after 72 hours.
+      "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
+      "    <Enabled>true</Enabled>",
+      "  </Settings>",
+      `  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -WindowStyle Hidden -EncodedCommand ${psEncoded(script)}</Arguments></Exec></Actions>`,
+      "</Task>",
+      ""
+    ].join("\r\n");
+    return { kind: "task", where: `worldinmotion ${job.name} ${id3}`, text: text3, log: log3 };
+  }
+  const config2 = o3.env["XDG_CONFIG_HOME"] || path2.join(o3.homedir, ".config");
+  const text2 = [
+    "[Desktop Entry]",
+    "Type=Application",
+    `Name=worldinmotion ${job.name}`,
+    `Comment=${job.does}`,
+    // sh appends the command's output to the log; the paths reach it as arguments, never as script text.
+    `Exec=${["env", `WIM_HOME=${o3.root}`, "sh", "-c", 'log="$1"; shift; exec "$@" >>"$log" 2>&1', "sh", log3, ...command5].map(execArg).join(" ")}`,
+    "Terminal=false",
+    "NoDisplay=true",
+    "X-GNOME-Autostart-enabled=true",
+    ""
+  ].join("\n");
+  return { kind: "xdg", where: path2.join(config2, "autostart", `worldinmotion-${job.name}-${id3}.desktop`), text: text2, log: log3 };
+}
+async function enableAutostart(o3, source2) {
+  const item = loginItem(o3, source2);
+  const here = pathFor(o3.fsEnv.platform);
+  await ensureDir(here.join(o3.root, "agent"));
+  if (item.kind !== "task") {
+    await ensureDir(here.dirname(item.where));
+    await writeAtomic2(item.where, item.text, o3.fsEnv);
+    return item;
+  }
+  const file2 = here.join(o3.root, "agent", `${o3.job === "approvals" ? "approvals" : "autostart"}-task.xml`);
+  await ensureDir(here.dirname(file2));
+  await fs10.writeFile(file2, Buffer.concat([Buffer.from([255, 254]), Buffer.from(item.text, "utf16le")]), { mode: 384 });
+  try {
+    created(await o3.programs.run(systemProgram("schtasks", windowsRoot2(o3.env["SystemRoot"])), ["/Create", "/TN", item.where, "/XML", file2, "/F"]));
+  } finally {
+    await removeFile(file2);
+  }
+  return item;
+}
+function created(r6) {
+  if (r6.code !== 0) throw new SetupError(`schtasks could not create the logon task: ${detail2(r6)}`);
+}
+function detail2(r6) {
+  return (r6.stderr.trim() || r6.stdout.trim() || `exit code ${r6.code}`).slice(0, 300);
+}
+async function taskExists(o3, name) {
+  return listed(await o3.programs.run(systemProgram("schtasks", windowsRoot2(o3.env["SystemRoot"])), ["/Query", "/FO", "CSV", "/NH"]), name);
+}
+function listed(r6, name) {
+  if (r6.code !== 0) throw new SetupError(`schtasks could not list the scheduled tasks: ${detail2(r6)}`);
+  return r6.stdout.includes(`"\\${name}"`);
+}
+function unlessThere(exists2, what, r6) {
+  if (exists2) throw new SetupError(`schtasks could not ${what} the logon task: ${detail2(r6)}`);
+  return void 0;
+}
+async function disableAutostart(o3) {
+  const item = loginItem(o3, "ask-gui");
+  if (item.kind === "task") {
+    const r6 = await o3.programs.run(systemProgram("schtasks", windowsRoot2(o3.env["SystemRoot"])), ["/Delete", "/TN", item.where, "/F"]);
+    if (r6.code === 0) return true;
+    unlessThere(await taskExists(o3, item.where), "delete", r6);
+    return false;
+  }
+  const existed = await readText(item.where) !== void 0;
+  await removeFile(item.where);
+  return existed;
+}
+async function autostartStatus(o3) {
+  const item = loginItem(o3, "ask-gui");
+  const text2 = item.kind === "task" ? await taskText(o3, item.where) : await readText(item.where);
+  if (text2 === void 0) return void 0;
+  const source2 = text2.includes("--keyring") ? "keyring" : "ask-gui";
+  const stale = item.kind === "task" ? !text2.includes(`wim ${xml3(jobOf(o3, source2).args.join(" "))}`) : text2 !== loginItem(o3, source2).text;
+  return { where: item.where, source: source2, log: item.log, stale };
+}
+async function taskText(o3, name) {
+  const r6 = await o3.programs.run(systemProgram("schtasks", windowsRoot2(o3.env["SystemRoot"])), ["/Query", "/TN", name, "/XML"]);
+  return r6.code === 0 ? r6.stdout : unlessThere(await taskExists(o3, name), "read", r6);
+}
+
+// src/windows-acl.ts
+var CHECK_MS = 12e4;
+var SYSTEM = "S-1-5-18";
+var ADMINISTRATORS = "S-1-5-32-544";
+function windowsAclScript(root5, create2) {
+  return String.raw`
+Set-StrictMode -Version 2.0
+$ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
+
+$target = [IO.Path]::GetFullPath([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(root5, "utf16le").toString("base64")}')))
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$owners = @($user.Value, '${SYSTEM}', '${ADMINISTRATORS}')
+$allowed = $owners + @('S-1-3-0', 'S-1-3-4')
+$sections = [Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner
+
+function Answer([string[]] $lines) {
+  $lines | ForEach-Object { [Console]::Out.WriteLine($_) }
+  exit 0
+}
+
+function Test-Entry([string] $path, [bool] $directory) {
+  if ($directory) { $acl = [IO.Directory]::GetAccessControl($path, $sections) } else { $acl = [IO.File]::GetAccessControl($path, $sections) }
+  if ($owners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) {
+    Answer 'wrong', "another account owns $path"
+  }
+  foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    if ($rule.AccessControlType -eq 'Allow' -and $allowed -notcontains $rule.IdentityReference.Value) {
+      Answer 'wrong', "the access list of $path lets in accounts other than yours, SYSTEM and Administrators"
+    }
+  }
+}
+
+$item = $null
+try { $item = Get-Item -LiteralPath $target -Force -ErrorAction Stop }
+catch [Management.Automation.ItemNotFoundException] { }
+catch { Answer 'refused', "$target cannot be looked at: $($_.Exception.Message)" }
+if ($null -eq $item) {
+  if (-not $${String(create2)}) { Answer 'absent' }
+  $acl = New-Object Security.AccessControl.DirectorySecurity
+  $acl.SetAccessRuleProtection($true, $false)
+  $acl.SetOwner($user)
+  foreach ($sid in $owners) {
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+  }
+  [void] [IO.Directory]::CreateDirectory($target, $acl)
+  $item = Get-Item -LiteralPath $target -Force
+}
+if (-not $item.PSIsContainer) { Answer 'refused', "$target is not a folder" }
+if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { Answer 'refused', "$target is a link; set WIM_HOME to the folder it leads to" }
+
+Test-Entry $target $true
+$pending = New-Object 'Collections.Generic.Stack[string]'
+$pending.Push($target)
+# What wim replaced or removed since it was listed has nothing to check.
+while ($pending.Count -gt 0) {
+  try { $entries = [IO.Directory]::GetFileSystemEntries($pending.Pop()) } catch [IO.DirectoryNotFoundException] { continue }
+  foreach ($path in $entries) {
+    try { $attributes = [IO.File]::GetAttributes($path) } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
+    if ($attributes -band [IO.FileAttributes]::ReparsePoint) { Answer 'wrong', "$path is a link" }
+    $directory = [bool] ($attributes -band [IO.FileAttributes]::Directory)
+    try { Test-Entry $path $directory } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
+    if ($directory) { $pending.Push($path) }
+  }
+}
+Answer 'private'
+`.trim();
+}
+var WAYS_ON = "wim changed nothing there. Unset WIM_HOME to use the default directory, or set it to a directory that does not exist yet: wim makes that one private. This device's keys stay where they are, so without them this computer is a new device. To bring it back into a mesh, another admin revokes the old device (`wim devices revoke <name>`) and makes an invite (`wim invite`), then you run `wim join <code>` here. If the old device was the only admin, use `wim recover`. docs/configuration.md has the steps";
+async function secureWindowsStateTree(root5, create2, run2 = runProgram) {
+  const script = Buffer.from(windowsAclScript(root5, create2), "utf16le").toString("base64");
+  const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", script];
+  const r6 = await run2(dialogProgram("powershell"), args, "", { timeoutMs: CHECK_MS }).catch((error64) => ({ code: null, stdout: "", stderr: error64.message }));
+  const [answer, what = ""] = r6.stdout.split(/\r?\n/);
+  if (r6.code === 0 && answer === "private") return true;
+  if (r6.code === 0 && answer === "absent" && !create2) return false;
+  if (r6.code === 0 && answer === "refused") throw new Error(what);
+  if (r6.code === 0 && answer === "wrong") throw new Error(`${what}. ${WAYS_ON}`);
+  const why = r6.stopped === true ? `it took longer than ${CHECK_MS / 1e3} seconds, as it can in a slow network folder or with very many files` : r6.stderr.trim().replace(/\s+/g, " ") || `PowerShell exit ${String(r6.code)}`;
+  throw new Error(`could not check who can open it (${why}). wim uses a directory of your choice only after that check; the default directory needs none (unset WIM_HOME)`);
+}
+async function real(path2) {
+  const parent = win324.dirname(path2);
+  return fs11.realpath(path2.replaceAll("\\", "/")).catch(async () => parent === path2 ? path2 : win324.join(await real(parent), win324.basename(path2)));
+}
+async function inDefaultPlace(root5) {
+  const { base: base2 } = homeChoice({ APPDATA: process.env["APPDATA"] }, "win32", homedir4());
+  const from = win324.relative(win324.join(await real(win324.dirname(base2)), win324.basename(base2)), await real(root5));
+  return from === "" || from !== ".." && !from.startsWith("..\\") && !win324.isAbsolute(from);
+}
+async function absent(root5) {
+  try {
+    await fs11.lstat(root5);
+    return false;
+  } catch (error64) {
+    const volume = win324.parse(root5).root || ".";
+    await fs11.stat(volume).catch(() => Promise.reject(new NotReadyYet(`${volume} cannot be reached: connect that drive or network share, then try again`)));
+    return error64.code === "ENOENT";
+  }
+}
+var passed = /* @__PURE__ */ new Set();
+async function secureStateRoot(root5, env4, create2) {
+  if (env4.platform !== "win32" || await inDefaultPlace(root5)) return true;
+  const key3 = root5.toLowerCase();
+  if (await absent(root5)) {
+    passed.delete(key3);
+    if (!create2) return false;
+  }
+  if (passed.has(key3)) return true;
+  const exists2 = await (env4.secureWindowsState ?? secureWindowsStateTree)(root5, create2);
+  if (exists2) passed.add(key3);
+  return exists2;
+}
+
 // src/home.ts
 async function deviceDirs(base2) {
   const candidates = [base2, ...(await listDir(join21(base2, "profiles"))).sort().map((p4) => join21(base2, "profiles", p4))];
   const found2 = [];
   for (const dir of candidates) {
-    if (await fs10.lstat(join21(dir, "device.json")).then(() => true, () => false)) found2.push(dir);
+    if (await fs12.lstat(join21(dir, "device.json")).then(() => true, () => false)) found2.push(dir);
   }
   return found2;
 }
@@ -142688,13 +143287,31 @@ var Home = class {
     return join21(this.root, "meshes", mesh);
   }
   /**
+   * Checks, on Windows, that a state directory outside the default place is this user's alone
+   * (windows-acl.ts), before anything in it is read; `create` makes a missing one so. False when it
+   * does not exist.
+   */
+  async usable(create2 = false) {
+    try {
+      return await secureStateRoot(this.root, this.env, create2);
+    } catch (error64) {
+      const Kind = error64 instanceof NotReadyYet ? NotReadyYet : SetupError;
+      throw new Kind(`refusing to use ${this.root}: ${error64.message}`);
+    }
+  }
+  /** `usable`, with false for a directory that is refused too: for what is skipped then instead of reported. */
+  async mayUse(create2 = false) {
+    return this.usable(create2).catch(() => false);
+  }
+  /**
    * The key file as it is on disk, refusing one that other users could read: a plaintext one
    * (version 1) as a device with its keys, an encrypted one (version 2) as its public part.
    */
   async readKeyFile() {
+    if (!await this.usable()) return void 0;
     let facts;
     try {
-      facts = await fs10.lstat(this.devicePath);
+      facts = await fs12.lstat(this.devicePath);
     } catch (error64) {
       if (error64.code === "ENOENT") return void 0;
       throw error64;
@@ -142756,6 +143373,7 @@ var Home = class {
     if (!isName(name)) throw new SetupError(`invalid device name ${JSON.stringify(name)}: use 1 to 32 of a-z, 0-9 and -`);
     const exists2 = new SetupError(`${this.devicePath} already exists: this device is set up. \`wim status\` shows it and its meshes; \`wim mesh create --relay <url>\` or \`wim join <code>\` adds a mesh`);
     if (await this.readKeyFile() !== void 0) throw exists2;
+    await this.usable(true);
     await ensureDir(this.root);
     const keys = generateDeviceKeys();
     const encoded = JSON.parse(encodeKeys(keys));
@@ -142772,13 +143390,19 @@ var Home = class {
   async rootProblem() {
     let mode;
     try {
-      mode = (await fs10.stat(this.root)).mode;
+      mode = (await fs12.stat(this.root)).mode;
     } catch (error64) {
       return error64.code === "ENOENT" ? null : `cannot be read: ${error64.message}`;
+    }
+    try {
+      await secureStateRoot(this.root, this.env, false);
+    } catch (error64) {
+      return error64.message;
     }
     return dirProblem2(mode, this.env.platform);
   }
   async meshIds() {
+    if (!await this.usable()) return [];
     const names3 = await listDir(join21(this.root, "meshes"));
     const ids = [];
     for (const name of names3.sort()) {
@@ -143155,7 +143779,7 @@ function relayTrustLines(tool2, self2, targets, peers2, config2, held2) {
 }
 
 // src/events.ts
-import { constants as constants3, promises as fs12 } from "node:fs";
+import { constants as constants3, promises as fs14 } from "node:fs";
 import { createInterface } from "node:readline";
 import { isAbsolute as isAbsolute5, join as join23 } from "node:path";
 
@@ -143342,7 +143966,7 @@ function describeInfo(info2) {
 
 // src/secretout.ts
 import { timingSafeEqual as timingSafeEqual5 } from "node:crypto";
-import { promises as fs11 } from "node:fs";
+import { promises as fs13 } from "node:fs";
 import { createConnection as createConnection2, createServer as createServer3 } from "node:net";
 var AGENT_ENV_VARS = [
   "CLAUDECODE",
@@ -143416,12 +144040,12 @@ var PROOF_LEN = 43;
 var PROOF_MAX = 128;
 function ignore2() {
 }
-var absent = () => void 0;
+var absent2 = () => void 0;
 async function removeOwnProof(path2, proof) {
-  if (await fs11.readFile(path2, "utf8").catch(absent) === proof) await fs11.rm(path2, { force: true });
+  if (await fs13.readFile(path2, "utf8").catch(absent2) === proof) await fs13.rm(path2, { force: true });
 }
 async function holdForShow(paths, code2, o3) {
-  if (o3.platform !== "win32") await fs11.rm(paths.socket, { force: true });
+  if (o3.platform !== "win32") await fs13.rm(paths.socket, { force: true });
   const proof = b64u.encode(randomBytes2(32));
   const expected = sha2562(utf8(proof));
   const sockets = /* @__PURE__ */ new Set();
@@ -143449,12 +144073,12 @@ async function holdForShow(paths, code2, o3) {
   });
   const partial2 = `${paths.proof}.${b64u.encode(randomBytes2(6))}.tmp`;
   try {
-    await fs11.rm(paths.proof, { force: true });
-    await fs11.writeFile(partial2, proof, { mode: 384, flag: "wx" });
-    await fs11.rename(partial2, paths.proof);
+    await fs13.rm(paths.proof, { force: true });
+    await fs13.writeFile(partial2, proof, { mode: 384, flag: "wx" });
+    await fs13.rename(partial2, paths.proof);
   } catch (error64) {
     await new Promise((r6) => server.close(r6));
-    await fs11.rm(partial2, { force: true }).catch(() => void 0);
+    await fs13.rm(partial2, { force: true }).catch(() => void 0);
     throw error64;
   }
   return new Promise((resolve8) => {
@@ -143481,7 +144105,7 @@ async function holdForShow(paths, code2, o3) {
 }
 async function fetchHeldCode(paths) {
   const none = `no ${paths.what} is waiting (it is offered for at most ${SHOW_WINDOW_MINUTES} minutes after it is made)`;
-  const proof = await fs11.readFile(paths.proof, "utf8").catch(absent);
+  const proof = await fs13.readFile(paths.proof, "utf8").catch(absent2);
   if (proof === void 0 || proof.length < PROOF_LEN) throw new Error(none);
   return new Promise((resolve8, reject) => {
     let text2 = "";
@@ -144382,7 +145006,7 @@ async function runEvents(d6) {
     return start3 + end3;
   }
   async function drainRotated(files, was, sid) {
-    for (const name of await fs12.readdir(files.dir)) {
+    for (const name of await fs14.readdir(files.dir)) {
       if (!/^history-[0-9A-Z]{26}\.jsonl$/.test(name)) continue;
       const handle2 = await openHistory(join23(files.dir, name));
       if (handle2 === void 0) continue;
@@ -146673,7 +147297,7 @@ import { join as join26 } from "node:path";
 
 // src/ancestry.ts
 import { execFile } from "node:child_process";
-import { promises as fs13 } from "node:fs";
+import { promises as fs15 } from "node:fs";
 var POINTER_LEVELS = 8;
 function procStat(text2) {
   const close2 = text2.lastIndexOf(")");
@@ -146717,7 +147341,7 @@ function realAncestryDeps(platform2) {
     platform: platform2,
     pid: process.pid,
     ppid: process.ppid,
-    readFile: (path2) => fs13.readFile(path2, "utf8"),
+    readFile: (path2) => fs15.readFile(path2, "utf8"),
     execFile: (file2, args, env4) => new Promise((resolve8, reject) => {
       execFile(file2, [...args], { env: env4, timeout: 3e3, maxBuffer: 8 << 20, windowsHide: true }, (error64, stdout) => error64 === null ? resolve8(stdout) : reject(error64));
     })
@@ -147029,8 +147653,8 @@ function readInput(stream, max = HOOK_INPUT_MAX, ms = HOOK_INPUT_MS) {
 }
 
 // src/permitask.ts
-import { promises as fs14 } from "node:fs";
-import { basename as basename9, dirname as dirname13, isAbsolute as isAbsolute6, join as join25, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
+import { promises as fs16 } from "node:fs";
+import { basename as basename9, dirname as dirname14, isAbsolute as isAbsolute6, join as join25, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // src/permits.ts
@@ -147253,12 +147877,12 @@ var PERMIT_OPEN_MS = 30 * 6e4;
 var PERMIT_OPEN_MAX = 8;
 var LOOK_MS = 2e3;
 var LINKS_MAX = 40;
-async function resolved(path2, realpath = fs14.realpath, links = LINKS_MAX) {
-  const real = await realpath(path2).catch(() => void 0);
-  if (real !== void 0) return real;
-  const to = links === 0 ? void 0 : await fs14.readlink(path2).catch(() => void 0);
-  if (to !== void 0) return resolved(isAbsolute6(to) ? to : `${dirname13(path2)}${sep2}${to}`, realpath, links - 1);
-  return dirname13(path2) === path2 ? path2 : join25(await resolved(dirname13(path2), realpath, links), basename9(path2));
+async function resolved(path2, realpath = fs16.realpath, links = LINKS_MAX) {
+  const real2 = await realpath(path2).catch(() => void 0);
+  if (real2 !== void 0) return real2;
+  const to = links === 0 ? void 0 : await fs16.readlink(path2).catch(() => void 0);
+  if (to !== void 0) return resolved(isAbsolute6(to) ? to : `${dirname14(path2)}${sep2}${to}`, realpath, links - 1);
+  return dirname14(path2) === path2 ? path2 : join25(await resolved(dirname14(path2), realpath, links), basename9(path2));
 }
 var onShare = (path2) => /^[\\/]{2}[^\\/]+[\\/]+[^\\/]/.test(path2);
 function words(text2) {
@@ -147287,10 +147911,10 @@ async function reached(texts, cwd, home2, shares = sep2 === "\\", run2 = false) 
   if (all.some((w) => UNKNOWN_HOME[run2 ? "run" : "spoken"].test(w)) || shares && all.some(onShare)) return void 0;
   return led([...all, cwd], cwd);
 }
-var fileId = (path2) => fs14.stat(path2, { bigint: true }).then((s3) => s3.ino === 0n ? void 0 : `${s3.dev}:${s3.ino}`, () => void 0);
+var fileId = (path2) => fs16.stat(path2, { bigint: true }).then((s3) => s3.ino === 0n ? void 0 : `${s3.dev}:${s3.ino}`, () => void 0);
 function upFrom(path2) {
   const all = [path2];
-  for (let at = path2; dirname13(at) !== at; at = dirname13(at)) all.push(dirname13(at));
+  for (let at = path2; dirname14(at) !== at; at = dirname14(at)) all.push(dirname14(at));
   return all;
 }
 async function idsOf(paths, id3) {
@@ -147298,7 +147922,7 @@ async function idsOf(paths, id3) {
   return new Set(ids.filter((i6) => i6 !== void 0));
 }
 async function filesIn(dir) {
-  const all = await fs14.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const all = await fs16.readdir(dir, { withFileTypes: true }).catch(() => []);
   return all.filter((e6) => e6.isFile() || e6.isSymbolicLink() && e6.name.endsWith(".json")).map((e6) => join25(dir, e6.name));
 }
 async function isIn(paths, places, id3 = fileId) {
@@ -147733,8 +148357,12 @@ var WimMcp = class {
     });
     return this.retrying;
   }
-  /** Writes the link file a pending handshake waits on: the link, or the problem that stands. */
+  /**
+   * Writes the link file a pending handshake waits on: the link, or the problem that stands. None
+   * goes into a state directory that may not be used: each tool call then says why.
+   */
   async writeLinkFile(body2) {
+    if (await this.o.stateDir.usable?.() === false) return;
     await ensureDir(join26(this.pending.file, ".."));
     await writeJson(this.pending.file, body2, this.sessionOpts?.env ?? LOCAL_FS);
   }
@@ -148195,7 +148823,7 @@ import { join as join28 } from "node:path";
 
 // src/agent.ts
 import { createPrivateKey, sign as edSign4 } from "node:crypto";
-import { promises as fs15 } from "node:fs";
+import { promises as fs17 } from "node:fs";
 import { createConnection as createConnection3, createServer as createServer4 } from "node:net";
 var AgentError = class extends Error {
   code;
@@ -148238,9 +148866,9 @@ var AgentLog = class {
   }
   write(entry) {
     this.chain = this.chain.then(async () => {
-      await fs15.appendFile(this.path, `${JSON.stringify(entry)}
+      await fs17.appendFile(this.path, `${JSON.stringify(entry)}
 `, { mode: 384 });
-      if ((await fs15.stat(this.path)).size > this.maxBytes) await fs15.rename(this.path, `${this.path}.1`);
+      if ((await fs17.stat(this.path)).size > this.maxBytes) await fs17.rename(this.path, `${this.path}.1`);
     }).catch(() => void 0);
   }
   /** Resolves once every write so far is on disk (or failed). */
@@ -149237,486 +149865,6 @@ var AgentServer = class {
   }
 };
 
-// src/autostart.ts
-import { spawn as nodeSpawn } from "node:child_process";
-import { promises as fs16 } from "node:fs";
-import { dirname as dirname14 } from "node:path";
-function realToolTrust(platform2, stat5 = fs16.stat) {
-  return async (path2) => {
-    if (platform2 === "win32") return "ok";
-    for (const p4 of [path2, dirname14(path2)]) {
-      let st;
-      try {
-        st = await stat5(p4);
-      } catch (error64) {
-        const code2 = error64.code;
-        if (p4 === path2 && code2 === "ENOENT") return "missing";
-        return `${p4} cannot be checked (${String(code2)}), so it is not trusted to ask you`;
-      }
-      if (st.uid !== 0 || (st.mode & 18) !== 0) return `${p4} is not root's alone, so it is not trusted to ask you (a program put in its place would answer for you)`;
-    }
-    return "ok";
-  };
-}
-function windowsRoot2(systemRoot) {
-  return systemRoot !== void 0 && /^[A-Za-z]:\\[^\\/:*?"<>|]+$/.test(systemRoot) ? systemRoot : "C:\\Windows";
-}
-function dialogProgram(name, root5 = windowsRoot2(process.env["SystemRoot"])) {
-  return name === "powershell" ? `${root5}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe` : `/usr/bin/${name}`;
-}
-function systemProgram(name, root5 = windowsRoot2(process.env["SystemRoot"])) {
-  return name === "schtasks" || name === "where" || name === "taskkill" ? `${root5}\\System32\\${name}.exe` : `/usr/bin/${name}`;
-}
-function runProgram(cmd, args, input2 = "", options = {}, spawn2 = nodeSpawn) {
-  return new Promise((resolve8, reject) => {
-    const child = spawn2(cmd, [...args], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-    let stdout = "";
-    let stderr = "";
-    let stopped = false;
-    let force;
-    const stop = () => {
-      stopped = true;
-      child.kill();
-      if (options.killMs === void 0) return;
-      force ??= setTimeout(() => {
-        child.kill("SIGKILL");
-        for (const pipe2 of [child.stdin, child.stdout, child.stderr]) pipe2.destroy();
-        done();
-        resolve8({ code: null, stdout, stderr, stopped });
-      }, options.killMs);
-    };
-    const timer2 = options.timeoutMs === void 0 ? void 0 : setTimeout(stop, options.timeoutMs);
-    options.signal?.addEventListener("abort", stop, { once: true });
-    if (options.signal?.aborted === true) stop();
-    const done = () => {
-      clearTimeout(timer2);
-      clearTimeout(force);
-      options.signal?.removeEventListener("abort", stop);
-    };
-    child.once("error", (error64) => {
-      done();
-      reject(error64);
-    });
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (d6) => stdout += d6);
-    child.stderr.on("data", (d6) => stderr += d6);
-    child.once("close", (code2) => {
-      done();
-      resolve8({ code: code2, stdout, stderr, ...stopped ? { stopped } : {} });
-    });
-    child.stdin.on("error", () => void 0);
-    child.stdin.end(input2);
-  });
-}
-var NO_DISPLAY = /(cannot|failed to) open display|could not connect to display/i;
-function cancelled(platform2, r6) {
-  return platform2 === "darwin" ? r6.code === 1 && r6.stderr.includes("(-128)") : r6.code === 1 && !NO_DISPLAY.test(r6.stderr);
-}
-function howItEnded(cmd, r6) {
-  const error64 = /\((-\d{1,6})\)\s*$/.exec(r6.stderr)?.[1];
-  return `${cmd}: ${NO_DISPLAY.test(r6.stderr) ? "it reached no display" : `exit ${String(r6.code)}${error64 === void 0 ? "" : `, error ${error64}`}${r6.code === 0 ? ", with no answer that can be read" : ""}`}`;
-}
-function unlessMissing(error64) {
-  if (error64.code === "ENOENT") return void 0;
-  throw error64;
-}
-var GUI_TITLE = "worldinmotion";
-var GUI_ASK = "Passphrase for this device's worldinmotion keys (it starts the signer):";
-var GUI_AGAIN = "That passphrase did not open the keys. Passphrase for this device's worldinmotion keys:";
-function psQuote(s3) {
-  return `'${s3.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`;
-}
-function psEncoded(script) {
-  return Buffer.from(script, "utf16le").toString("base64");
-}
-function appleDialog(before, dialog, after, text2) {
-  return { cmd: dialogProgram("osascript"), args: [...["on run argv", ...before, `set r to ${dialog}`, ...after, "end run"].flatMap((line) => ["-e", line]), "--", text2] };
-}
-function guiPrompts(platform2, text2, title = GUI_TITLE) {
-  if (platform2 === "darwin") {
-    const dialog = `display dialog (item 1 of argv) default answer "" with hidden answer with title "${title}" buttons {"Cancel", "OK"} default button "OK"`;
-    return [appleDialog(["activate"], dialog, ["return text returned of r"], text2)];
-  }
-  if (platform2 === "win32") {
-    const message4 = title === GUI_TITLE ? text2 : `${title}
-
-${text2}`;
-    const script = [
-      "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
-      `$c = Get-Credential -UserName ${psQuote(GUI_TITLE)} -Message ${psQuote(message4)}`,
-      "if ($null -eq $c) { exit 1 }",
-      "[Console]::Out.Write($c.GetNetworkCredential().Password)"
-    ].join("; ");
-    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
-  }
-  return [
-    { cmd: dialogProgram("zenity"), args: ["--entry", "--hide-text", `--title=${title}`, `--text=${text2}`] },
-    { cmd: dialogProgram("kdialog"), args: ["--title", title, "--password", text2] }
-  ];
-}
-async function askGui(platform2, run2, text2, trust) {
-  const prompts = guiPrompts(platform2, text2);
-  let failure4;
-  for (const [i6, p4] of prompts.entries()) {
-    if (!await trusted(trust, p4.cmd)) continue;
-    const got = answered(platform2, await run2(p4.cmd, p4.args).catch(unlessMissing), p4.cmd, i6 === prompts.length - 1);
-    if (typeof got === "string") return got;
-    failure4 = got?.failed ?? failure4;
-  }
-  throw new SetupError(
-    failure4 === void 0 ? "no passphrase prompt is available here (on Linux it needs zenity or kdialog in a desktop session): start the signer with `wim signer start` in your own terminal" : `no passphrase prompt could be shown (${failure4}): start the signer with \`wim signer start\` in your own terminal`
-  );
-}
-function answered(platform2, r6, cmd, last) {
-  if (r6 === void 0) return void 0;
-  if (r6.code === 0) return r6.stdout.replace(/\r?\n$/, "");
-  if (platform2 === "darwin" ? cancelled(platform2, r6) : last || !NO_DISPLAY.test(r6.stderr)) throw new SetupError("the passphrase prompt was cancelled");
-  return { failed: howItEnded(cmd, r6) };
-}
-var CONFIRM_SECONDS = 300;
-function kdialogRich(text2, wraps = false) {
-  const html = text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "&#92;").replace(/\t/g, "        ").replace(wraps ? / (?= )|^ /gm : / /g, "&nbsp;");
-  return `<qt>${html.replace(/\n/g, "<br>")}</qt>`;
-}
-var SIGN = "Sign";
-function confirmPrompts(platform2, text2, title = GUI_TITLE) {
-  if (platform2 === "darwin") {
-    const dialog = `display dialog (item 1 of argv) with title "${title}" buttons {"Cancel", "${SIGN}"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
-    return [appleDialog([], dialog, ["if gave up of r then error number -128", "return button returned of r"], text2)];
-  }
-  if (platform2 === "win32") {
-    const script = [
-      "$ErrorActionPreference = 'Stop'",
-      "Add-Type -AssemblyName System.Windows.Forms",
-      `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text2)}, ${psQuote(title)}, 'YesNo', 'Warning', 'Button2')`,
-      `if ($r -eq 'Yes') { '${SIGN}' } else { exit 2 }`
-    ].join("; ");
-    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
-  }
-  return [
-    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, `--ok-label=${SIGN}`, "--cancel-label=Cancel", `--title=${title}`, `--text=${text2}`] },
-    { cmd: dialogProgram("kdialog"), args: ["--title", title, "--yesno", kdialogRich(text2, true)] }
-  ];
-}
-async function confirmGui(platform2, run2, lines, trust, signal2, title) {
-  const prompts = confirmPrompts(platform2, lines.join("\n"), title);
-  let failure4;
-  for (const p4 of prompts) {
-    if (!await trusted(trust, p4.cmd)) continue;
-    const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: CONFIRM_SECONDS * 1e3, ...signal2 === void 0 ? {} : { signal: signal2 } }).catch(unlessMissing);
-    if (r6 === void 0) continue;
-    if (r6.stopped === true) return false;
-    if (r6.code === 0 && (platform2 !== "darwin" && platform2 !== "win32" || r6.stdout.trim() === SIGN)) return true;
-    if (r6.code === 2 || r6.code === 5 || platform2 !== "win32" && cancelled(platform2, r6)) return false;
-    failure4 = howItEnded(p4.cmd, r6);
-  }
-  throw new SetupError(
-    failure4 === void 0 ? "the signer has no dialog to ask you in (on Linux it needs zenity or kdialog in a desktop session): run it with `wim signer start --foreground` in your own terminal, which asks there" : `the signer could not show its dialog (${failure4}): run it with \`wim signer start --foreground\` in your own terminal, which asks there`
-  );
-}
-var PERMIT_TITLE = "worldinmotion: approve a tool call?";
-var PERMIT_PASSPHRASE_TITLE = "worldinmotion: passphrase for the tool call you approved";
-var SETTING_TITLE = "worldinmotion: CHANGE A SETTING, this is not a tool call";
-var APPROVE = "Approve once";
-var REJECT = "Reject";
-var NOT_NOW = "Not now";
-function choosePrompts(platform2, text2, seconds3) {
-  const buttons = /* @__PURE__ */ new Map([[APPROVE, "allow"], [REJECT, "deny"], [NOT_NOW, "later"]]);
-  const named2 = (r6) => r6.code === 0 ? buttons.get(r6.stdout.trim()) : void 0;
-  if (platform2 === "darwin") {
-    const dialog = `display dialog (item 1 of argv) with title "${PERMIT_TITLE}" buttons {"${REJECT}", "${NOT_NOW}", "${APPROVE}"} default button "${NOT_NOW}" with icon caution giving up after ${seconds3}`;
-    return [{ ...appleDialog(["activate"], dialog, [`if gave up of r then return "${NOT_NOW}"`, "return button returned of r"], text2), read: named2 }];
-  }
-  if (platform2 === "win32") {
-    const script = [
-      "$ErrorActionPreference = 'Stop'",
-      "Add-Type -AssemblyName System.Windows.Forms",
-      "$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }",
-      `$r = [System.Windows.Forms.MessageBox]::Show($o, ${psQuote(`${text2}
-
-Yes: approve once. No: reject. Cancel: not now.`)}, ${psQuote(PERMIT_TITLE)}, 'YesNoCancel', 'Warning', 'Button3')`,
-      `if ($r -eq 'Yes') { '${APPROVE}' } elseif ($r -eq 'No') { '${REJECT}' } else { '${NOT_NOW}' }`
-    ].join("; ");
-    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)], read: named2 }];
-  }
-  return [
-    {
-      cmd: dialogProgram("zenity"),
-      args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${seconds3}`, `--ok-label=${APPROVE}`, `--cancel-label=${NOT_NOW}`, `--extra-button=${REJECT}`, `--title=${PERMIT_TITLE}`, `--text=${text2}`],
-      // The extra button exits 1 as Cancel does, with its label on stdout; 5 is the time running out.
-      read: (r6) => {
-        if (r6.code === 0) return "allow";
-        if (r6.code === 1 && r6.stdout.trim() === REJECT) return "deny";
-        return r6.code === 5 || cancelled(platform2, r6) ? "later" : void 0;
-      }
-    },
-    {
-      // A list, since kdialog's Yes is always what Return presses: here it is Not now.
-      cmd: dialogProgram("kdialog"),
-      args: ["--title", PERMIT_TITLE, "--menu", kdialogRich(text2), NOT_NOW, NOT_NOW, REJECT, REJECT, APPROVE, APPROVE, "--default", NOT_NOW],
-      read: (r6) => cancelled(platform2, r6) ? "later" : named2(r6)
-    }
-  ];
-}
-async function chooseGui(platform2, run2, lines, ms, trust, signal2) {
-  let failure4 = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
-  for (const p4 of choosePrompts(platform2, lines.join("\n"), Math.ceil(ms / 1e3))) {
-    if (!await trusted(trust, p4.cmd)) continue;
-    const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: ms, ...signal2 === void 0 ? {} : { signal: signal2 } }).catch(unlessMissing);
-    if (r6 === void 0) continue;
-    const choice = r6.stopped === true ? "later" : p4.read(r6);
-    if (choice !== void 0) return choice;
-    failure4 = howItEnded(p4.cmd, r6);
-  }
-  throw new SetupError(`the signer could not show its dialog or read its answer: ${failure4}`);
-}
-async function passphraseGui(platform2, run2, lines, ms, trust, signal2, title) {
-  let failure4 = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
-  for (const p4 of guiPrompts(platform2, lines.join("\n"), title)) {
-    if (!await trusted(trust, p4.cmd)) continue;
-    const r6 = await run2(p4.cmd, p4.args, "", { timeoutMs: ms, ...signal2 === void 0 ? {} : { signal: signal2 } }).catch(unlessMissing);
-    if (r6 === void 0) continue;
-    if (r6.stopped === true) return void 0;
-    if (r6.code === 0) return r6.stdout.replace(/\r?\n$/, "");
-    if (cancelled(platform2, r6)) return void 0;
-    failure4 = howItEnded(p4.cmd, r6);
-  }
-  throw new SetupError(`the signer could not ask for the passphrase: ${failure4}`);
-}
-async function trusted(trust, path2) {
-  const t2 = await trust(path2);
-  if (t2 === "missing") return false;
-  if (t2 !== "ok") throw new SetupError(t2);
-  return true;
-}
-function keyringKind(platform2) {
-  if (platform2 === "darwin") return "keychain";
-  return platform2 === "win32" ? void 0 : "libsecret";
-}
-var NO_KEYRING = "--keyring is not offered on Windows: Credential Manager gives a stored passphrase to any program you run, agents included, without asking. Use the passphrase dialog instead (`wim signer autostart enable`)";
-var KEYRING_WARNING = {
-  keychain: [
-    "The passphrase goes into your login keychain in an item that trusts no program, so macOS asks you each time something reads it, the signer included.",
-    "Choose Allow when the signer starts at log in. Never choose Always Allow: that lets any program read it silently from then on, agents included. A prompt you did not expect means something else asked: choose Deny."
-  ],
-  libsecret: [
-    "WARNING: your keyring (libsecret) gives this passphrase to any program you run while the keyring is unlocked, which is all the time you are logged in. That includes agents and the tools they run.",
-    "An agent that reads it can decrypt device.json offline and act as this device: this undoes the protection the signer gives against agents. The passphrase dialog (`wim signer autostart enable` without --keyring) does not."
-  ]
-};
-var SERVICE = "worldinmotion-signer";
-function keyringAccount(root5) {
-  return Buffer.from(sha2562(utf8(root5))).toString("hex").slice(0, 16);
-}
-function keyringOf(platform2) {
-  const kind = keyringKind(platform2);
-  if (kind === void 0) throw new SetupError(NO_KEYRING);
-  return kind;
-}
-function notInstalled(name) {
-  return new SetupError(`${name} is not installed${name === "secret-tool" ? " (the libsecret-tools package)" : ""}`);
-}
-function tool(name) {
-  return (error64) => {
-    unlessMissing(error64);
-    throw notInstalled(name);
-  };
-}
-async function keyringTool(name, trust) {
-  const path2 = systemProgram(name);
-  const t2 = await trust(path2);
-  if (t2 === "missing") return void 0;
-  if (t2 !== "ok") throw new SetupError(`the keyring is not used: ${t2}`);
-  return path2;
-}
-async function needTool(name, trust) {
-  const path2 = await keyringTool(name, trust);
-  if (path2 === void 0) throw notInstalled(name);
-  return path2;
-}
-async function keyringStore(platform2, run2, trust, account, passphrase2) {
-  const kind = keyringOf(platform2);
-  const hex3 = Buffer.from(passphrase2, "utf8").toString("hex");
-  if (kind === "keychain") {
-    const security = await needTool("security", trust);
-    await run2(security, ["delete-generic-password", "-a", account, "-s", SERVICE]).catch(tool("security"));
-    await run2(security, ["-i"], `add-generic-password -a ${account} -s ${SERVICE} -l ${SERVICE} -T "" -w ${hex3}
-`).catch(tool("security"));
-    stored(await run2(security, ["find-generic-password", "-a", account, "-s", SERVICE]).catch(tool("security")));
-    return;
-  }
-  stored(await run2(await needTool("secret-tool", trust), ["store", `--label=${SERVICE}`, "service", SERVICE, "account", account], hex3).catch(tool("secret-tool")));
-}
-function stored(r6) {
-  if (r6.code !== 0) throw new SetupError(`the keyring did not store the passphrase: ${(r6.stderr.trim() || `exit code ${r6.code}`).slice(0, 300)}`);
-}
-async function keyringRead(platform2, run2, trust, account) {
-  const r6 = keyringOf(platform2) === "keychain" ? await run2(await needTool("security", trust), ["find-generic-password", "-a", account, "-s", SERVICE, "-w"]).catch(tool("security")) : await run2(await needTool("secret-tool", trust), ["lookup", "service", SERVICE, "account", account]).catch(tool("secret-tool"));
-  return decodeStored(r6);
-}
-function decodeStored(r6) {
-  const hex3 = r6.stdout.trim();
-  if (r6.code !== 0 || !/^(?:[0-9a-f]{2})+$/.test(hex3)) {
-    throw new SetupError("no passphrase could be read from the keyring (not stored, or the read was denied): `wim signer autostart enable --keyring` stores it");
-  }
-  return Buffer.from(hex3, "hex").toString("utf8");
-}
-async function keyringClear(platform2, run2, trust, account) {
-  const kind = keyringKind(platform2);
-  if (kind === void 0) return;
-  const cmd = await keyringTool(kind === "keychain" ? "security" : "secret-tool", trust);
-  if (cmd === void 0) return;
-  if (kind === "keychain") await run2(cmd, ["delete-generic-password", "-a", account, "-s", SERVICE]).catch(unlessMissing);
-  else await run2(cmd, ["clear", "service", SERVICE, "account", account]).catch(unlessMissing);
-}
-function jobOf(o3, source2) {
-  if (o3.job === "approvals") return { name: "approvals", args: ["approvals", "serve", ...o3.mesh === void 0 ? [] : [`--mesh=${o3.mesh}`]], log: "approvals.log", does: "Shows other devices' approval requests" };
-  return { name: "signer", args: ["signer", "start", "--foreground", `--${source2}`], log: "autostart.log", does: "Starts the worldinmotion signer, which asks for the passphrase of this device's keys" };
-}
-function xml3(s3) {
-  return s3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-function execArg(a5) {
-  if (/[\n\r]/.test(a5)) throw new SetupError(`a login item cannot run a path with a line break in it: ${JSON.stringify(a5)}`);
-  const quoted2 = /^[A-Za-z0-9_\-./=:@+,]+$/.test(a5) ? a5 : `"${a5.replace(/["`$\\]/g, "\\$&")}"`;
-  return quoted2.replace(/\\/g, "\\\\").replace(/%/g, "%%");
-}
-function windowsUser2(env4) {
-  const user = env4["USERNAME"];
-  if (user === void 0 || user === "") throw new SetupError("USERNAME is not set, so the logon task cannot name its user");
-  const domain3 = env4["USERDOMAIN"];
-  return domain3 === void 0 || domain3 === "" ? user : `${domain3}\\${user}`;
-}
-function loginItem(o3, source2) {
-  const path2 = pathFor(o3.platform);
-  const id3 = keyringAccount(o3.root);
-  const job = jobOf(o3, source2);
-  const command5 = [...o3.programs.wim, ...job.args];
-  const log3 = path2.join(o3.root, "agent", job.log);
-  if (o3.platform === "darwin") {
-    const label = `worldinmotion.${job.name}.${id3}`;
-    const strings2 = (items) => items.map((s3) => `    <string>${xml3(s3)}</string>`).join("\n");
-    const text3 = [
-      '<?xml version="1.0" encoding="UTF-8"?>',
-      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-      '<plist version="1.0">',
-      "<dict>",
-      `  <key>Label</key><string>${label}</string>`,
-      "  <key>ProgramArguments</key>",
-      "  <array>",
-      strings2(command5),
-      "  </array>",
-      `  <key>EnvironmentVariables</key><dict><key>WIM_HOME</key><string>${xml3(o3.root)}</string></dict>`,
-      `  <key>StandardOutPath</key><string>${xml3(log3)}</string>`,
-      `  <key>StandardErrorPath</key><string>${xml3(log3)}</string>`,
-      "  <key>RunAtLoad</key><true/>",
-      "  <key>ProcessType</key><string>Interactive</string>",
-      "</dict>",
-      "</plist>",
-      ""
-    ].join("\n");
-    return { kind: "launchd", where: path2.join(o3.homedir, "Library", "LaunchAgents", `${label}.plist`), text: text3, log: log3 };
-  }
-  if (o3.platform === "win32") {
-    const user = xml3(windowsUser2(o3.env));
-    const script = `$env:WIM_HOME = ${psQuote(o3.root)}; & ${command5.map(psQuote).join(" ")} *>> ${psQuote(log3)}; exit $LASTEXITCODE`;
-    const text3 = [
-      '<?xml version="1.0" encoding="UTF-16"?>',
-      '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-      `  <RegistrationInfo><Description>Starts the worldinmotion ${job.name} at log on: wim ${xml3(job.args.join(" "))}</Description></RegistrationInfo>`,
-      `  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${user}</UserId></LogonTrigger></Triggers>`,
-      `  <Principals><Principal id="Author"><UserId>${user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>`,
-      "  <Settings>",
-      "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
-      "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
-      "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
-      // The signer runs for the whole session: no time limit, which would otherwise end it after 72 hours.
-      "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
-      "    <Enabled>true</Enabled>",
-      "  </Settings>",
-      `  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -WindowStyle Hidden -EncodedCommand ${psEncoded(script)}</Arguments></Exec></Actions>`,
-      "</Task>",
-      ""
-    ].join("\r\n");
-    return { kind: "task", where: `worldinmotion ${job.name} ${id3}`, text: text3, log: log3 };
-  }
-  const config2 = o3.env["XDG_CONFIG_HOME"] || path2.join(o3.homedir, ".config");
-  const text2 = [
-    "[Desktop Entry]",
-    "Type=Application",
-    `Name=worldinmotion ${job.name}`,
-    `Comment=${job.does}`,
-    // sh appends the command's output to the log; the paths reach it as arguments, never as script text.
-    `Exec=${["env", `WIM_HOME=${o3.root}`, "sh", "-c", 'log="$1"; shift; exec "$@" >>"$log" 2>&1', "sh", log3, ...command5].map(execArg).join(" ")}`,
-    "Terminal=false",
-    "NoDisplay=true",
-    "X-GNOME-Autostart-enabled=true",
-    ""
-  ].join("\n");
-  return { kind: "xdg", where: path2.join(config2, "autostart", `worldinmotion-${job.name}-${id3}.desktop`), text: text2, log: log3 };
-}
-async function enableAutostart(o3, source2) {
-  const item = loginItem(o3, source2);
-  const here = pathFor(o3.fsEnv.platform);
-  await ensureDir(here.join(o3.root, "agent"));
-  if (item.kind !== "task") {
-    await ensureDir(here.dirname(item.where));
-    await writeAtomic2(item.where, item.text, o3.fsEnv);
-    return item;
-  }
-  const file2 = here.join(o3.root, "agent", `${o3.job === "approvals" ? "approvals" : "autostart"}-task.xml`);
-  await ensureDir(here.dirname(file2));
-  await fs16.writeFile(file2, Buffer.concat([Buffer.from([255, 254]), Buffer.from(item.text, "utf16le")]), { mode: 384 });
-  try {
-    created(await o3.programs.run(systemProgram("schtasks", windowsRoot2(o3.env["SystemRoot"])), ["/Create", "/TN", item.where, "/XML", file2, "/F"]));
-  } finally {
-    await removeFile(file2);
-  }
-  return item;
-}
-function created(r6) {
-  if (r6.code !== 0) throw new SetupError(`schtasks could not create the logon task: ${detail2(r6)}`);
-}
-function detail2(r6) {
-  return (r6.stderr.trim() || r6.stdout.trim() || `exit code ${r6.code}`).slice(0, 300);
-}
-async function taskExists(o3, name) {
-  return listed(await o3.programs.run(systemProgram("schtasks", windowsRoot2(o3.env["SystemRoot"])), ["/Query", "/FO", "CSV", "/NH"]), name);
-}
-function listed(r6, name) {
-  if (r6.code !== 0) throw new SetupError(`schtasks could not list the scheduled tasks: ${detail2(r6)}`);
-  return r6.stdout.includes(`"\\${name}"`);
-}
-function unlessThere(exists2, what, r6) {
-  if (exists2) throw new SetupError(`schtasks could not ${what} the logon task: ${detail2(r6)}`);
-  return void 0;
-}
-async function disableAutostart(o3) {
-  const item = loginItem(o3, "ask-gui");
-  if (item.kind === "task") {
-    const r6 = await o3.programs.run(systemProgram("schtasks", windowsRoot2(o3.env["SystemRoot"])), ["/Delete", "/TN", item.where, "/F"]);
-    if (r6.code === 0) return true;
-    unlessThere(await taskExists(o3, item.where), "delete", r6);
-    return false;
-  }
-  const existed = await readText(item.where) !== void 0;
-  await removeFile(item.where);
-  return existed;
-}
-async function autostartStatus(o3) {
-  const item = loginItem(o3, "ask-gui");
-  const text2 = item.kind === "task" ? await taskText(o3, item.where) : await readText(item.where);
-  if (text2 === void 0) return void 0;
-  const source2 = text2.includes("--keyring") ? "keyring" : "ask-gui";
-  const stale = item.kind === "task" ? !text2.includes(`wim ${xml3(jobOf(o3, source2).args.join(" "))}`) : text2 !== loginItem(o3, source2).text;
-  return { where: item.where, source: source2, log: item.log, stale };
-}
-async function taskText(o3, name) {
-  const r6 = await o3.programs.run(systemProgram("schtasks", windowsRoot2(o3.env["SystemRoot"])), ["/Query", "/TN", name, "/XML"]);
-  return r6.code === 0 ? r6.stdout : unlessThere(await taskExists(o3, name), "read", r6);
-}
-
 // src/agentcli.ts
 var SIGNER_USAGE = `wim signer start [--foreground] [--passphrase-stdin | --ask-gui | --keyring] [--allow-agent-passphrase]
   wim signer status | wim signer lock | wim signer unlock [--foreground] [--passphrase-stdin | --ask-gui | --keyring] | wim signer stop
@@ -149822,6 +149970,7 @@ async function endpoint(ctx, create2) {
   return agentEndpoint(ctx.home.root, ctx.home.env, create2);
 }
 async function running(ctx) {
+  if (!await ctx.home.usable()) return void 0;
   const at = await endpoint(ctx, false);
   if (at === void 0 || !await answers(at)) return void 0;
   const file2 = await ctx.home.readKeyFile();
@@ -150255,6 +150404,7 @@ async function autostart(ctx) {
     return 3;
   }
   if (found2.stale) {
+    await ctx.home.usable(true);
     await enableAutostart(o3, found2.source);
     ctx.io.out(`autostart: rewrote ${found2.where}, which ran an older command line, to run \`wim signer start\` from this wim.`);
   }
@@ -150290,7 +150440,7 @@ async function storeInKeyring(ctx, o3, file2) {
 }
 
 // src/approvalscli.ts
-import { promises as fs17 } from "node:fs";
+import { promises as fs18 } from "node:fs";
 import { join as join29 } from "node:path";
 var APPROVALS_USAGE = `wim approvals use <device> | wim approvals off (where Claude Code asks)
   wim approvals accept <device> | wim approvals remove <device> | wim approvals serve (where you answer)
@@ -150496,7 +150646,7 @@ async function serve2(c5) {
   delete options.cwd;
   const s3 = await MeshSession.open({ ...options, name: APPROVALS_SESSION, kind: APPROVALS_SESSION, sessionKey: "approvals:serve" });
   const log3 = join29(agentDir(c5.root), "approvals.log");
-  const server = new ApprovalsServer(s3, m5, c5.io, c5.io.isTTY ? (line) => fs17.appendFile(log3, line, { mode: 384 }) : void 0);
+  const server = new ApprovalsServer(s3, m5, c5.io, c5.io.isTTY ? (line) => fs18.appendFile(log3, line, { mode: 384 }) : void 0);
   let ended3;
   const over = new Promise((resolve8) => {
     const end3 = (why) => {
@@ -152472,7 +152622,7 @@ async function privilegedMain(argv, env4, self2, deps) {
 // ../agent/src/privileged/system.ts
 import { execFile as execFile4, spawn } from "node:child_process";
 import { randomBytes as randomBytes12 } from "node:crypto";
-import { constants as constants4, promises as fs18 } from "node:fs";
+import { constants as constants4, promises as fs19 } from "node:fs";
 import { dirname as dirname16 } from "node:path";
 
 // ../agent/src/privileged/jobscope.ts
@@ -152599,7 +152749,7 @@ function lookupUser2(name, run2 = execFile4) {
   return Promise.all([one2("-u"), one2("-g")]).then(([uid, gid]) => ({ uid, gid }));
 }
 async function acquireLock(path2, waitSeconds, flock = "flock") {
-  const file2 = await fs18.open(path2, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_APPEND | constants4.O_NOFOLLOW, 416);
+  const file2 = await fs19.open(path2, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_APPEND | constants4.O_NOFOLLOW, 416);
   const code2 = await new Promise((resolve8, reject) => {
     const child = spawn(flock, ["-w", String(waitSeconds), "-E", String(FLOCK_BUSY), "3"], { stdio: ["ignore", "ignore", "ignore", file2.fd] });
     child.once("error", reject);
@@ -152616,14 +152766,14 @@ async function acquireLock(path2, waitSeconds, flock = "flock") {
   return { release: () => file2.close() };
 }
 async function memAvailableMb(path2 = "/proc/meminfo") {
-  const text2 = await fs18.readFile(path2, "utf8").catch(() => "");
+  const text2 = await fs19.readFile(path2, "utf8").catch(() => "");
   const m5 = /^MemAvailable:\s+(\d+) kB$/m.exec(text2);
   return m5 === null ? void 0 : Math.floor(Number(m5[1]) / 1024);
 }
 async function ancestorsAllRoot(pid, proc = "/proc") {
   let at = pid;
   for (let hops = 0; hops < 64; hops++) {
-    const status5 = await fs18.readFile(`${proc}/${at}/status`, "utf8").catch(() => "");
+    const status5 = await fs19.readFile(`${proc}/${at}/status`, "utf8").catch(() => "");
     const ppid = /^PPid:\s+(\d+)$/m.exec(status5);
     const uid = /^Uid:\s+(\d+)\s/m.exec(status5);
     if (ppid === null || uid === null) return false;
@@ -152647,7 +152797,7 @@ function readAll(stream, max) {
   });
 }
 async function secureRead(path2, rule) {
-  const file2 = await fs18.open(path2, constants4.O_RDONLY | constants4.O_NOFOLLOW);
+  const file2 = await fs19.open(path2, constants4.O_RDONLY | constants4.O_NOFOLLOW);
   try {
     const st = await file2.stat();
     const problem2 = ownerProblem({ uid: st.uid, mode: st.mode, isFile: st.isFile() }, rule);
@@ -152659,7 +152809,7 @@ async function secureRead(path2, rule) {
 }
 async function secureWrite(path2, data, mode, owner) {
   const tmp = `${path2}.${randomBytes12(6).toString("hex")}.new`;
-  const file2 = await fs18.open(tmp, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_EXCL | constants4.O_NOFOLLOW, mode);
+  const file2 = await fs19.open(tmp, constants4.O_WRONLY | constants4.O_CREAT | constants4.O_EXCL | constants4.O_NOFOLLOW, mode);
   try {
     if (owner !== void 0) await file2.chown(owner.uid, owner.gid);
     await file2.chmod(mode);
@@ -152667,20 +152817,20 @@ async function secureWrite(path2, data, mode, owner) {
     await file2.sync();
   } catch (error64) {
     await file2.close();
-    await fs18.rm(tmp, { force: true });
+    await fs19.rm(tmp, { force: true });
     throw error64;
   }
   await file2.close();
-  await fs18.rename(tmp, path2);
+  await fs19.rename(tmp, path2);
 }
 async function secureDir(path2, mode, owner, adopt = true) {
-  await fs18.mkdir(path2, { recursive: true, mode });
-  const st = await fs18.lstat(path2);
+  await fs19.mkdir(path2, { recursive: true, mode });
+  const st = await fs19.lstat(path2);
   if (!st.isDirectory()) throw Object.assign(new Error(`refusing ${path2}: it is not a directory`), { code: "EUNSAFE" });
   if (owner === void 0) return;
   if (st.uid !== owner.uid || (st.mode & 18) !== 0) throw Object.assign(new Error(`refusing ${path2}: it is not its owner's alone`), { code: "EUNSAFE" });
   if (!adopt) return;
-  const dir = await fs18.open(path2, constants4.O_RDONLY | constants4.O_DIRECTORY | constants4.O_NOFOLLOW);
+  const dir = await fs19.open(path2, constants4.O_RDONLY | constants4.O_DIRECTORY | constants4.O_NOFOLLOW);
   try {
     await dir.chown(owner.uid, owner.gid);
     await dir.chmod(mode);
@@ -152690,9 +152840,9 @@ async function secureDir(path2, mode, owner, adopt = true) {
 }
 async function codeProblem(paths) {
   for (const p4 of paths) {
-    let at = await fs18.realpath(p4);
+    let at = await fs19.realpath(p4);
     for (; ; ) {
-      const st = await fs18.lstat(at);
+      const st = await fs19.lstat(at);
       if (st.uid !== 0 || (st.mode & 18) !== 0) return `${at} is not root's alone`;
       const up = dirname16(at);
       if (up === at) break;
@@ -152718,7 +152868,7 @@ function systemDeps(euid = process.geteuid()) {
     identity: {
       awsWebIdentityToken,
       fetch: (url2, init3) => fetch(url2, init3),
-      readFile: (p4) => fs18.readFile(p4, "utf8")
+      readFile: (p4) => fs19.readFile(p4, "utf8")
     },
     credentials: loadAnthropicCredentials,
     fetch: (url2, init3) => fetch(url2, init3),
@@ -153471,31 +153621,31 @@ ${cli === "agy" ? ran.stdout : ""}`, prompt);
 }
 
 // ../agent/src/kit.ts
-import { constants as constants5, promises as fs19 } from "node:fs";
+import { constants as constants5, promises as fs20 } from "node:fs";
 import { dirname as dirname18, join as join31 } from "node:path";
 var KIT_ENTRIES = ["deploy", "docs/deploy.md", "docs/privileged-runner.md"];
 async function findKit(candidates) {
   for (const root5 of candidates) {
-    const all = await Promise.all(KIT_ENTRIES.map((e6) => fs19.access(join31(root5, e6)).then(() => true, () => false)));
+    const all = await Promise.all(KIT_ENTRIES.map((e6) => fs20.access(join31(root5, e6)).then(() => true, () => false)));
     if (all.every(Boolean)) return root5;
   }
   return void 0;
 }
 async function copyKit(from, to) {
-  const there = await fs19.readdir(to).catch(() => void 0);
+  const there = await fs20.readdir(to).catch(() => void 0);
   if (there !== void 0 && there.length > 0) throw new Error(`${to} is not empty: the kit is written only into a new or empty directory`);
   const written2 = [];
   const copy = async (rel) => {
     const src = join31(from, rel);
-    const st = await fs19.stat(src);
+    const st = await fs20.stat(src);
     if (st.isDirectory()) {
-      for (const name of (await fs19.readdir(src)).sort()) await copy(`${rel}/${name}`);
+      for (const name of (await fs20.readdir(src)).sort()) await copy(`${rel}/${name}`);
       return;
     }
     const dst = join31(to, rel);
-    await fs19.mkdir(dirname18(dst), { recursive: true });
-    await fs19.copyFile(src, dst, constants5.COPYFILE_EXCL);
-    await fs19.chmod(dst, st.mode & 511);
+    await fs20.mkdir(dirname18(dst), { recursive: true });
+    await fs20.copyFile(src, dst, constants5.COPYFILE_EXCL);
+    await fs20.chmod(dst, st.mode & 511);
     written2.push(rel);
   };
   for (const e6 of KIT_ENTRIES) await copy(e6);
@@ -153504,13 +153654,13 @@ async function copyKit(from, to) {
 
 // src/workercli.ts
 import { fileURLToPath } from "node:url";
-import { constants as constants9, promises as fs24, readFileSync as readFileSync2 } from "node:fs";
+import { constants as constants9, promises as fs25, readFileSync as readFileSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
 import { delimiter, dirname as dirname19, isAbsolute as isAbsolute8, join as join33, resolve as resolve6 } from "node:path";
 
 // src/workerservice.ts
-import { constants as constants8, promises as fs23 } from "node:fs";
+import { constants as constants8, promises as fs24 } from "node:fs";
 import { resolve as resolve5 } from "node:path";
 
 // src/agentinstall.ts
@@ -153786,11 +153936,11 @@ async function workerChecks(cli, name, wimHome, platform2, userHome, uid, system
 }
 
 // src/servicewim.ts
-import { promises as fs22 } from "node:fs";
+import { promises as fs23 } from "node:fs";
 
 // src/npxsetup.ts
 import { spawn as nodeSpawn7 } from "node:child_process";
-import { constants as constants6, promises as fs20 } from "node:fs";
+import { constants as constants6, promises as fs21 } from "node:fs";
 var STOPPED = 130;
 var USER_PREFIX = ".npm-global";
 function inNpxCache(path2) {
@@ -153800,7 +153950,7 @@ function npmLayout(prefix, platform2) {
   const path2 = pathFor(platform2);
   return platform2 === "win32" ? { modules: path2.join(prefix, "node_modules"), bin: prefix } : { modules: path2.join(prefix, "lib", "node_modules"), bin: path2.join(prefix, "bin") };
 }
-async function writable(dir, platform2, access = (p4, m5) => fs20.access(p4, m5)) {
+async function writable(dir, platform2, access = (p4, m5) => fs21.access(p4, m5)) {
   const path2 = pathFor(platform2);
   for (let at = dir; ; at = path2.dirname(at)) {
     try {
@@ -153852,7 +154002,7 @@ async function globalPrefix(run2, env4) {
 async function npxSetup(d6) {
   if (d6.wim === void 0 || d6.wim.length < 2) return void 0;
   const ran = d6.wim.at(-1);
-  const realpath = d6.realpath ?? ((path2) => fs20.realpath(path2));
+  const realpath = d6.realpath ?? ((path2) => fs21.realpath(path2));
   const script = await realpath(ran).catch(() => ran);
   if (!inNpxCache(script)) return void 0;
   const { io } = d6;
@@ -153917,7 +154067,7 @@ async function npxSetup(d6) {
 }
 
 // src/agentsetup.ts
-import { constants as constants7, promises as fs21 } from "node:fs";
+import { constants as constants7, promises as fs22 } from "node:fs";
 import { join as join32 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 
@@ -154878,7 +155028,7 @@ function editHook(doc, plan) {
   }
   return changed ? `updates the ${plan.event} hook` : void 0;
 }
-var configOps = { lstat: (path2) => fs21.lstat(path2), open: openNoFollow, writeNew, writeAtomic: writeAtomic2 };
+var configOps = { lstat: (path2) => fs22.lstat(path2), open: openNoFollow, writeNew, writeAtomic: writeAtomic2 };
 async function readConfig2(path2) {
   const facts = await configOps.lstat(path2).catch((error64) => {
     if (error64.code === "ENOENT") return void 0;
@@ -155022,7 +155172,7 @@ async function write(path2, text2, read, backup) {
     }
     await configOps.writeAtomic(path2, text2, realFsEnv, read.mode);
   } catch (error64) {
-    if (copied) await fs21.rm(backup, { force: true });
+    if (copied) await fs22.rm(backup, { force: true });
     throw new Refused3(`it could not be written (${error64.code ?? error64.message})`);
   }
 }
@@ -155052,7 +155202,7 @@ async function oneFile(c5, title, plan) {
     return "refused";
   }
 }
-var present = (path2) => fs21.lstat(path2).then(() => true, () => false);
+var present = (path2) => fs22.lstat(path2).then(() => true, () => false);
 async function found(c5, agent) {
   for (const command5 of agent.commands) if (await c5.onPath(command5)) return true;
   for (const marker of agent.markers(c5)) if (await present(marker)) return true;
@@ -155091,7 +155241,7 @@ async function setupAgents(d6) {
 }
 async function findLaunch(wim) {
   if (wim === void 0 || wim.length < 2) return "this wim cannot tell where it runs from";
-  const script = await fs21.realpath(wim.at(-1)).catch(() => void 0);
+  const script = await fs22.realpath(wim.at(-1)).catch(() => void 0);
   if (script === void 0) return `${wim.at(-1)} cannot be found`;
   if (!/[\\/]wim\.mjs$/.test(script)) return `it runs from ${script}, not from wim.mjs (a source checkout?)`;
   if (inNpxCache(script)) return `it runs from npx's cache (${script}), which npx prunes: install it with \`npm install --global worldinmotion\` and run \`wim setup\` again`;
@@ -155103,7 +155253,7 @@ async function stableBrewPath(path2) {
   if (m5 === null) return path2;
   const [, prefix, sep4, formula, rest] = m5;
   const opt = [prefix, "opt", formula, rest].join(sep4);
-  const [here, there] = await Promise.all([fs21.realpath(path2).catch(() => void 0), fs21.realpath(opt).catch(() => void 0)]);
+  const [here, there] = await Promise.all([fs22.realpath(path2).catch(() => void 0), fs22.realpath(opt).catch(() => void 0)]);
   return here !== void 0 && here === there ? opt : path2;
 }
 function runnable(mode, platform2) {
@@ -155119,7 +155269,7 @@ async function whichPath(command5, env4, platform2) {
     if (dir === "") continue;
     for (const ext of exts) {
       const path2 = join32(dir, command5 + ext);
-      const facts = await fs21.stat(path2).catch(() => void 0);
+      const facts = await fs22.stat(path2).catch(() => void 0);
       if (facts?.isFile() === true && runnable(facts.mode, platform2)) return path2;
     }
   }
@@ -155131,7 +155281,7 @@ function acpAgent(name) {
 }
 
 // src/servicewim.ts
-var fileThere = (path2) => fs22.stat(path2).then((s3) => s3.isFile(), () => false);
+var fileThere = (path2) => fs23.stat(path2).then((s3) => s3.isFile(), () => false);
 var EXTENSION_DIR = /[\\/]distronode\.worldinmotion-\d[^\\/]*[\\/]/i;
 var INSTALL_HINT = "install wim with npm install --global worldinmotion (Node.js 22.18 or newer), or pass --wim with the absolute path of a wim.mjs that stays where it is";
 function unstable(script) {
@@ -155142,17 +155292,17 @@ function unstable(script) {
   return void 0;
 }
 async function scriptOf(command5, d6) {
-  const real = await d6.realpath(command5).catch(() => void 0);
-  if (real === void 0 || !await d6.exists(real)) return void 0;
-  if (d6.platform !== "win32" || !/^wim\.cmd$/i.test(pathFor("win32").basename(real))) return real;
-  const beside = pathFor("win32").join(pathFor("win32").dirname(real), "node_modules", "worldinmotion", "wim.mjs");
-  return await d6.exists(beside) ? await d6.realpath(beside) : real;
+  const real2 = await d6.realpath(command5).catch(() => void 0);
+  if (real2 === void 0 || !await d6.exists(real2)) return void 0;
+  if (d6.platform !== "win32" || !/^wim\.cmd$/i.test(pathFor("win32").basename(real2))) return real2;
+  const beside = pathFor("win32").join(pathFor("win32").dirname(real2), "node_modules", "worldinmotion", "wim.mjs");
+  return await d6.exists(beside) ? await d6.realpath(beside) : real2;
 }
 async function serviceWim(wim, deps) {
   const d6 = {
     platform: deps.platform,
     env: deps.env,
-    realpath: deps.realpath ?? fs22.realpath,
+    realpath: deps.realpath ?? fs23.realpath,
     exists: deps.exists ?? fileThere,
     which: deps.which ?? ((c5) => whichPath(c5, deps.env, deps.platform)),
     stable: deps.stable ?? stableBrewPath
@@ -155241,7 +155391,7 @@ async function installWorker(c5) {
   const cwdFlag = value2(c5, "cwd");
   if (cwdFlag === void 0) throw new SetupError("--cwd <dir> is required: the directory the model may read and search");
   const cwd = resolve5(c5.cwd, cwdFlag);
-  if (!await fs23.stat(cwd).then((st) => st.isDirectory(), () => false)) throw new SetupError(`--cwd ${cwd} is not a directory`);
+  if (!await fs24.stat(cwd).then((st) => st.isDirectory(), () => false)) throw new SetupError(`--cwd ${cwd} is not a directory`);
   const cliPath = await which(cli, c5.env["PATH"]);
   if (cliPath === void 0) throw new SetupError(`no ${cli} on PATH: install ${cli === "codex" ? "Codex CLI" : "Antigravity CLI"} first`);
   const launch2 = await c5.launch(value2(c5, "wim"));
@@ -155302,7 +155452,7 @@ async function workerDoctor(c5) {
   return reportChecks(c5, cli, name, platform2, systemctl);
 }
 async function reportChecks(c5, cli, name, platform2, systemctl) {
-  const executable = (p4) => fs23.access(p4, constants8.X_OK).then(() => true, () => false);
+  const executable = (p4) => fs24.access(p4, constants8.X_OK).then(() => true, () => false);
   const checks = await workerChecks(cli, name, c5.home, platform2, c5.homedir, c5.uid, systemctl, { sys: c5.service, executable });
   for (const check5 of checks) c5.out(check5.line);
   const bad = checks.filter((x2) => !x2.ok).length;
@@ -155375,7 +155525,7 @@ function needPath(path2) {
   return path2;
 }
 async function readConfigFile2(path2) {
-  const parsed2 = parseJson(await fs24.readFile(path2, "utf8"));
+  const parsed2 = parseJson(await fs25.readFile(path2, "utf8"));
   if (!parsed2.ok) throw new SetupError(`${path2}: not valid JSON (${parsed2.reason})`);
   const left = placeholders(parsed2.value);
   if (left.length > 0) throw new SetupError(`${path2}: still to fill in: ${left.join(", ")}`);
@@ -155387,7 +155537,7 @@ async function readAll2(stdin) {
   return Buffer.concat(chunks).toString("utf8");
 }
 async function exists(path2) {
-  return fs24.lstat(path2).then(
+  return fs25.lstat(path2).then(
     () => true,
     () => false
   );
@@ -155478,14 +155628,14 @@ async function serve3(c5, path2) {
   }
 }
 async function statOf(path2) {
-  const st = await fs24.stat(path2);
+  const st = await fs25.stat(path2);
   return { uid: st.uid, gid: st.gid, mode: st.mode, kind: kindOf(st) };
 }
 function kindOf(st) {
   return st.isFile() ? "file" : st.isDirectory() ? "dir" : st.isSocket() ? "socket" : "other";
 }
 async function which(command5, path2) {
-  const exec = (p4) => fs24.access(p4, constants9.X_OK).then(
+  const exec = (p4) => fs25.access(p4, constants9.X_OK).then(
     () => p4,
     () => void 0
   );
@@ -155510,7 +155660,7 @@ async function doctor(c5, path2) {
   let text2;
   let readError;
   try {
-    text2 = await fs24.readFile(path2, "utf8");
+    text2 = await fs25.readFile(path2, "utf8");
   } catch (err) {
     readError = err.code;
   }
@@ -155532,7 +155682,7 @@ async function doctor(c5, path2) {
     env: c5.env,
     loadConfig: loadConfig6,
     stat: statOf,
-    readText: (p4) => fs24.readFile(p4, "utf8"),
+    readText: (p4) => fs25.readFile(p4, "utf8"),
     lookupUser: (name) => lookupUser(name),
     probe,
     which: (command5) => which(command5, c5.env["PATH"]),
@@ -155565,12 +155715,12 @@ import { spawn as nodeSpawn8 } from "node:child_process";
 import { dirname as dirname21, join as join36 } from "node:path";
 
 // src/codexdesktop.ts
-import { promises as fs26 } from "node:fs";
+import { promises as fs27 } from "node:fs";
 import { basename as basename11, dirname as dirname20, join as join35, posix as posix8 } from "node:path";
 
 // src/codexwake.ts
 import { createConnection as createConnection4 } from "node:net";
-import { promises as fs25 } from "node:fs";
+import { promises as fs26 } from "node:fs";
 import { basename as basename10, join as join34 } from "node:path";
 var POLL_MS2 = 15e3;
 var REQUEST_MS = 1e4;
@@ -155859,7 +156009,7 @@ function resetBackoff(o3, why) {
 }
 async function killSwitch(home2) {
   const file2 = join34(home2, KILL_FILE);
-  return await fs25.stat(file2).then(() => true, () => false) ? `${file2} exists (the kill switch)` : void 0;
+  return await fs26.stat(file2).then(() => true, () => false) ? `${file2} exists (the kill switch)` : void 0;
 }
 async function halted(o3) {
   if (o3.signal.aborted) return STOPPED2;
@@ -155870,7 +156020,7 @@ var STOPPED2 = "the waker stopped before the turn started";
 async function guarded(o3) {
   const killed = await killSwitch(o3.home);
   if (killed !== void 0) return killed;
-  const privacy = privacyProblems(await fs25.readFile(o3.codexConfig, "utf8").catch(() => void 0));
+  const privacy = privacyProblems(await fs26.readFile(o3.codexConfig, "utf8").catch(() => void 0));
   if (privacy.length > 0) return `${o3.codexConfig} does not set ${privacy.join(", ")} (docs/peers.md, waking the Codex panel)`;
   const meshId = basename10(o3.mesh.dir);
   return isMeshId(meshId) ? void 0 : `the mesh directory ${JSON.stringify(meshId)} is not named by a mesh id`;
@@ -156014,12 +156164,12 @@ function extensionVersion(dir) {
   return /^openai\.chatgpt-(\d+(?:\.\d+)*)(?:-|$)/.exec(dir)?.[1];
 }
 async function newestCodex(extensions, exe = "codex") {
-  const dirs = (await fs25.readdir(extensions).catch(() => [])).map((d6) => ({ d: d6, v: extensionVersion(d6) })).filter((x2) => x2.v !== void 0).sort((a5, b6) => b6.v.localeCompare(a5.v, "en", { numeric: true }));
+  const dirs = (await fs26.readdir(extensions).catch(() => [])).map((d6) => ({ d: d6, v: extensionVersion(d6) })).filter((x2) => x2.v !== void 0).sort((a5, b6) => b6.v.localeCompare(a5.v, "en", { numeric: true }));
   for (const { d: d6 } of dirs) {
     const bin = join34(extensions, d6, "bin");
-    for (const plat of (await fs25.readdir(bin).catch(() => [])).sort()) {
+    for (const plat of (await fs26.readdir(bin).catch(() => [])).sort()) {
       const file2 = join34(bin, plat, exe);
-      if (await fs25.stat(file2).then((s3) => s3.isFile(), () => false)) return file2;
+      if (await fs26.stat(file2).then((s3) => s3.isFile(), () => false)) return file2;
     }
   }
   return void 0;
@@ -156148,7 +156298,7 @@ function desktopApp(platform2, codex, run2, proc = "/proc") {
   const away = async () => {
     if (mac3) return (await ask3("/bin/ps", ["-xo", "comm="]) ?? "").split("\n").some((line) => line.startsWith(`${root5}/Contents/MacOS/`)) ? void 0 : NOT_RUNNING;
     let why = NOT_RUNNING;
-    for (const pid of await fs26.readdir(proc)) {
+    for (const pid of await fs27.readdir(proc)) {
       const exe = /^\d+$/.test(pid) ? await fsOps.readlink(join35(proc, pid, "exe")).catch(() => void 0) : void 0;
       if (exe === `${root5}/ChatGPT`) return void 0;
       if (exe === `${root5}/ChatGPT (deleted)`) why = REPLACED;
@@ -157180,7 +157330,7 @@ var Hosted = class {
 };
 
 // src/crash.ts
-import { promises as fs27 } from "node:fs";
+import { promises as fs28 } from "node:fs";
 
 // ../../node_modules/@sentry/conventions/dist/attributes.mjs
 var yb = "sentry.exclusive_time";
@@ -160546,7 +160696,7 @@ var REPORT_TIMEOUT_MS = 3e3;
 async function readConsent(path2) {
   let text2;
   try {
-    const handle = await fs27.open(path2, "r");
+    const handle = await fs28.open(path2, "r");
     try {
       const buf2 = Buffer.alloc(CONSENT_MAX_BYTES + 1);
       const { bytesRead } = await handle.read(buf2, 0, buf2.length, 0);
@@ -160692,7 +160842,7 @@ var CrashReporter = class {
   async allowed() {
     if (this.o.dsn === void 0) return { ok: false, why: "no-address" };
     if (forcedOff(this.o.env) !== void 0) return { ok: false, why: "env" };
-    if (await readConsent(this.o.file) !== "on") return { ok: false, why: "not-on" };
+    if (await this.o.usable?.() === false || await readConsent(this.o.file) !== "on") return { ok: false, why: "not-on" };
     return { ok: true };
   }
   /**
@@ -163526,7 +163676,7 @@ TLS pin (SPKI SHA-256, for the invite): ${tls3.pin}`);
 }
 
 // src/selftest.ts
-import { promises as fs28 } from "node:fs";
+import { promises as fs29 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { isAbsolute as isAbsolute9, join as join37, relative as relative4, resolve as resolve7, sep as sep3 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
@@ -163580,12 +163730,12 @@ function onLoopback(url2) {
   return u.protocol === "ws:" && u.hostname === "127.0.0.1";
 }
 async function noLinks(root5, path2) {
-  if (await fs28.realpath(root5) !== root5) throw new SandboxError(`the sandbox ${root5} is reached through a symbolic link`);
+  if (await fs29.realpath(root5) !== root5) throw new SandboxError(`the sandbox ${root5} is reached through a symbolic link`);
   if (!inside2(root5, path2)) throw new SandboxError(`${path2} is outside the sandbox ${root5}`);
   let at = root5;
   for (const part of relative4(root5, path2).split(sep3).filter((p4) => p4 !== "")) {
     at = join37(at, part);
-    const st = await fs28.lstat(at).catch(() => void 0);
+    const st = await fs29.lstat(at).catch(() => void 0);
     if (st === void 0) return;
     if (st.isSymbolicLink()) throw new SandboxError(`${at} is a symbolic link`);
   }
@@ -163593,21 +163743,21 @@ async function noLinks(root5, path2) {
 function deviceEnv(dir) {
   return { WIM_HOME: dir, WIM_NO_CRASH_REPORTS: "1" };
 }
-function sandboxDialer(relayUrl, real) {
-  return (url2, opts) => url2.startsWith(`${relayUrl}/`) ? real(url2, opts) : Promise.reject(new SandboxError(`refusing to dial ${url2}: only the sandbox relay ${relayUrl} is reached`));
+function sandboxDialer(relayUrl, real2) {
+  return (url2, opts) => url2.startsWith(`${relayUrl}/`) ? real2(url2, opts) : Promise.reject(new SandboxError(`refusing to dial ${url2}: only the sandbox relay ${relayUrl} is reached`));
 }
-function sandboxFetch(base2, real) {
+function sandboxFetch(base2, real2) {
   return ((input2, init3) => {
     const url2 = String(input2);
-    return url2.startsWith(base2) ? real(input2, init3) : Promise.reject(new SandboxError(`refusing to fetch ${url2}: only the sandbox relay ${base2} is reached`));
+    return url2.startsWith(base2) ? real2(input2, init3) : Promise.reject(new SandboxError(`refusing to fetch ${url2}: only the sandbox relay ${base2} is reached`));
   });
 }
 var SANDBOX_MARK = ".wim-test-sandbox";
 var STALE_MS = 24 * 36e5;
-var SWEEP_OPS = { lstat: fs28.lstat, rm: fs28.rm, uid: process.getuid?.() };
+var SWEEP_OPS = { lstat: fs29.lstat, rm: fs29.rm, uid: process.getuid?.() };
 async function sweepStale(base2, now, ops = SWEEP_OPS) {
   const removed = [];
-  for (const name of await fs28.readdir(base2).catch(() => [])) {
+  for (const name of await fs29.readdir(base2).catch(() => [])) {
     if (!name.startsWith("wim-test-")) continue;
     const dir = join37(base2, name);
     const st = await ops.lstat(dir).catch(() => void 0);
@@ -163622,7 +163772,7 @@ var SIGNER_DEVICE = "sig";
 var SHORT_TMP = "/tmp";
 async function runBase(base2, platform2, fallback2 = SHORT_TMP) {
   const fits = async (dir) => {
-    const sock = agentEndpointFor(agentDir(join37(await fs28.realpath(dir), "wim-test-XXXXXX", SIGNER_DEVICE)), platform2, "");
+    const sock = agentEndpointFor(agentDir(join37(await fs29.realpath(dir), "wim-test-XXXXXX", SIGNER_DEVICE)), platform2, "");
     return endpointProblem(sock, platform2) === void 0;
   };
   if (await fits(base2)) return base2;
@@ -163642,16 +163792,16 @@ var Sandbox = class _Sandbox {
    * directory or the config directory that holds every profile's (`real`), so the run never
    * writes there.
    */
-  static async open(base2, real) {
-    const at = await fs28.realpath(base2);
-    for (const r6 of real) {
-      const resolved2 = await fs28.realpath(r6).catch(() => resolve7(r6));
+  static async open(base2, real2) {
+    const at = await fs29.realpath(base2);
+    for (const r6 of real2) {
+      const resolved2 = await fs29.realpath(r6).catch(() => resolve7(r6));
       if (inside2(resolved2, at)) throw new SandboxError(`the temporary directory ${at} is inside this device's state ${resolved2}: set TMPDIR to another directory`);
     }
     await sweepStale(at, Date.now());
-    const root5 = await fs28.mkdtemp(join37(at, "wim-test-"));
-    await fs28.writeFile(join37(root5, SANDBOX_MARK), "", { flag: "wx", mode: 384 }).catch(async (error64) => {
-      await fs28.rm(root5, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    const root5 = await fs29.mkdtemp(join37(at, "wim-test-"));
+    await fs29.writeFile(join37(root5, SANDBOX_MARK), "", { flag: "wx", mode: 384 }).catch(async (error64) => {
+      await fs29.rm(root5, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       throw error64;
     });
     return new _Sandbox(root5);
@@ -163673,7 +163823,7 @@ var Sandbox = class _Sandbox {
   async device(name) {
     const dir = join37(this.root, name);
     await noLinks(this.root, dir);
-    await fs28.mkdir(dir, { mode: 448 }).catch((error64) => {
+    await fs29.mkdir(dir, { mode: 448 }).catch((error64) => {
       throw new SandboxError(`refusing the state directory ${dir}: ${error64.message}`);
     });
     this.dirs.set(name, dir);
@@ -163682,7 +163832,7 @@ var Sandbox = class _Sandbox {
   /** A device's state directory that the run never makes (a device not set up). Refused when anything is there. */
   async absent(name) {
     const dir = join37(this.root, name);
-    if (await fs28.lstat(dir).then(() => true, () => false)) throw new SandboxError(`refusing the state directory ${dir}: it already exists`);
+    if (await fs29.lstat(dir).then(() => true, () => false)) throw new SandboxError(`refusing the state directory ${dir}: it already exists`);
     this.dirs.set(name, dir);
     return dir;
   }
@@ -163693,12 +163843,12 @@ var Sandbox = class _Sandbox {
   }
   /** Removes everything the run made. */
   async remove() {
-    await fs28.rm(this.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await fs29.rm(this.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 };
 var NotOffered = class extends Error {
 };
-function passed(rows) {
+function passed2(rows) {
   return rows.every((r6) => r6.result === "pass" || r6.offered === false);
 }
 var STEP_MS = 6e4;
@@ -163768,7 +163918,7 @@ function report(rows, ms) {
   const notOffered = rows.filter((r6) => r6.offered === false).length;
   return [
     ...rows.map((r6) => `  ${r6.result.padEnd(4)}  ${r6.name.padEnd(width)}  ${String(r6.ms).padStart(6)} ms${r6.detail === void 0 ? "" : `  ${r6.detail}`}`),
-    `${passed(rows) ? "PASS" : "FAIL"}: ${rows.length} steps, ${count("pass")} passed, ${count("fail")} failed, ${count("skip")} skipped${notOffered === 0 ? "" : ` (${notOffered} not offered by this relay, which does not fail the run)`}, in ${(ms / 1e3).toFixed(1)} s.`
+    `${passed2(rows) ? "PASS" : "FAIL"}: ${rows.length} steps, ${count("pass")} passed, ${count("fail")} failed, ${count("skip")} skipped${notOffered === 0 ? "" : ` (${notOffered} not offered by this relay, which does not fail the run)`}, in ${(ms / 1e3).toFixed(1)} s.`
   ];
 }
 var TEST_TOKEN_URL = "http://id-token.wim-test.invalid/token";
@@ -163835,11 +163985,11 @@ var Run2 = class {
   mode;
   /** Where a `--full` run goes when `base` is too long for the signer's socket (see `runBase`). */
   shortTmp;
-  constructor(main2, io, base2, real, mode, shortTmp = SHORT_TMP) {
+  constructor(main2, io, base2, real2, mode, shortTmp = SHORT_TMP) {
     this.main = main2;
     this.io = io;
     this.base = base2;
-    this.real = real;
+    this.real = real2;
     this.mode = mode;
     this.shortTmp = shortTmp;
   }
@@ -164196,11 +164346,11 @@ function sandboxSteps(run2) {
         await a5.send("#qa", "to the room");
         await arrived(b6, "to the room");
         const dir = join37(run2.box.root, "files");
-        await fs28.mkdir(dir);
-        await fs28.writeFile(join37(dir, "hello.txt"), "a small file");
+        await fs29.mkdir(dir);
+        await fs29.writeFile(join37(dir, "hello.txt"), "a small file");
         await a5.sendFile("qa-b@test-b", join37(dir, "hello.txt"));
         const saved = grab((await arrived(b6, "hello.txt")).rendered, /saved to (\S+)/, "saved file");
-        need(inside2(run2.box.root, saved) && await fs28.readFile(saved, "utf8") === "a small file", "the file did not arrive intact in the sandbox");
+        need(inside2(run2.box.root, saved) && await fs29.readFile(saved, "utf8") === "a small file", "the file did not arrive intact in the sandbox");
         need((await a5.acquireLease("qa", 6e4, false)).status === "granted", "the lease was not granted");
         need((await b6.acquireLease("qa", 6e4, false)).status === "held", "a held lease was granted twice");
         await a5.releaseLease("qa");
@@ -164308,7 +164458,7 @@ async function selfTest(o3) {
   stopped.close();
   rows.push(...await run2.close());
   const ms = Date.now() - t0;
-  const ok3 = passed(rows);
+  const ok3 = passed2(rows);
   const name = mode.live === void 0 ? "sandbox" : "live";
   if (o3.json) {
     const count = (r6) => rows.filter((x2) => x2.result === r6).length;
@@ -164489,7 +164639,7 @@ var Ctx = class {
     this.env = env4;
     this.io = io;
     this.args = args;
-    this.fsEnv = { platform: io.platform, pid: io.pid };
+    this.fsEnv = { platform: io.platform, pid: io.pid, ...io.secureWindowsState === void 0 ? {} : { secureWindowsState: io.secureWindowsState } };
     const choice = homeChoice(env4, io.platform, io.homedir);
     this.homeWhy = choice.why;
     this.homeBase = choice.base;
@@ -164511,6 +164661,7 @@ var Ctx = class {
     return { device, files: new MeshFiles(this.home.meshDir(id3), this.fsEnv) };
   }
   async notifier() {
+    await this.home.usable();
     const n3 = await loadNotifier(this.home.root, this.io.now);
     return n3 === void 0 ? void 0 : quiet(n3, this.io.err);
   }
@@ -164715,6 +164866,7 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
   const crash = new CrashReporter({
     dsn: bakedDsn("https://8a144e08992790fa91bbd33197e4b237@o4511933949083648.ingest.de.sentry.io/4512381403856976"),
     file: pathJoin(ctx.home.root, CRASH_REPORTS_FILE),
+    usable: () => ctx.home.mayUse(),
     env: env4,
     release: `worldinmotion@${VERSION2}`,
     command: command5 ?? "",
@@ -164910,7 +165062,9 @@ var CRASH_REPORT_TERMS = [
 async function crashReports(ctx, crash) {
   const action = ctx.args.positional[0] ?? "status";
   const file2 = pathJoin(ctx.home.root, CRASH_REPORTS_FILE);
+  await ctx.home.usable();
   if (action === "off") {
+    await ctx.home.usable(true);
     await writeAtomic2(file2, "off\n", ctx.fsEnv);
     ctx.io.out("Crash reports are off.");
     return 0;
@@ -164918,6 +165072,7 @@ async function crashReports(ctx, crash) {
   if (action === "on") {
     requirePerson(ctx.env, ctx.io, "wim crash-reports on");
     if (!await confirmTyped(ctx.io, CRASH_REPORT_TERMS, "Send crash reports?")) return 1;
+    await ctx.home.usable(true);
     await writeAtomic2(file2, "on\n", ctx.fsEnv);
     ctx.io.out("Crash reports are on. `wim crash-reports off` turns them off.");
   } else if (action !== "status") {
@@ -164940,11 +165095,14 @@ var LEGACY_ACCEPT_TERMS = [
 async function legacyBoxes(ctx) {
   const action = ctx.args.positional[0] ?? "status";
   const file2 = pathJoin(ctx.home.root, LEGACY_BOXES_FILE);
+  await ctx.home.usable();
   if (action === "refuse") {
+    await ctx.home.usable(true);
     await setLegacyBoxes(file2, true, ctx.fsEnv);
   } else if (action === "accept") {
     requirePerson(ctx.env, ctx.io, "wim legacy-boxes accept");
     if (!await confirmTyped(ctx.io, LEGACY_ACCEPT_TERMS, "Accept v0.1 boxes again?")) return 1;
+    await ctx.home.usable(true);
     await setLegacyBoxes(file2, false, ctx.fsEnv);
   } else if (action !== "status") {
     throw new SetupError("usage: wim legacy-boxes [status | refuse | accept]");
@@ -165117,6 +165275,7 @@ async function recovery(ctx) {
 async function showHeld(ctx, kind, before, after = [], wait2 = false) {
   const notHere = notAPerson(ctx.env, ctx.io.isTTY);
   if (notHere !== void 0) throw new SetupError(personOnly(notHere, `wim ${kind} show`));
+  await ctx.home.usable();
   const code2 = await fetchHeldCode(showPaths(ctx.home.root, ctx.io.platform, kind));
   for (const line of [...before, `  ${code2}`, ...after]) ctx.io.out(line);
   if (wait2) await ctx.io.prompt(STORED_PROMPT);
@@ -166337,7 +166496,7 @@ async function mcp(ctx) {
   const key3 = ctx.env["WIM_SESSION_KEY"];
   const server = new WimMcp({
     ..."session" in first ? { session: first.session } : { setupProblem: first.problem, ...first.again ? { retry: attempt } : {} },
-    stateDir: { path: ctx.home.root, why: ctx.homeWhy },
+    stateDir: { path: ctx.home.root, why: ctx.homeWhy, usable: () => ctx.home.mayUse(true) },
     ...ctx.io.retryMs === void 0 ? {} : { retryMs: ctx.io.retryMs },
     ...key3 === void 0 || key3 === "" ? {} : { sessionKey: key3 },
     channel: ctx.env["WIM_CHANNEL"] === "1",
@@ -166399,7 +166558,7 @@ async function hosted(ctx) {
 }
 async function readConfig3(path2) {
   if (path2 === void 0) throw new SetupError("a config file path is required");
-  const parsed2 = parseJson(await fs29.readFile(path2, "utf8"));
+  const parsed2 = parseJson(await fs30.readFile(path2, "utf8"));
   if (!parsed2.ok) throw new SetupError(`${path2}: not valid JSON (${parsed2.reason})`);
   return parsed2.value;
 }
@@ -166544,7 +166703,7 @@ async function nightWatchCommand(ctx) {
       now: ctx.io.now,
       sleep: abortableSleep(ctx.io.signal),
       run: ctx.io.programs?.run ?? NO_PROGRAMS,
-      readFile: (path2) => fs29.readFile(pathResolve(ctx.io.cwd, path2), "utf8"),
+      readFile: (path2) => fs30.readFile(pathResolve(ctx.io.cwd, path2), "utf8"),
       signal: ctx.io.signal,
       absolute: (path2) => pathResolve(ctx.io.cwd, path2),
       notPerson: () => cannotConfirm(ctx.env, ctx.io),
@@ -166729,6 +166888,7 @@ function idleLine(days) {
   return days === null ? "The relay keeps a mesh nobody uses." : `The relay deletes it after ${days} days with no device connected.`;
 }
 async function notifyTest(ctx) {
+  await ctx.home.usable();
   const n3 = await loadNotifier(ctx.home.root, ctx.io.now);
   if (n3 === void 0) throw new SetupError(`no notifier: write ${ctx.home.root}/notify.json as {"provider":"command","command":["<program>","<args>..."]}`);
   await n3.notify("worldinmotion: test notification", true);
@@ -166738,7 +166898,7 @@ async function notifyTest(ctx) {
 
 // src/io.ts
 import { fstatSync as fstatSync2 } from "node:fs";
-import { homedir as homedir4, hostname as hostname3 } from "node:os";
+import { homedir as homedir5, hostname as hostname3 } from "node:os";
 import { createInterface as createInterface3 } from "node:readline";
 import { Writable as Writable4 } from "node:stream";
 function ask2(input2, open5, question, stop) {
@@ -166763,7 +166923,7 @@ function written(out, text2, failed) {
     })
   );
 }
-function processIo(proc, machine = { homedir: homedir4, hostname: hostname3, kill: (pid, s3) => void process.kill(pid, s3), wim: wimCommand }) {
+function processIo(proc, machine = { homedir: homedir5, hostname: hostname3, kill: (pid, s3) => void process.kill(pid, s3), wim: wimCommand }) {
   const stop = new AbortController();
   for (const signal2 of ["SIGINT", "SIGTERM", "SIGHUP"]) proc.once(signal2, () => stop.abort());
   const parent = proc.ppid;

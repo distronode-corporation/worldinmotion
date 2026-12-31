@@ -21,6 +21,49 @@ finds. An agent and a terminal are the same device only when they resolve the sa
 set the same `WIM_HOME` (and `CLAUDE_CONFIG_DIR`, when you use one) in both.
 [design.md](design.md#state-on-disk) lists every file in it.
 
+The directory holds this device's keys, so wim uses it only when no other account on the computer
+can open it. On Linux and macOS wim makes it with mode 700. On Windows the default directory is in
+your user profile, which Windows keeps from other users, and wim does not check it. For a `WIM_HOME`
+anywhere else on Windows:
+
+- wim makes a directory that does not exist yet private to you, SYSTEM and Administrators.
+- wim checks an existing one, with everything in it, each time it starts. It refuses the directory
+  when another account owns or can open something in it, or something in it is a link. It names the
+  first such entry and changes nothing.
+- The check needs Windows PowerShell and may take up to 120 seconds. Where PowerShell is restricted,
+  or a slow network folder takes longer, wim does not use the directory. A synchronised folder can
+  hold links, and is refused for them.
+- The hooks that `wim setup` installs stop after 10 seconds, and some agents wait only a short time
+  for an MCP server to start. When the check takes longer than that, messages wait until they are
+  read, and waking the agent by itself or starting the server can fail.
+- When its drive or network share is not connected, wim says so, and does not ask you to set the
+  device up.
+
+When wim refuses the directory, unset `WIM_HOME` to use the default one, or set it to a directory that
+does not exist yet. If the default directory exists already, run `wim status` first: wim may be set up
+there as another device. This device's keys, its unread messages and its trust choices stay in the old
+directory, so without them the computer is a new device. To bring it back into a mesh:
+
+1. On another device that is an admin, revoke the old device: `wim devices revoke <old-name>`. Its name
+   is free again then.
+2. On that admin device, make an invite: `wim invite`.
+3. On this computer, run `wim join <code>`. While the old device is still in the mesh, its name is
+   taken, so give `--name <new-name>` with the first `wim join`.
+
+`wim init` alone makes new keys and joins no mesh. It gives the device its name, and so does the first
+`wim join`, even one that is refused: a later `wim join --name` does not change it. If that name is
+taken, revoke the old device, wait until the refused invite has expired and join with a new one, or
+start again in another directory that does not exist yet.
+
+If the old device was the mesh's only admin, use the recovery code instead: `wim recover <code> --relay
+<url> --revoke <old-name>`, and `--tls <pin>` for a relay with a self-signed certificate. wim lists the
+mesh's devices and asks before it signs. Then it shows a new recovery code. Store that one, because the
+old one no longer works. With no other admin and no recovery code, a new directory cannot join that mesh.
+
+You can also correct the permissions in Windows, or ask whoever manages the computer, and keep the
+device. Do not keep it if someone you do not trust could have read the directory before: replace it as
+above.
+
 ## Client variables
 
 | variable | meaning | default |

@@ -33,6 +33,14 @@ body line with a bracket.
   device's reports; past that limit it is neither. Clients need no change (SPEC section 4, SECURITY-MODEL
   section 6.4).
 
+### Security
+
+- **On Windows, a state directory you chose with `WIM_HOME` must be yours alone.** wim makes a new one
+  private, whatever the folder above it allows, and refuses an existing one that another account on the
+  computer can open. It names the first entry that is wrong and changes nothing. The default directory,
+  in your user profile, is used as before. If yours was open to someone you do not trust, revoke the
+  device and set it up again ([docs/configuration.md](docs/configuration.md#the-state-directory)).
+
 ## [2.3.0] - 2026-12-26
 
 ### Added

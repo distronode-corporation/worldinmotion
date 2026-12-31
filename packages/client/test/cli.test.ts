@@ -107,6 +107,46 @@ describe("setting up", () => {
     expect(said(b)).toMatch(/Revoked laptop/);
   }, 30_000);
 
+  it("brings a computer with a new state directory back into its mesh (docs/configuration.md)", async () => {
+    const relay = new RelayHarness();
+    const admin = term(await scratch("cli-admin"), relay);
+    await run(admin, "init", "--name", "laptop", "--relay", RELAY, "--no-recovery");
+    /** An invite that admits by itself, and what became of it. */
+    const invite = async (exp: string): Promise<{ code: string; done: Promise<number> }> => {
+      admin.out.length = 0;
+      const done = run(admin, "invite", "--auto", "--exp", exp);
+      await until(() => admin.out.some((l) => l.includes("wim1_")));
+      return { code: inviteCodeOf(admin), done };
+    };
+    // Every directory is on the same computer, so each device is named after the same host.
+    const old = term(await scratch("cli-old"), relay);
+    const first = await invite("1h");
+    expect(await run(old, "join", first.code)).toBe(0);
+    expect(await first.done).toBe(0);
+
+    const again = term(await scratch("cli-again"), relay);
+    const second = await invite("3s");
+    const refused = run(again, "join", second.code);
+    expect(await second.done).toBe(1);
+    expect(said(admin)).toContain("refused the join: the name my-host-local is taken");
+    expect(await refused).toBe(1);
+
+    const named = term(await scratch("cli-named"), relay);
+    const third = await invite("1h");
+    expect(await run(named, "join", third.code, "--name", "my-host-2")).toBe(0);
+    expect(await third.done).toBe(0);
+    expect(said(admin)).toContain("Admitted my-host-2.");
+
+    // Once the old device is revoked its name is free. A device keeps the name `wim init` gave it.
+    expect(await run(admin, "devices", "revoke", "my-host-local")).toBe(0);
+    const inited = term(await scratch("cli-inited"), relay);
+    expect(await run(inited, "init")).toBe(0);
+    const fourth = await invite("1h");
+    expect(await run(inited, "join", fourth.code, "--name", "other")).toBe(0);
+    expect(await fourth.done).toBe(0);
+    expect(said(admin)).toContain("Admitted my-host-local.");
+  }, 30_000);
+
   it("refuses a join when the person says the codes differ", async () => {
     const relay = new RelayHarness();
     const a = term(await scratch("cli-a"), relay);
@@ -686,5 +726,16 @@ describe("using a mesh", () => {
     t.answers.push("y");
     expect(await run(t, "recover", recoveryCode!, "--relay", RELAY, "--revoke", "lost")).toBe(0);
     expect(said(t)).toMatch(/Recovered mesh/);
+  });
+
+  it("recovers under the name of the device it revokes, and shows a new recovery code", async () => {
+    const relay = new RelayHarness();
+    const { recoveryCode } = await makeMesh(relay, ["my-host-local"]);
+    const t = term(await scratch("cli-recover-same"), relay);
+    t.answers.push("y");
+    expect(await run(t, "recover", recoveryCode!, "--relay", RELAY, "--revoke", "my-host-local")).toBe(0);
+    expect(said(t)).toContain("my-host-local is now an admin");
+    const fresh = /wimrec1_\S+/.exec(said(t))![0];
+    expect(fresh).not.toBe(recoveryCode);
   });
 });

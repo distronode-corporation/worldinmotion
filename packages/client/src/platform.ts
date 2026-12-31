@@ -48,8 +48,9 @@ export type FileFacts = { mode: number; uid: number; isFile: boolean; isSymlink:
 /**
  * Why a key file must not be used, or undefined when it is fine. On POSIX the file must be a
  * regular file owned by this user with no group or other permission bits. Windows has no mode
- * bits (permissions are ACLs), so there it must be a regular file that is not a link; the file
- * lives in the user's own profile directory, which other users cannot read by default.
+ * bits (permissions are ACLs), so there it must be a regular file that is not a link: the file
+ * lives in the user's own profile directory, which other users cannot read by default, or in a
+ * directory whose access lists were checked first (windows-acl.ts).
  */
 export function keyFileProblem(facts: FileFacts, platform: Platform, myUid: number | undefined): string | undefined {
   if (facts.isSymlink) return "it is a symbolic link";
@@ -60,7 +61,7 @@ export function keyFileProblem(facts: FileFacts, platform: Platform, myUid: numb
   return undefined;
 }
 
-/** Same rule for a state directory: no group or other bits on POSIX. */
+/** Same rule for a state directory: no group or other bits on POSIX. For Windows, see windows-acl.ts. */
 export function dirProblem(mode: number, platform: Platform): string | undefined {
   if (platform === "win32") return undefined;
   return (mode & 0o077) === 0 ? undefined : `mode ${(mode & 0o777).toString(8)} lets group or others in; run chmod 700 on it`;

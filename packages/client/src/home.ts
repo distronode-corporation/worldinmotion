@@ -14,6 +14,7 @@ import { localDeviceKeyring, type DeviceKeyring } from "./keyring.ts";
 import { dirProblem, keyFileProblem } from "./platform.ts";
 import { SignerClient, signerKeyring, type SignerError } from "./signer.ts";
 import { parseSealedKeyFile, type SealedKeyFile } from "./vault.ts";
+import { secureStateRoot } from "./windows-acl.ts";
 
 /**
  * The state directories under `base` (the default one and each Claude profile's) that hold a
@@ -61,10 +62,30 @@ export class Home {
   }
 
   /**
+   * Checks, on Windows, that a state directory outside the default place is this user's alone
+   * (windows-acl.ts), before anything in it is read; `create` makes a missing one so. False when it
+   * does not exist.
+   */
+  async usable(create = false): Promise<boolean> {
+    try {
+      return await secureStateRoot(this.root, this.env, create);
+    } catch (error) {
+      const Kind = error instanceof NotReadyYet ? NotReadyYet : SetupError;
+      throw new Kind(`refusing to use ${this.root}: ${(error as Error).message}`);
+    }
+  }
+
+  /** `usable`, with false for a directory that is refused too: for what is skipped then instead of reported. */
+  async mayUse(create = false): Promise<boolean> {
+    return this.usable(create).catch(() => false);
+  }
+
+  /**
    * The key file as it is on disk, refusing one that other users could read: a plaintext one
    * (version 1) as a device with its keys, an encrypted one (version 2) as its public part.
    */
   async readKeyFile(): Promise<{ plain: LocalDevice } | { sealed: SealedKeyFile } | undefined> {
+    if (!(await this.usable())) return undefined;
     let facts;
     try {
       facts = await fs.lstat(this.devicePath);
@@ -135,6 +156,7 @@ export class Home {
     if (!isName(name)) throw new SetupError(`invalid device name ${JSON.stringify(name)}: use 1 to 32 of a-z, 0-9 and -`);
     const exists = new SetupError(`${this.devicePath} already exists: this device is set up. \`wim status\` shows it and its meshes; \`wim mesh create --relay <url>\` or \`wim join <code>\` adds a mesh`);
     if ((await this.readKeyFile()) !== undefined) throw exists;
+    await this.usable(true);
     await ensureDir(this.root);
     const keys = generateDeviceKeys();
     const encoded = JSON.parse(encodeKeys(keys)) as Record<string, unknown>;
@@ -155,10 +177,16 @@ export class Home {
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : `cannot be read: ${(error as Error).message}`;
     }
+    try {
+      await secureStateRoot(this.root, this.env, false);
+    } catch (error) {
+      return (error as Error).message;
+    }
     return dirProblem(mode, this.env.platform);
   }
 
   async meshIds(): Promise<string[]> {
+    if (!(await this.usable())) return [];
     const names = await listDir(join(this.root, "meshes"));
     const ids: string[] = [];
     for (const name of names.sort()) {

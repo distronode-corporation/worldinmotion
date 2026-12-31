@@ -184,6 +184,18 @@ describe("wim mcp and a signer that is not up yet", () => {
     expect(JSON.parse(await fs.readFile(pending.link, "utf8"))).toEqual({ problem: "this device is in 2 meshes: set WIM_MESH" });
   });
 
+  it("writes no link file into a state directory that may not be used; the tools say why", async () => {
+    const dir = join(await scratch("refused-link"), "wim");
+    const answers: Retried[] = [
+      { problem: "this device is not set up", again: true },
+      { problem: `refusing to use ${dir}: others can open it`, again: false },
+    ];
+    const { call } = await connect({ setupProblem: "this device is not set up", retry: async () => answers.shift()!, stateDir: { path: dir, why: "WIM_HOME is set", usable: async () => false } });
+    expect((await call("_hello", { claudeSessionId: "cc-6" })).structuredContent).toMatchObject({ pending: true, problem: "this device is not set up" });
+    expect(text(await call("peers"))).toBe(`refusing to use ${dir}: others can open it`);
+    await expect(fs.stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("does not keep a failed open: a waiting handshake is told why, and the next call opens it", async () => {
     const dir = await scratch("failed-open");
     const relay = new RelayHarness();

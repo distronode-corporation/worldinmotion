@@ -525,6 +525,17 @@ describe("writeNew and listFiles", () => {
 describe("first run", () => {
   it("two concurrent createDevice calls: one creates the key file, the other is refused", async () => {
     const h = new Home(await scratch("home"), { ...FS, uid: process.getuid?.() });
+    // Neither puts its file in place before both have found none: on Windows the check of the
+    // directory takes long enough for one to be done before the other looks.
+    const { link } = fsOps;
+    let ready = 0;
+    let open!: () => void;
+    const both = new Promise<void>((resolve) => (open = resolve));
+    fsOps.link = async (from, to) => {
+      if (++ready === 2) open();
+      await both;
+      return link(from, to);
+    };
     const results = await Promise.allSettled([h.createDevice("alpha"), h.createDevice("beta")]);
     const made = results.filter((r) => r.status === "fulfilled").map((r) => (r as PromiseFulfilledResult<{ id: string }>).value);
     expect(made.length).toBe(1);

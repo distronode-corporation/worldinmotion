@@ -136,7 +136,8 @@ describe("one-off sends", () => {
       if (/send-[0-9A-Z]{26}\.json$/.test(path)) throw Object.assign(new Error("delete pending"), { code: "EPERM" });
       return realRm(path);
     };
-    const t = term(devices[0]!.root, relay, { handoverMs: 100, platform: "win32" });
+    // Linux and macOS have no Windows PowerShell to ask about the state directory.
+    const t = term(devices[0]!.root, relay, { handoverMs: 100, platform: "win32", secureWindowsState: async () => true });
     expect(await run(t, "send", "cli@one", "hi")).toBe(3);
     expect(said(t)).not.toMatch(/did not take/);
   });

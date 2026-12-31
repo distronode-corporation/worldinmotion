@@ -158,6 +158,8 @@ export type CliIO = {
   delay?: (ms: number) => Promise<void>;
   /** The Codex app-server control socket `wim codex` uses, instead of the one under `$CODEX_HOME` (tests). */
   codexSocket?: string;
+  /** Checks the state directory instead of Windows PowerShell (a test that plays Windows on another system). */
+  secureWindowsState?: NonNullable<FsEnv["secureWindowsState"]>;
   /** Runs the programs `wim codex desktop-wake` uses, instead of the real ones (tests: no app is started). */
   codexRun?: Run;
 };
@@ -369,7 +371,7 @@ class Ctx {
     this.env = env;
     this.io = io;
     this.args = args;
-    this.fsEnv = { platform: io.platform, pid: io.pid };
+    this.fsEnv = { platform: io.platform, pid: io.pid, ...(io.secureWindowsState === undefined ? {} : { secureWindowsState: io.secureWindowsState }) };
     const choice = homeChoice(env, io.platform, io.homedir);
     this.homeWhy = choice.why;
     this.homeBase = choice.base;
@@ -396,6 +398,7 @@ class Ctx {
   }
 
   async notifier(): Promise<Notifier | undefined> {
+    await this.home.usable();
     const n = await loadNotifier(this.home.root, this.io.now);
     return n === undefined ? undefined : quiet(n, this.io.err);
   }
@@ -653,6 +656,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
   const crash = new CrashReporter({
     dsn: bakedDsn(globalThis.__WIM_SENTRY_DSN__),
     file: pathJoin(ctx.home.root, CRASH_REPORTS_FILE),
+    usable: () => ctx.home.mayUse(),
     env,
     release: `worldinmotion@${VERSION}`,
     command: command ?? "",
@@ -854,7 +858,9 @@ export const CRASH_REPORT_TERMS = [
 async function crashReports(ctx: Ctx, crash: CrashReporter): Promise<number> {
   const action = ctx.args.positional[0] ?? "status";
   const file = pathJoin(ctx.home.root, CRASH_REPORTS_FILE);
+  await ctx.home.usable();
   if (action === "off") {
+    await ctx.home.usable(true);
     await writeAtomic(file, "off\n", ctx.fsEnv);
     ctx.io.out("Crash reports are off.");
     return 0;
@@ -862,6 +868,7 @@ async function crashReports(ctx: Ctx, crash: CrashReporter): Promise<number> {
   if (action === "on") {
     requirePerson(ctx.env, ctx.io, "wim crash-reports on");
     if (!(await confirmTyped(ctx.io, CRASH_REPORT_TERMS, "Send crash reports?"))) return 1;
+    await ctx.home.usable(true);
     await writeAtomic(file, "on\n", ctx.fsEnv);
     ctx.io.out("Crash reports are on. `wim crash-reports off` turns them off.");
   } else if (action !== "status") {
@@ -892,11 +899,14 @@ export const LEGACY_ACCEPT_TERMS = [
 async function legacyBoxes(ctx: Ctx): Promise<number> {
   const action = ctx.args.positional[0] ?? "status";
   const file = pathJoin(ctx.home.root, LEGACY_BOXES_FILE);
+  await ctx.home.usable();
   if (action === "refuse") {
+    await ctx.home.usable(true);
     await setLegacyBoxes(file, true, ctx.fsEnv);
   } else if (action === "accept") {
     requirePerson(ctx.env, ctx.io, "wim legacy-boxes accept");
     if (!(await confirmTyped(ctx.io, LEGACY_ACCEPT_TERMS, "Accept v0.1 boxes again?"))) return 1;
+    await ctx.home.usable(true);
     await setLegacyBoxes(file, false, ctx.fsEnv);
   } else if (action !== "status") {
     throw new SetupError("usage: wim legacy-boxes [status | refuse | accept]");
@@ -1121,6 +1131,7 @@ async function recovery(ctx: Ctx): Promise<number> {
 async function showHeld(ctx: Ctx, kind: ShowKind, before: string[], after: string[] = [], wait = false): Promise<number> {
   const notHere = notAPerson(ctx.env, ctx.io.isTTY);
   if (notHere !== undefined) throw new SetupError(personOnly(notHere, `wim ${kind} show`));
+  await ctx.home.usable();
   const code = await fetchHeldCode(showPaths(ctx.home.root, ctx.io.platform, kind));
   for (const line of [...before, `  ${code}`, ...after]) ctx.io.out(line);
   if (wait) await ctx.io.prompt(STORED_PROMPT);
@@ -2790,7 +2801,7 @@ async function mcp(ctx: Ctx): Promise<number> {
   const key = ctx.env["WIM_SESSION_KEY"];
   const server = new WimMcp({
     ...("session" in first ? { session: first.session } : { setupProblem: first.problem, ...(first.again ? { retry: attempt } : {}) }),
-    stateDir: { path: ctx.home.root, why: ctx.homeWhy },
+    stateDir: { path: ctx.home.root, why: ctx.homeWhy, usable: () => ctx.home.mayUse(true) },
     ...(ctx.io.retryMs === undefined ? {} : { retryMs: ctx.io.retryMs }),
     ...(key === undefined || key === "" ? {} : { sessionKey: key }),
     channel: ctx.env["WIM_CHANNEL"] === "1",
@@ -3262,6 +3273,7 @@ function idleLine(days: number | null | undefined): string {
 }
 
 async function notifyTest(ctx: Ctx): Promise<number> {
+  await ctx.home.usable();
   const n = await loadNotifier(ctx.home.root, ctx.io.now);
   if (n === undefined) throw new SetupError(`no notifier: write ${ctx.home.root}/notify.json as {"provider":"command","command":["<program>","<args>..."]}`);
   await n.notify("worldinmotion: test notification", true);
