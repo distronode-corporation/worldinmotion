@@ -702,7 +702,7 @@ export class MeshSession extends EventEmitter {
   private readonly answerMs: number;
   private conn!: Connection;
   private inbound: Promise<void> = Promise.resolve();
-  /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
+  /** The connection on which a delivered frame waits (for the signer, say); nothing more is taken or acked on it. */
   private heldLink: Link | undefined;
   /** Whether this session said it must be restarted to use the signer (inboundFailed). */
   private toldRestart = false;
@@ -1632,7 +1632,7 @@ export class MeshSession extends EventEmitter {
       case "deliver": {
         // The connection it came on: only that one acks it (see ack).
         const via = this.link;
-        this.inbound = this.inbound.then(() => this.handleDeliver(f.cursor, f.msg, via)).catch((e: unknown) => this.inboundFailed(e, f.msg.id));
+        this.inbound = this.inbound.then(() => this.handleDeliver(f.cursor, f.msg, via)).catch((e: unknown) => this.inboundFailed(e, f.msg.id, via));
         return;
       }
       case "roster":
@@ -1690,7 +1690,7 @@ export class MeshSession extends EventEmitter {
         return;
       case "ci.deliver": {
         const via = this.link;
-        this.inbound = this.inbound.then(() => this.handleCiDeliver(f.cursor, f.msg, via)).catch((e: unknown) => this.inboundFailed(e, f.msg.id));
+        this.inbound = this.inbound.then(() => this.handleCiDeliver(f.cursor, f.msg, via)).catch((e: unknown) => this.inboundFailed(e, f.msg.id, via));
         return;
       }
     }
@@ -1856,11 +1856,12 @@ export class MeshSession extends EventEmitter {
     return n;
   }
 
-  private inboundFailed(error: unknown, id?: string): void {
+  /** `via`: the connection the frame came on, which may have dropped meanwhile: what came behind the frame came on it too. */
+  private inboundFailed(error: unknown, id?: string, via: Link | undefined = this.link): void {
     // The key file was encrypted under this session: no reconnect helps (this process will never
     // open it), so nothing more is acked on this connection and the person is told once to restart.
     if (error instanceof NeedsSigner) {
-      this.heldLink = this.link;
+      this.heldLink = via;
       if (!this.toldRestart) {
         this.log(`wim: ${error.message}`);
         // Also where the person looks: the plugin shows it, `wim watch` prints it.
@@ -1874,7 +1875,7 @@ export class MeshSession extends EventEmitter {
     // on this connection and it goes now: the next one authenticates only once the real signer
     // answers, and the relay delivers this frame again then. Never given up on.
     if (error instanceof SignerError && (error.transient || error.code === "mismatch")) {
-      this.heldLink = this.link;
+      this.heldLink = via;
       this.link?.close(CLOSE.bye, "the device's signer did not answer");
       return;
     }
@@ -1888,7 +1889,7 @@ export class MeshSession extends EventEmitter {
     }
     // Otherwise nothing more is acked on this connection (a later ack would take this frame with
     // it), and the connection is dropped after a backoff, so the relay delivers it again.
-    this.heldLink = this.link;
+    this.heldLink = via;
     this.retryLater();
   }
 
@@ -1975,6 +1976,9 @@ export class MeshSession extends EventEmitter {
   }
 
   private async handleDeliver(cursor: number, msg: SendFrame, via: Link | undefined): Promise<void> {
+    // A preceding delivery needs redelivery. Nothing later on this
+    // connection may advance the sender's recorded sequence past it.
+    if (via !== undefined && via === this.heldLink) return;
     await this.check(msg);
     this.ack(cursor, via);
     await this.save({});
@@ -2363,7 +2367,11 @@ export class MeshSession extends EventEmitter {
       return;
     }
     const unsolicited = p.kind === "result" && !(await this.solicited(p.reply_to, p.from.device, p.from.session));
-    if (p.kind === "result" && !unsolicited) await this.taskAnswered(p.reply_to).catch(ignore);
+    if (p.kind === "result" && !unsolicited) {
+      await this.taskAnswered(p.reply_to).catch((error: unknown) => {
+        if (localFault(error)) throw error;
+      });
+    }
     // Addressed by name, not only through a room or `*`: the one kind of item a `read` receipt is for.
     const direct = p.to.includes(this.address);
     const entry: HistoryEntry = { ...entryOf(p, from), ...(unsolicited ? { unsolicited: true as const } : {}), ...(direct ? { direct: true as const } : {}) };
@@ -3700,15 +3708,21 @@ export class MeshSession extends EventEmitter {
     await writeJson(this.files.tasksPath, { ...kept, [id]: { from, at } }, this.o.env);
   }
 
-  /** Who may answer each task this session sent: `device/session` pairs, or anyone for `*`. */
-  /** The record of sent tasks. One that cannot be read is an error, never an empty one: a change would write over it. */
+  /** Who may answer each task this session sent: `device/session` pairs, or anyone for `*`. A record that cannot be read is an error, never an empty one: a change would write over it. */
   private async sentTasks(): Promise<Record<string, SentTask>> {
     const raw = await readJson(this.files.sentTasksPath);
     if (raw === undefined) return {};
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
       throw new Error(`Cannot read the record of sent tasks: ${this.files.sentTasksPath}`);
     }
-    return raw as Record<string, SentTask>;
+    // A damaged entry is left out, and goes with the next change: thrown for, it would refuse every new
+    // task from then on, though the other entries are good.
+    return Object.fromEntries(
+      Object.entries(raw).filter(([, value]) => {
+        const task = value as Partial<SentTask> | null;
+        return task && typeof task.at === "number" && typeof task.any === "boolean" && Array.isArray(task.addressees) && task.addressees.every((a) => typeof a === "string");
+      }),
+    ) as Record<string, SentTask>;
   }
 
   private async recordSentTask(id: string, to: string[]): Promise<void> {

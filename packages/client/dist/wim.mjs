@@ -110316,7 +110316,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   answerMs;
   conn;
   inbound = Promise.resolve();
-  /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
+  /** The connection on which a delivered frame waits (for the signer, say); nothing more is taken or acked on it. */
   heldLink;
   /** Whether this session said it must be restarted to use the signer (inboundFailed). */
   toldRestart = false;
@@ -111129,7 +111129,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     switch (f7.t) {
       case "deliver": {
         const via = this.link;
-        this.inbound = this.inbound.then(() => this.handleDeliver(f7.cursor, f7.msg, via)).catch((e6) => this.inboundFailed(e6, f7.msg.id));
+        this.inbound = this.inbound.then(() => this.handleDeliver(f7.cursor, f7.msg, via)).catch((e6) => this.inboundFailed(e6, f7.msg.id, via));
         return;
       }
       case "roster":
@@ -111177,7 +111177,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
         return;
       case "ci.deliver": {
         const via = this.link;
-        this.inbound = this.inbound.then(() => this.handleCiDeliver(f7.cursor, f7.msg, via)).catch((e6) => this.inboundFailed(e6, f7.msg.id));
+        this.inbound = this.inbound.then(() => this.handleCiDeliver(f7.cursor, f7.msg, via)).catch((e6) => this.inboundFailed(e6, f7.msg.id, via));
         return;
       }
     }
@@ -111315,9 +111315,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (this.failures.size > 64) this.failures.delete(this.failures.keys().next().value);
     return n3;
   }
-  inboundFailed(error64, id3) {
+  /** `via`: the connection the frame came on, which may have dropped meanwhile: what came behind the frame came on it too. */
+  inboundFailed(error64, id3, via = this.link) {
     if (error64 instanceof NeedsSigner) {
-      this.heldLink = this.link;
+      this.heldLink = via;
       if (!this.toldRestart) {
         this.log(`wim: ${error64.message}`);
         this.noticeLater(this.address, error64.message, true);
@@ -111327,7 +111328,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     }
     this.log(`wim: inbound: ${error64.message}`);
     if (error64 instanceof SignerError && (error64.transient || error64.code === "mismatch")) {
-      this.heldLink = this.link;
+      this.heldLink = via;
       this.link?.close(CLOSE.bye, "the device's signer did not answer");
       return;
     }
@@ -111335,7 +111336,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       this.log(`wim: inbound: giving up on message ${id3} after ${FRAME_ATTEMPTS} attempts; it will not be delivered`);
       return;
     }
-    this.heldLink = this.link;
+    this.heldLink = via;
     this.retryLater();
   }
   /**
@@ -111412,6 +111413,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     }
   }
   async handleDeliver(cursor2, msg, via) {
+    if (via !== void 0 && via === this.heldLink) return;
     await this.check(msg);
     this.ack(cursor2, via);
     await this.save({});
@@ -111753,7 +111755,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
       return;
     }
     const unsolicited = p4.kind === "result" && !await this.solicited(p4.reply_to, p4.from.device, p4.from.session);
-    if (p4.kind === "result" && !unsolicited) await this.taskAnswered(p4.reply_to).catch(ignore);
+    if (p4.kind === "result" && !unsolicited) {
+      await this.taskAnswered(p4.reply_to).catch((error64) => {
+        if (localFault(error64)) throw error64;
+      });
+    }
     const direct2 = p4.to.includes(this.address);
     const entry = { ...entryOf(p4, from), ...unsolicited ? { unsolicited: true } : {}, ...direct2 ? { direct: true } : {} };
     if (p4.kind === "task") await this.recordTask(p4.id, from, p4.at);
@@ -112893,15 +112899,19 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const kept = Object.fromEntries(Object.entries(await this.tasks()).filter(([, t2]) => t2.at > cutoff));
     await writeJson(this.files.tasksPath, { ...kept, [id3]: { from, at } }, this.o.env);
   }
-  /** Who may answer each task this session sent: `device/session` pairs, or anyone for `*`. */
-  /** The record of sent tasks. One that cannot be read is an error, never an empty one: a change would write over it. */
+  /** Who may answer each task this session sent: `device/session` pairs, or anyone for `*`. A record that cannot be read is an error, never an empty one: a change would write over it. */
   async sentTasks() {
     const raw = await readJson(this.files.sentTasksPath);
     if (raw === void 0) return {};
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
       throw new Error(`Cannot read the record of sent tasks: ${this.files.sentTasksPath}`);
     }
-    return raw;
+    return Object.fromEntries(
+      Object.entries(raw).filter(([, value3]) => {
+        const task = value3;
+        return task && typeof task.at === "number" && typeof task.any === "boolean" && Array.isArray(task.addressees) && task.addressees.every((a5) => typeof a5 === "string");
+      })
+    );
   }
   async recordSentTask(id3, to) {
     const addressees = /* @__PURE__ */ new Set();

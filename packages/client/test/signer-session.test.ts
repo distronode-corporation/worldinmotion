@@ -374,8 +374,12 @@ describe("sessions through the signer", () => {
     await b.send("a@one", "and another");
     await until(() => delivered === 2, undefined, "both delivered to the session");
     await drained();
+    // And again on the next connection.
+    before.link!.close();
+    await until(() => delivered === 4, 10_000, "both delivered again");
+    await drained();
     relay.toClient = undefined;
-    // Both are refused alike, said once, and neither is acknowledged or dropped.
+    // Refused each time, said once, and neither is acknowledged or dropped.
     expect(logs.filter((l) => l.includes("while this session was running"))).toHaveLength(1);
     expect(acks()).toBe(acked);
     // The person is told too, once: a notice for them in the spool, beside the one message.

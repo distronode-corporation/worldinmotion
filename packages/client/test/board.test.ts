@@ -15,6 +15,7 @@ import { acpAgent } from "../src/agentsetup.ts";
 import type { Ancestor } from "../src/ancestry.ts";
 import { BOARD_FILE, boardLines, groups, isLanguage, localBoard, localWork, needText, OFFLINE_SHOWN_MS, readBoardSettings, WATCH_MS } from "../src/board.ts";
 import { LOOK_AWAY_MS, runEvents } from "../src/events.ts";
+import type { MeshSession } from "../src/client.ts";
 import { ForgottenList } from "../src/forgotten.ts";
 import { hookAnswer, POINTER_FILE } from "../src/hook.ts";
 import { boardTool, HOSTED_TOOLS, PUBLIC_TOOLS, WimMcp, type McpOptions } from "../src/mcp.ts";
@@ -23,7 +24,7 @@ import { runHosted } from "../src/run.ts";
 import { listSessions, SessionFiles, SessionKeys } from "../src/session.ts";
 import { readSaid, readWork, say, sessionOpened, turnBegan, turnGoesOn, turnOver, WORK_FILE, type Work } from "../src/work.ts";
 import { Clock, FakeAgent, type Step } from "./acp-fake.ts";
-import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice } from "./helpers.ts";
+import { cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -382,6 +383,16 @@ describe("the record of sent tasks", () => {
   }
   type Inner = { taskSent(id: string, taken: string[]): Promise<void>; recordSentTask(id: string, to: string[]): Promise<void>; taskAnswered(id: string): Promise<void>; solicited(id: string, device: string, session: string): Promise<boolean>; sentTasks(): Promise<unknown> };
 
+  const EIO = () => Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" });
+  /** The kinds of the items `s` was given, in order. */
+  const got = async (s: MeshSession) => (await s.spool.unread()).filter((i) => i.kind !== "notice").map((i) => i.kind);
+  /** The history's lines of what came in, once there are `n`: they are written after the item is given. */
+  const incoming = async (s: MeshSession, n: number) => {
+    const read = async () => (await fs.readFile(s.files.historyPath, "utf8").catch(() => "")).split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown>).filter((h) => h["dir"] === "in");
+    await until(async () => (await read()).length >= n, 5000, "the history");
+    return read();
+  };
+
   it("loses no task when one is sent while another's result comes, in either order", async () => {
     for (const resultFirst of [true, false]) {
       const { a, b, record } = await pair();
@@ -463,8 +474,7 @@ describe("the record of sent tasks", () => {
     await until(async () => (await b.spool.unread()).length === 1, 5000, "the task, after all");
     await b.reply(sent.id, "done", "looked");
     await until(async () => (await a.spool.unread()).length === 1, 5000, "its result");
-    const history = (await fs.readFile(a.files.historyPath, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
-    const result = history.filter((h) => h["kind"] === "result");
+    const result = await incoming(a, 1);
     expect(result).toHaveLength(1);
     expect(result[0]).not.toHaveProperty("unsolicited");
   });
@@ -505,6 +515,93 @@ describe("the record of sent tasks", () => {
     await expect(inner.solicited("A", b.device.id, "b")).rejects.toThrow("EIO");
     inner.sentTasks = read;
     expect(Object.keys(await record())).toHaveLength(2);
+  });
+
+  // The connection may also drop while the file is being read, before the failure is known.
+  for (const drops of [false, true]) {
+    it(`loses neither a result whose task file cannot be read for a moment nor what came after it${drops ? ", when the connection drops meanwhile" : ""}`, { timeout: 20_000 }, async () => {
+      const relay = new RelayHarness();
+      const { mesh, devices } = await makeMesh(relay, ["one", "two", "three"]);
+      const [a, b, c] = [await openSession(devices[0]!, mesh, relay, { name: "a" }), await openSession(devices[1]!, mesh, relay, { name: "b" }), await openSession(devices[2]!, mesh, relay, { name: "c" })];
+      cleanup.push(() => a.stop(), () => b.stop(), () => c.stop());
+      await cardsSent(a, b, c);
+      const inner = a as unknown as Inner & { heldLink: unknown; retryDelay: number };
+      const { id } = await a.send("b@two", "look", { kind: "task" });
+      await until(async () => (await b.spool.unread()).length === 1, 5000, "the task");
+
+      // The first read fails, and not before all three messages are here, waiting behind it.
+      let here = 0;
+      relay.toClient = (text) => {
+        if (text.startsWith('{"t":"deliver"') && (JSON.parse(text) as { msg: { to: string[] } }).msg.to.includes("a@one")) here += 1;
+        return text;
+      };
+      const read = inner.sentTasks.bind(a);
+      let reads = 0;
+      const first = a.link!;
+      inner.sentTasks = async () => {
+        if (++reads > 1) return read();
+        await until(() => here === 3, 5000, "the messages after it");
+        if (drops) {
+          relay.dropAll();
+          await until(() => a.link !== first, 5000, "the drop");
+        }
+        // What was on its way when it was counted is in the queue after a few turns.
+        for (let n = 0; n < 5; n++) await new Promise((resolve) => setImmediate(resolve));
+        throw EIO();
+      };
+      await b.reply(id, "done", "looked");
+      await b.send("a@one", "and another thing");
+      await c.send("a@one", "from elsewhere");
+
+      // Nobody helps: the session drops the connection itself, and the relay delivers again.
+      await until(async () => (await got(a)).length === 3, 10_000, "all three");
+      expect(await got(a)).toEqual(["result", "msg", "msg"]);
+      expect(a.link).not.toBe(first);
+      // The hold is over: what comes now is acknowledged, and comes once.
+      await b.send("a@one", "later");
+      await until(async () => (await got(a)).length === 4, 5000, "a later message");
+      await until(() => inner.retryDelay === 1000 && inner.heldLink !== a.link, 5000, "no hold");
+      const lines = await incoming(a, 4);
+      expect(lines.map((h) => h["text"])).toEqual(["looked", "and another thing", "from elsewhere", "later"]);
+      expect(lines[0]).not.toHaveProperty("unsolicited");
+    });
+  }
+
+  it("notes an answer in the end when the file could not be written at first, and gives the result once", async () => {
+    const { a, b, record } = await pair();
+    const inner = a as unknown as Inner;
+    const { id } = await a.send("b@two", "look", { kind: "task" });
+    await until(async () => (await b.spool.unread()).length === 1, 5000, "the task");
+    const note = inner.taskAnswered.bind(a);
+    let notes = 0;
+    inner.taskAnswered = (task) => (++notes === 1 ? Promise.reject(EIO()) : note(task));
+    await b.reply(id, "done", "looked");
+    await until(async () => (await got(a)).length > 0, 10_000, "the result");
+    expect((await record())[id]!.answered).toEqual(expect.any(Number));
+    expect((await incoming(a, 1)).map((h) => [h["text"], h["unsolicited"]])).toEqual([["looked", undefined]]);
+  });
+
+  it("delivers the result of a task whose own entry is damaged, and still sends new tasks", async () => {
+    const { a, b, record } = await pair();
+    const inner = a as unknown as Inner;
+    const at = Date.now();
+    await inner.recordSentTask("GOOD", ["b@two"]);
+    const good = await record();
+    const { id } = await a.send("b@two", "look", { kind: "task" });
+    await until(async () => (await b.spool.unread()).length === 1, 5000, "the task");
+    const bad = [{ at, any: false }, null, 7, { at: "x", any: false, addressees: [] }, { at, any: "no", addressees: [] }, { at, any: false, addressees: [1] }, { at, any: false, addressees: "b" }];
+    for (const entry of bad) {
+      await fs.writeFile(a.files.sentTasksPath, JSON.stringify({ ...good, [id]: entry }));
+      expect(await inner.solicited(id, b.device.id, "b"), JSON.stringify(entry)).toBe(false);
+      expect(await inner.solicited("GOOD", b.device.id, "b")).toBe(true);
+    }
+    await b.reply(id, "done", "looked");
+    await until(async () => (await got(a)).length === 1, 5000, "the result, at once");
+    expect((await incoming(a, 1)).map((h) => [h["text"], h["unsolicited"]])).toEqual([["looked", true]]);
+    // The next task goes out, and its record holds what was good.
+    const next = await a.send("b@two", "and this", { kind: "task" });
+    expect(Object.keys(await record()).sort()).toEqual(["GOOD", next.id].sort());
+    expect((await record())["GOOD"]).toEqual(good["GOOD"]);
   });
 });
 

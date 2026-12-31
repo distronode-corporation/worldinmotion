@@ -368,8 +368,8 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   are answered in order, and a client keeps each connection's calls to itself, so a connection
   that closes late fails only its own.
 - A signer that is locked or gone makes a send fail with the reason. A delivered message that
-  cannot be handled is not acknowledged, and nothing later is acknowledged on that connection
-  (acks are cumulative); a frame is only ever acked on the connection it came on.
+  cannot be handled is not acknowledged, and nothing later on that connection is acknowledged (acks are
+  cumulative) or taken (a later message of the same sender would make the redelivered one look like a repeat); a frame is only ever acked on the connection it came on.
   - The signer could not answer (locked, gone, slow), or what answers is not the signer: the
     session drops the connection at once; the next one authenticates once the signer answers,
     and the relay delivers everything after the last ack again. Never given up on.
@@ -504,6 +504,7 @@ that turns them into what is shown, so every view says the same.
   another's result comes in. A task the relay refused, or that no session took, leaves it, unless the
   connection dropped and it was sent again: the first try may have arrived. A record that cannot be read
   is never written over: a new task is refused before it leaves, and one that left is not reported as failed.
+  A single damaged entry is left out and goes with the next change; its result is marked as unsolicited.
 - **`wim events` reads only the sessions the relay lists**, since a directory is kept for every session
   this computer ever had, and after everything else in a pass. A UI says with `board-look` whether the
   person sees the board; while none does, the files are read every 5 seconds instead of at each pass.
