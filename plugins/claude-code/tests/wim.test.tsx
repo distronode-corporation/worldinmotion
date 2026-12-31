@@ -3379,6 +3379,39 @@ test('a line counts for 5 minutes, and each long turn has its own one reminder',
   expect(t.remind(undefined, 51 * span)).toContain('board tool with action say')
 })
 
+test('a prompt open while the module reloaded is over with the next sign of work, and a known one is not', () => {
+  const before = new WorkTracker()
+  before.turnStarted(true, 10)
+  before.callStarted('c1', 'Bash', 11)
+  before.promptOpened('c1', 'Bash', 12)
+  const file = before.pending(12, true)!
+  const read = (t: WorkTracker) => JSON.parse(t.pending(100, true)!) as Record<string, unknown>
+  const signs: Record<string, (t: WorkTracker) => boolean> = {
+    'a tool call': t => t.callStarted('c2', 'Read', 30),
+    'a model step': t => t.stepped(30),
+    'a prompt and its answer': t => {
+      t.promptOpened('c3', 'WebFetch', 25)
+      return t.promptClosed('c3', 30)
+    },
+  }
+  for (const [name, sign] of Object.entries(signs)) {
+    const t = new WorkTracker()
+    t.resume(file, true, 20)
+    // Nothing happened yet: the person is still asked.
+    expect(read(t), name).toMatchObject({ state: 'needs_you', why: 'permission', doing: 'command', since: 12 })
+    // True: written at once, not with the next sign of life.
+    expect(sign(t), name).toBe(true)
+    expect(read(t), name).toEqual({ v: 1, state: 'working', doing: name === 'a tool call' ? 'read' : 'think', since: 10, seen: 30, turn: 10, person: 10, beats: true })
+  }
+  // One this module saw opened stays until its own answer.
+  for (const sign of [signs['a tool call']!, signs['a model step']!, (t: WorkTracker) => t.callEnded('c2', 31)]) {
+    expect(sign(before)).toBe(false)
+    expect(read(before)).toMatchObject({ state: 'needs_you', why: 'permission', doing: 'command', since: 12 })
+  }
+  expect(before.promptClosed('c1', 40)).toBe(true)
+  expect(read(before)).toMatchObject({ state: 'working' })
+})
+
 test('the tracker goes on from a file it wrote, and from nothing else', () => {
   const file = { v: 1, state: 'waiting', why: 'job', since: 5, seen: 6, turn: 4, beats: true }
   const after = (text: string | undefined, isBusy: boolean) => {

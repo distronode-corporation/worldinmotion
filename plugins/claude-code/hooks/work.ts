@@ -109,8 +109,15 @@ export class WorkTracker {
     return true
   }
 
-  /** A sign of life in a running turn. */
-  beat(now: number): false {
+  /**
+   * A sign of life in a running turn. It also ends a `needs_you` with no prompt known here: one that
+   * was open while the module reloaded, whose answer nothing here would hear.
+   */
+  beat(now: number): boolean {
+    if (this.file?.state === 'needs_you' && this.prompts.size === 0) {
+      this.file = this.worksAgain(this.file, now)
+      return true
+    }
     if (this.file?.state === 'working' || this.file?.state === 'needs_you') {
       this.file = { ...this.file, seen: now }
       this.isDirty = true
@@ -118,8 +125,13 @@ export class WorkTracker {
     return false
   }
 
+  /** What `file` says once nothing is asked any more. */
+  private worksAgain({ why: _why, ...rest }: WorkFile, now: number): WorkFile {
+    return { ...rest, state: 'working', doing: this.current(), since: rest.turn ?? now, seen: now }
+  }
+
   /** A request to the model: whatever the last answer was due to wait for, the turn goes on. */
-  stepped(now: number): false {
+  stepped(now: number): boolean {
     this.due = undefined
     return this.beat(now)
   }
@@ -135,10 +147,10 @@ export class WorkTracker {
   }
 
   /** The activity is a running command first (it may be silent for longest), else the call started last. */
-  private nowDoing(now: number): false {
-    this.beat(now)
+  private nowDoing(now: number): boolean {
+    const isChange = this.beat(now)
     if (this.file?.state === 'working') this.file = { ...this.file, doing: this.current() }
-    return false
+    return isChange
   }
 
   private current(): Doing {
@@ -158,8 +170,7 @@ export class WorkTracker {
   promptClosed(key: string, now: number): boolean {
     if (!this.prompts.delete(key) || this.file?.state !== 'needs_you') return false
     const next = [...this.prompts.values()][0]
-    const { why: _why, ...rest } = this.file
-    this.file = next === undefined ? { ...rest, state: 'working', doing: this.current(), since: rest.turn ?? now, seen: now } : { ...rest, ...next, seen: now }
+    this.file = next === undefined ? this.worksAgain(this.file, now) : { ...this.file, ...next, seen: now }
     return true
   }
 
