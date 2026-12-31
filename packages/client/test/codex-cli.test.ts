@@ -174,7 +174,7 @@ describe("wim codex from the command line", () => {
   it("is listed in the help", async () => {
     const t = term(await scratch("cxhelp"), new RelayHarness());
     expect(await run(t, "help", "codex")).toBe(0);
-    expect(t.out.join("\n")).toBe("wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental)\nwim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)");
+    expect(t.out.join("\n")).toBe("wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental)\nwim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)\nwim codex desktop-wake --thread <chat id> [--as <name>] [--codex <path>] [--once] | wim codex desktop-wake unit --launchd|--systemd --thread <chat id> [--as <name>] [--codex <path>] (experimental)");
     const bad = term(await scratch("cxhelp"), new RelayHarness());
     expect(await run(bad, "codex", "panel-wake", "--prompt", "x")).toBe(2);
   });
