@@ -225,7 +225,7 @@ export class MeshRelay {
    * mesh makes the next upload read the store again. No upload sums every chunk.
    */
   private blobUsed: number | undefined;
-  /** Whether legacy fork rows have been trimmed to this relay's configured cap. */
+  /** Whether fork rows kept from before the cap have been trimmed to it. Once per process is enough. */
   private forksTrimmed = false;
 
   constructor(config: RelayConfig, host: RelayHost) {
@@ -1217,8 +1217,9 @@ export class MeshRelay {
     this.spend(sessionKey, sessionRate, 1, now);
     this.spend(deviceKey, deviceRate, 1, now);
 
-    // A reported branch must extend a predecessor the relay holds. Sequence one has no such
-    // anchor: its self-signature cannot distinguish a real genesis from one minted for this id.
+    // Two rosters prove a fork only if both are valid where they claim to sit in the chain: each must
+    // follow a roster the relay holds. A genesis follows none, so its own signature says nothing about
+    // this mesh. A device that pinned another genesis is noted when it authenticates (`auth`).
     const valid = (r: Roster): boolean => {
       if (r.seq === 1) return false;
       const prev = this.store.getRoster(r.seq - 1);
@@ -1233,7 +1234,7 @@ export class MeshRelay {
     );
   }
 
-  /** Retains and logs each fork identity once, until the mesh reaches its hard evidence cap. */
+  /** Keeps a fork and logs it, once each and only while the mesh is under its cap (`MeshStore.addFork`). */
   private recordFork(row: ForkRow, fields: Record<string, unknown>): void {
     this.enforceForkCap();
     if (this.store.addFork(row, this.limits.forksPerMesh)) this.host.log("fork", fields);

@@ -366,24 +366,24 @@ export class SqlStore implements MeshStore {
     const duplicate =
       row.kind === "evidence"
         ? this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ? AND seq = ? AND a = ? AND b = ?", row.kind, row.seq, row.a, row.b)
-        : this.count(
-            "SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ? AND seq = ? AND signer = ? AND a = ? AND b = ?",
-            row.kind,
-            row.seq,
-            row.signer,
-            row.a,
-            row.b,
-          );
-    if (duplicate > 0 || this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ?") >= limit) return false;
+        : this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ? AND signer = ?", row.kind, row.signer);
+    if (duplicate > 0 || this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ?", row.kind) >= limit) return false;
     this.run("INSERT INTO forks (mesh, at, seq, kind, signer, a, b) VALUES (?, ?, ?, ?, ?, ?, ?)", row.at, row.seq, row.kind, row.signer, row.a, row.b);
     return true;
   }
 
   trimForks(limit: number): void {
+    this.run("DELETE FROM forks WHERE mesh = ? AND kind = 'evidence' AND seq = 1");
     this.run(
-      "DELETE FROM forks WHERE mesh = ?1 AND rowid IN (SELECT rowid FROM forks WHERE mesh = ?1 ORDER BY rowid LIMIT -1 OFFSET ?2)",
-      limit,
+      "DELETE FROM forks WHERE mesh = ?1 AND kind = 'pin' AND rowid NOT IN (SELECT MIN(rowid) FROM forks WHERE mesh = ?1 AND kind = 'pin' GROUP BY signer)",
     );
+    for (const kind of ["evidence", "pin"]) {
+      this.run(
+        "DELETE FROM forks WHERE mesh = ?1 AND rowid IN (SELECT rowid FROM forks WHERE mesh = ?1 AND kind = ?2 ORDER BY rowid LIMIT -1 OFFSET ?3)",
+        kind,
+        limit,
+      );
+    }
   }
 
   forks(): ForkRow[] {

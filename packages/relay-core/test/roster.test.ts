@@ -157,6 +157,15 @@ describe.each(KINDS)("roster.get and fork evidence (%s store)", (kind) => {
     expect(other.frame({ t: "roster.fork", a: perDevice.chain[1], b: d })[0]).toMatchObject({ code: "limited" });
   });
 
+  it("trims fork rows kept from before the cap on the first sweep", () => {
+    const w = world(kind, ["a"], { limits: { forksPerMesh: 1 } });
+    const old = { at: 1, seq: 2, kind: "evidence" as const, signer: "x", a: "a", b: "b" };
+    w.h.store.addFork(old, 9);
+    w.h.store.addFork({ ...old, seq: 3 }, 9);
+    w.h.relay.tick(w.h.now);
+    expect(w.h.store.forks()).toEqual([old]);
+  });
+
   it("caps retained evidence and its logs per mesh", () => {
     const w = world(kind, ["a"], { limits: { forksPerMesh: 1 } });
     const a = nextRoster(w.chain[0]!, { add: [dev("x").record] }, w.admin, T0 + 1);

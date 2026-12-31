@@ -88,7 +88,10 @@ export const LIMITS = {
   /** Fork reports accepted from one session and one device per hour. */
   forkReportsPerSessionPerHour: 8,
   forkReportsPerDevicePerHour: 16,
-  /** Fork evidence rows retained for one mesh, including pin mismatches. */
+  /**
+   * Fork rows a relay keeps for one mesh, counted for each kind on its own: pairs of rosters, and
+   * devices whose `auth` pin did not match. The two never take each other's room.
+   */
   forksPerMesh: 16,
   /** Rooms in one mesh. */
   roomsPerMesh: 64,

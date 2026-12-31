@@ -25,16 +25,47 @@ const session = (sid: string, device = "dev"): SessionRow => ({
 });
 
 describe.each(KINDS)("store contract (%s)", (kind) => {
-  it("deduplicates unordered fork evidence and enforces its mesh cap", () => {
+  it("keeps a pair of rosters once, in either order and from any reporter", () => {
     const s = makeStore(kind);
     const evidence = { at: 1, seq: 2, kind: "evidence" as const, signer: "one", a: "a", b: "b" };
-    expect(s.addFork(evidence, 2)).toBe(true);
-    expect(s.addFork({ ...evidence, at: 2, signer: "two", a: "b", b: "a" }, 2)).toBe(false);
-    expect(s.addFork({ at: 3, seq: 1, kind: "pin", signer: "one", a: "h1", b: "h2" }, 2)).toBe(true);
-    expect(s.addFork({ ...evidence, at: 4, seq: 3, a: "c", b: "d" }, 2)).toBe(false);
-    expect(s.forks()).toHaveLength(2);
+    expect(s.addFork(evidence, 9)).toBe(true);
+    expect(s.addFork({ ...evidence, at: 2, signer: "two", a: "b", b: "a" }, 9)).toBe(false);
+    expect(s.addFork({ ...evidence, seq: 3 }, 9)).toBe(true);
+    expect(s.addFork({ ...evidence, a: "0" }, 9)).toBe(true);
+    expect(s.addFork({ ...evidence, b: "c" }, 9)).toBe(true);
+    expect(s.forks()).toHaveLength(4);
+  });
+
+  it("keeps one pin mismatch per device, its first", () => {
+    const s = makeStore(kind);
+    const pin = { at: 1, seq: 1, kind: "pin" as const, signer: "one", a: "h1", b: "h2" };
+    expect(s.addFork(pin, 9)).toBe(true);
+    expect(s.addFork({ ...pin, at: 2, seq: 2, a: "h3", b: "h4" }, 9)).toBe(false);
+    expect(s.addFork({ ...pin, signer: "two" }, 9)).toBe(true);
+    expect(s.forks()).toEqual([pin, { ...pin, signer: "two" }]);
+  });
+
+  it("caps each kind of fork row on its own", () => {
+    const s = makeStore(kind);
+    const pin = { at: 1, seq: 1, kind: "pin" as const, signer: "one", a: "h1", b: "h2" };
+    const evidence = { at: 2, seq: 2, kind: "evidence" as const, signer: "one", a: "a", b: "b" };
+    expect(s.addFork(pin, 1)).toBe(true);
+    expect(s.addFork({ ...pin, signer: "two" }, 1)).toBe(false);
+    expect(s.addFork(evidence, 1)).toBe(true);
+    expect(s.addFork({ ...evidence, seq: 3 }, 1)).toBe(false);
+    expect(s.forks()).toEqual([pin, evidence]);
+  });
+
+  it("trims old fork rows to the first of each kind, and drops evidence at seq 1", () => {
+    const s = makeStore(kind);
+    const pin = { at: 1, seq: 1, kind: "pin" as const, signer: "one", a: "h1", b: "h2" };
+    const evidence = { at: 2, seq: 2, kind: "evidence" as const, signer: "one", a: "a", b: "b" };
+    s.addFork({ ...evidence, seq: 1 }, 9);
+    for (const row of [pin, { ...pin, signer: "two" }, evidence, { ...evidence, seq: 3 }]) s.addFork(row, 9);
+    s.trimForks(9);
+    expect(s.forks()).toEqual([pin, { ...pin, signer: "two" }, evidence, { ...evidence, seq: 3 }]);
     s.trimForks(1);
-    expect(s.forks()).toEqual([evidence]);
+    expect(s.forks()).toEqual([pin, evidence]);
   });
 
   it("deletes a session with everything keyed by it, and nothing else", () => {
@@ -280,6 +311,21 @@ describe.each(KINDS)("store contract (%s)", (kind) => {
 });
 
 describe("sql schema", () => {
+  it("trims a device's later pin rows from a database written before the cap, in that mesh only", () => {
+    const db = sqlDb(new DatabaseSync(":memory:"));
+    migrate(db);
+    const row = (mesh: string, signer: string, b: string) =>
+      db.exec("INSERT INTO forks (mesh, at, seq, kind, signer, a, b) VALUES (?, 1, 1, 'pin', ?, 'h', ?)", mesh, signer, b);
+    row("other", "one", "x");
+    row("other", "one", "y");
+    row(MESH, "one", "x");
+    row(MESH, "one", "y");
+    row(MESH, "two", "x");
+    new SqlStore(db, MESH).trimForks(9);
+    expect(new SqlStore(db, MESH).forks().map((f) => [f.signer, f.b])).toEqual([["one", "x"], ["two", "x"]]);
+    expect(new SqlStore(db, "other").forks()).toHaveLength(2);
+  });
+
   it("migrates once, keeps meshes apart, and refuses a newer schema", () => {
     const raw = new DatabaseSync(":memory:");
     const db = sqlDb(raw);
