@@ -1577,8 +1577,10 @@ async function joinsSession(ctx: Ctx): Promise<MeshSession> {
 async function pending(ctx: Ctx): Promise<number> {
   const s = await joinsSession(ctx);
   try {
-    const rows = await new PendingJoins(s.mesh, ctx.fsEnv).list(s.roster, new Invites(s.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
+    const kept = new PendingJoins(s.mesh, ctx.fsEnv);
+    const rows = await kept.list(s.roster, new Invites(s.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
     if (s.roster.devices.find((d) => d.id === s.device.id)!.role !== "admin") ctx.io.out("This device is not an admin, so no join requests come here.");
+    else if (kept.skipped.length > 0) ctx.io.out(`Saved requests that could not be read just now, and are not listed: ${kept.skipped.length}. Run this again in a moment.`);
     else if (rows.length === 0) ctx.io.out("No device is waiting to join.");
     for (const r of rows) ctx.io.out(`${r.name}  ${r.id}  asked ${new Date(r.at).toISOString()}  invite expires ${new Date(r.exp).toISOString()}${r.own ? `  (${ownAdmitLine(r.name)})` : ""}`);
     if (rows.length > 0) ctx.io.out("In your own terminal, admit one with the comparison code it shows: wim devices admit <name> <code>");

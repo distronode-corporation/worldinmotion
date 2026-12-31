@@ -298,8 +298,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   const remember = <T>(rows: T[], key: (r: T) => string): Map<string, string> => new Map(rows.map((r) => [key(r), JSON.stringify(r)]));
 
   /** The join requests waiting on this device, as the UI sees them. */
-  async function joinsNow(): Promise<JoinRow[]> {
-    const rows = await new PendingJoins(d.mesh, d.env).list(s.roster, new Invites(d.mesh, d.env, d.now), d.now());
+  async function joinsNow(pending = new PendingJoins(d.mesh, d.env)): Promise<JoinRow[]> {
+    const rows = await pending.list(s.roster, new Invites(d.mesh, d.env, d.now), d.now());
     return rows.map((r) => ({ name: r.name, id: r.id, invite: r.invite, at: r.at, exp: r.exp, own: r.own }));
   }
   const joinKey = (r: Row | JoinRow): string => `${r["invite"] as string}/${r["id"] as string}`;
@@ -313,8 +313,11 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   }
 
   async function joinsPassNow(): Promise<void> {
-    const rows = await joinsNow();
+    const pending = new PendingJoins(d.mesh, d.env);
+    const rows = await joinsNow(pending);
     const next = remember(rows, joinKey);
+    // One that cannot be read just now still waits: it is not taken back.
+    for (const k of pending.skipped) if (joins.has(k)) next.set(k, joins.get(k)!);
     for (const r of rows) if (!joins.has(joinKey(r))) emit("join", { op: "add", request: r });
     for (const [k, text] of joins) if (!next.has(k)) emit("join", { op: "remove", request: JSON.parse(text) as Row });
     joins = next;
@@ -884,7 +887,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         const i = a as z.infer<typeof Args.admit>;
         const decision = await admitPending(s, i.device, i.code, d.now, i.invite);
         if (decision.outcome !== "admitted") throw new RequestError("refused", `could not admit ${sanitizeForDisplay(i.device)}: ${decision.reason!}`);
-        await joinsPass();
+        // The device is in the mesh: what the list of requests does now is for the next poll, not for this answer.
+        await joinsPass().catch(() => undefined);
         devices = diff("device", await deviceRows(), (r) => r["id"] as string, devices, deviceGone);
         // `trusted`: an own-device invite set `deliver` for it (the UI says how to undo that).
         // `namesake`, `unread`: why an own-device invite did not, when it is not one of the invites.

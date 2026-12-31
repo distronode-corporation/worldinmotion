@@ -202,7 +202,7 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
       // One this session refused under an older roster, and has yet to look at again, counts as well.
       received = session.recheckJoins();
       await received;
-      const rows = await pending.list(current, invites, now());
+      const rows = await pending.list(current, invites, now(), true);
       // So does one it could not save: those that are over are forgotten by now (recheckJoins).
       rows.push(...session.unsavedJoins.values());
       if (received !== session.joinsKept()) throw again();
@@ -229,7 +229,8 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
       for (const id of [record.id, ...others.map((p) => p.invite)]) {
         await invites.markUsed(id);
         // Other requests on this invite (someone else's who also held the code) can never be admitted now.
-        await pending.remove(id);
+        // The device is in the mesh by now: a file that cannot be removed changes nothing about that.
+        await pending.remove(id).catch(() => undefined);
       }
     }, () => {
       // A signer can take a while, and so can a connection: whoever came meanwhile counts too, in another try.

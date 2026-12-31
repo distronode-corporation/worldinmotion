@@ -109812,6 +109812,8 @@ function sameCode(typed, sas) {
 }
 var PENDING_MAX = 16;
 var PendingJoins = class {
+  /** The requests the last `list` left out because they could not be read, each as `<invite>/<device id>`. */
+  skipped = [];
   files;
   env;
   constructor(files, env4) {
@@ -109829,41 +109831,66 @@ var PendingJoins = class {
       await writeJson(path2, { v: 1, at: now, exp, body: body2 }, this.env);
       return first;
     }, this.env);
-    const rows = (await this.entries(false)).sort((x2, y) => Number(x2.file.exp > now) - Number(y.file.exp > now) || x2.file.at - y.file.at);
-    for (const { name } of rows.slice(0, Math.max(0, rows.length - PENDING_MAX))) await tryRemove(join15(this.files.joinsDir, name), this.env);
+    const rows = (await this.entries()).read.sort((x2, y) => Number(x2.file.exp > now) - Number(y.file.exp > now) || x2.file.at - y.file.at);
+    for (const { name } of rows.slice(0, Math.max(0, rows.length - PENDING_MAX))) await this.drop(name);
     return fresh;
   }
-  /** The kept files. One that is damaged is removed. One that cannot be read just now stays; with `all`, that rejects. */
-  async entries(all) {
-    const out = [];
+  /** Removes a file that no longer counts. One that cannot be removed is found again, and counts no more then either. */
+  async drop(name) {
+    await tryRemove(join15(this.files.joinsDir, name), this.env).catch(() => false);
+  }
+  /** The kept files, and those that cannot be read just now, with why. One that is damaged is removed. */
+  async entries() {
+    const read = [];
+    const unread = [];
     for (const name of await listFiles(this.files.joinsDir)) {
       if (!name.endsWith(".json")) continue;
       let file2;
       try {
         file2 = await whileBusy(() => readJson(join15(this.files.joinsDir, name)), this.env.platform);
-      } catch (e6) {
-        if (e6.code !== void 0) {
-          if (all) throw e6;
+      } catch (error64) {
+        if (error64.code !== void 0) {
+          unread.push({ name, error: error64 });
           continue;
         }
       }
-      if (typeof file2?.at !== "number" || typeof file2.exp !== "number" || verifyJoin(file2.body).ok !== true) await tryRemove(join15(this.files.joinsDir, name), this.env);
-      else out.push({ name, file: file2 });
+      if (typeof file2?.at !== "number" || typeof file2.exp !== "number" || verifyJoin(file2.body).ok !== true) await this.drop(name);
+      else read.push({ name, file: file2 });
     }
-    return out;
+    return { read, unread };
   }
   /**
    * The requests still waiting, oldest first, with their bodies. Dropped as they are found: one
    * whose invite expired or was used, and one whose device the roster already lists or revoked.
+   *
+   * One that cannot be read just now stays, and is left out (`skipped`). With `strict` it rejects
+   * instead: for the count that decides about trust, which must not miss one.
    */
-  async list(roster, invites, now) {
+  async list(roster, invites, now, strict = false) {
     const rows = [];
-    for (const { name, file: file2 } of await this.entries(true)) {
+    const { read, unread } = await this.entries();
+    this.skipped = [];
+    const skip2 = (name, error64) => {
+      if (strict) throw error64;
+      this.skipped.push(name.slice(0, -".json".length).replace(".", "/"));
+    };
+    for (const { name, error: error64 } of unread) {
+      const over = await invites.get(name.split(".")[0]).then((r6) => r6 === void 0 || r6.used || r6.exp <= now, () => false);
+      if (over) await this.drop(name);
+      else skip2(name, error64);
+    }
+    for (const { name, file: file2 } of read) {
       const d6 = file2.body.device;
       const known = roster.devices.some((x2) => x2.id === d6.id) || roster.revoked.includes(d6.id);
-      const record2 = await invites.get(file2.body.invite);
+      let record2;
+      try {
+        record2 = await invites.get(file2.body.invite);
+      } catch (error64) {
+        skip2(name, error64);
+        continue;
+      }
       const live = file2.exp > now && record2?.used === false;
-      if (known || !live) await tryRemove(join15(this.files.joinsDir, name), this.env);
+      if (known || !live) await this.drop(name);
       else rows.push({ name: d6.name, id: d6.id, invite: file2.body.invite, at: file2.at, exp: file2.exp, own: ownInvite(record2), body: file2.body });
     }
     return rows.sort((x2, y) => x2.at - y.at);
@@ -144493,7 +144520,7 @@ async function decideJoin(session, body2, confirm, now) {
     if (still.outcome !== "ok") throw stop(still);
     received = session.recheckJoins();
     await received;
-    const rows = await pending2.list(current, invites, now());
+    const rows = await pending2.list(current, invites, now(), true);
     rows.push(...session.unsavedJoins.values());
     if (received !== session.joinsKept()) throw again();
     const at = now();
@@ -144516,7 +144543,7 @@ async function decideJoin(session, body2, confirm, now) {
     }
     for (const id3 of [record2.id, ...others.map((p4) => p4.invite)]) {
       await invites.markUsed(id3);
-      await pending2.remove(id3);
+      await pending2.remove(id3).catch(() => void 0);
     }
   }, () => {
     if (received !== session.joinsKept()) throw again();
@@ -145807,8 +145834,8 @@ async function runEvents(d6) {
   let forgottenJson = "[]";
   const shownRows = (rows) => rows.filter((p4) => !isForgotten(p4, forgotten));
   const remember2 = (rows, key3) => new Map(rows.map((r6) => [key3(r6), JSON.stringify(r6)]));
-  async function joinsNow() {
-    const rows = await new PendingJoins(d6.mesh, d6.env).list(s3.roster, new Invites(d6.mesh, d6.env, d6.now), d6.now());
+  async function joinsNow(pending2 = new PendingJoins(d6.mesh, d6.env)) {
+    const rows = await pending2.list(s3.roster, new Invites(d6.mesh, d6.env, d6.now), d6.now());
     return rows.map((r6) => ({ name: r6.name, id: r6.id, invite: r6.invite, at: r6.at, exp: r6.exp, own: r6.own }));
   }
   const joinKey = (r6) => `${r6["invite"]}/${r6["id"]}`;
@@ -145819,8 +145846,10 @@ async function runEvents(d6) {
     return run3;
   }
   async function joinsPassNow() {
-    const rows = await joinsNow();
+    const pending2 = new PendingJoins(d6.mesh, d6.env);
+    const rows = await joinsNow(pending2);
     const next = remember2(rows, joinKey);
+    for (const k5 of pending2.skipped) if (joins.has(k5)) next.set(k5, joins.get(k5));
     for (const r6 of rows) if (!joins.has(joinKey(r6))) emit("join", { op: "add", request: r6 });
     for (const [k5, text2] of joins) if (!next.has(k5)) emit("join", { op: "remove", request: JSON.parse(text2) });
     joins = next;
@@ -146267,7 +146296,7 @@ async function runEvents(d6) {
         const i6 = a5;
         const decision = await admitPending(s3, i6.device, i6.code, d6.now, i6.invite);
         if (decision.outcome !== "admitted") throw new RequestError("refused", `could not admit ${sanitizeForDisplay(i6.device)}: ${decision.reason}`);
-        await joinsPass();
+        await joinsPass().catch(() => void 0);
         devices2 = diff("device", await deviceRows2(), (r6) => r6["id"], devices2, deviceGone);
         return { device: i6.device, trusted: decision.trusted === true, ...decision.namesake === true ? { namesake: true } : {}, ...decision.unread === true ? { unread: true } : {} };
       }
@@ -166632,8 +166661,10 @@ async function joinsSession(ctx) {
 async function pending(ctx) {
   const s3 = await joinsSession(ctx);
   try {
-    const rows = await new PendingJoins(s3.mesh, ctx.fsEnv).list(s3.roster, new Invites(s3.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
+    const kept = new PendingJoins(s3.mesh, ctx.fsEnv);
+    const rows = await kept.list(s3.roster, new Invites(s3.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
     if (s3.roster.devices.find((d6) => d6.id === s3.device.id).role !== "admin") ctx.io.out("This device is not an admin, so no join requests come here.");
+    else if (kept.skipped.length > 0) ctx.io.out(`Saved requests that could not be read just now, and are not listed: ${kept.skipped.length}. Run this again in a moment.`);
     else if (rows.length === 0) ctx.io.out("No device is waiting to join.");
     for (const r6 of rows) ctx.io.out(`${r6.name}  ${r6.id}  asked ${new Date(r6.at).toISOString()}  invite expires ${new Date(r6.exp).toISOString()}${r6.own ? `  (${ownAdmitLine(r6.name)})` : ""}`);
     if (rows.length > 0) ctx.io.out("In your own terminal, admit one with the comparison code it shows: wim devices admit <name> <code>");

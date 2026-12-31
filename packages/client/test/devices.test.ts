@@ -13,11 +13,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { admitPending, decideJoin, issueInvite, joinMesh, promoteDevice } from "../src/admin.ts";
 import { ClientError, MeshSession } from "../src/client.ts";
+import { fsOps } from "../src/fsx.ts";
 import { Invites, PENDING_MAX, PendingJoins, sameCode } from "../src/joins.ts";
 import { MeshFiles, setDevicePolicy } from "../src/mesh.ts";
 import { canConfirm } from "../src/secretout.ts";
 import { OWN_QUESTION } from "../src/cli.ts";
-import { FS, inviteCodeOf, makeMesh, newDevice, openSession, RELAY, RelayHarness, run, said, sasOf, scratch, term, until, type TestDevice } from "./helpers.ts";
+import { FS, inviteCodeOf, makeMesh, newDevice, openSession, unreadable, RELAY, RelayHarness, run, said, sasOf, scratch, term, until, type TestDevice } from "./helpers.ts";
 
 /**
  * A terminal's clock that the test moves two hours ahead while `wim invite` waits, and back
@@ -212,6 +213,89 @@ describe("join requests kept on an admin device", () => {
     await second;
     first.done.catch(() => undefined);
   }, 20_000);
+
+  it("are skipped, not deleted, while one cannot be read: `pending` says so, and `wim invite` goes on", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const early = await joining(relay, "early", await inviteAndLeave(relay, devices[0]!, mesh));
+    early.done.catch(() => undefined);
+    const root = devices[0]!.root;
+    const first = term(root, relay);
+    expect(await run(first, "devices", "pending")).toBe(0);
+    expect(said(first)).toContain("early");
+    expect(said(first)).not.toContain("could not be read");
+    const busy = unreadable(new MeshFiles(devices[0]!.home.meshDir(mesh), FS), early.d.device.id);
+    const second = term(root, relay);
+    expect(await run(second, "devices", "pending")).toBe(0);
+    expect(second.out.filter((l) => l.includes("could not be read"))).toEqual(["Saved requests that could not be read just now, and are not listed: 1. Run this again in a moment."]);
+    expect(said(second)).not.toContain("No device is waiting to join.");
+    const a = term(root, relay);
+    let code = "";
+    a.answers.push("n", () => code);
+    const inviting = run(a, "invite");
+    await until(() => said(a).includes("Waiting for the device to join"));
+    busy.over();
+    const late = await joining(relay, "late", inviteCodeOf(a), (sas) => void (code = sas));
+    expect(await inviting).toBe(0);
+    await late.done;
+    // It was there all the time.
+    const third = term(root, relay);
+    expect(await run(third, "devices", "pending")).toBe(0);
+    expect(said(third)).toContain("early");
+  }, 30_000);
+
+  it("hold up no list when one that is over cannot be removed, but a refused one that stays is said", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const s = await session(devices[0]!, mesh, relay, { name: "a" });
+    const pending = new PendingJoins(s.mesh, FS);
+    const inv = await issueInvite(s, { ttlMs: 3_600_000, auto: false, now: Date.now });
+    const { t: _t, ...body } = createJoin(parseInvite(inv.code), "newbox", generateDeviceKeys(), b64u.encode(new Uint8Array(32).fill(4)));
+    await pending.save(body, inv.exp, Date.now());
+    const real = fsOps.rm;
+    const rm = vi.spyOn(fsOps, "rm").mockImplementation((path) => (path.startsWith(join(s.mesh.joinsDir, "/")) ? Promise.reject(Object.assign(new Error("not permitted"), { code: "EACCES" })) : real(path)));
+    const invites = new Invites(s.mesh, FS, Date.now);
+    await expect(pending.remove(inv.inviteId, body.device.id)).rejects.toThrow("not permitted");
+    expect(await pending.list(s.roster, invites, inv.exp, true)).toEqual([]);
+    rm.mockRestore();
+    expect(await pending.list(s.roster, invites, inv.exp)).toEqual([]);
+    expect(await fs.readdir(s.mesh.joinsDir)).toEqual([]);
+  });
+
+  it("are removed, though they cannot be read, once their invite is over, and hold up nobody then", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const s = await session(devices[0]!, mesh, relay, { name: "a" });
+    const files = s.mesh;
+    const invites = new Invites(files, FS, Date.now);
+    const pending = new PendingJoins(files, FS);
+    const nonce = b64u.encode(new Uint8Array(32).fill(4));
+    for (const end of ["used", "expired", "gone", "waits"]) {
+      const inv = await issueInvite(s, { ttlMs: 3_600_000, auto: false, now: Date.now });
+      const { t: _t, ...body } = createJoin(parseInvite(inv.code), end, generateDeviceKeys(), nonce);
+      await pending.save(body, inv.exp, Date.now());
+      const busy = unreadable(files, body.device.id);
+      if (end === "used") await invites.markUsed(inv.inviteId);
+      if (end === "gone") await invites.remove(inv.inviteId);
+      const at = end === "expired" ? inv.exp : Date.now();
+      if (end === "waits") await expect(pending.list(s.roster, invites, at, true)).rejects.toThrow("too many open files");
+      expect(await pending.list(s.roster, invites, at, end !== "waits")).toEqual([]);
+      expect(pending.skipped).toEqual(end === "waits" ? [`${inv.inviteId}/${body.device.id}`] : []);
+      expect((await fs.readdir(files.joinsDir)).length, end).toBe(end === "waits" ? 1 : 0);
+      // Nor does an invite whose own record cannot be read say that the request is over.
+      if (end === "waits") {
+        const get = vi.spyOn(Invites.prototype, "get").mockRejectedValue(new Error("too many open files"));
+        expect(await pending.list(s.roster, invites, at)).toEqual([]);
+        busy.over();
+        expect(await pending.list(s.roster, invites, at)).toEqual([]);
+        expect(pending.skipped).toHaveLength(1);
+        await expect(pending.list(s.roster, invites, at, true)).rejects.toThrow("too many open files");
+        get.mockRestore();
+        expect((await pending.list(s.roster, invites, at)).map((r) => r.name)).toEqual(["waits"]);
+      }
+      busy.over();
+    }
+  });
 
   it("leave a device untrusted when another request of it could not be read, and say so", async () => {
     const relay = new RelayHarness();

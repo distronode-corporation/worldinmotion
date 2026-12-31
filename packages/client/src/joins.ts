@@ -131,6 +131,8 @@ export const PENDING_MAX = 16;
  * while nobody was at `wim invite` is still there for `wim devices admit`.
  */
 export class PendingJoins {
+  /** The requests the last `list` left out because they could not be read, each as `<invite>/<device id>`. */
+  skipped: string[] = [];
   private readonly files: MeshFiles;
   private readonly env: FsEnv;
 
@@ -154,45 +156,72 @@ export class PendingJoins {
       return first;
     }, this.env);
     // Those whose invite has expired go first: one that still waits is never dropped for them.
-    const rows = (await this.entries(false)).sort((x, y) => Number(x.file.exp > now) - Number(y.file.exp > now) || x.file.at - y.file.at);
-    for (const { name } of rows.slice(0, Math.max(0, rows.length - PENDING_MAX))) await tryRemove(join(this.files.joinsDir, name), this.env);
+    const rows = (await this.entries()).read.sort((x, y) => Number(x.file.exp > now) - Number(y.file.exp > now) || x.file.at - y.file.at);
+    for (const { name } of rows.slice(0, Math.max(0, rows.length - PENDING_MAX))) await this.drop(name);
     return fresh;
   }
 
-  /** The kept files. One that is damaged is removed. One that cannot be read just now stays; with `all`, that rejects. */
-  private async entries(all: boolean): Promise<Array<{ name: string; file: PendingFile }>> {
-    const out: Array<{ name: string; file: PendingFile }> = [];
+  /** Removes a file that no longer counts. One that cannot be removed is found again, and counts no more then either. */
+  private async drop(name: string): Promise<void> {
+    await tryRemove(join(this.files.joinsDir, name), this.env).catch(() => false);
+  }
+
+  /** The kept files, and those that cannot be read just now, with why. One that is damaged is removed. */
+  private async entries(): Promise<{ read: Array<{ name: string; file: PendingFile }>; unread: Array<{ name: string; error: unknown }> }> {
+    const read: Array<{ name: string; file: PendingFile }> = [];
+    const unread: Array<{ name: string; error: unknown }> = [];
     for (const name of await listFiles(this.files.joinsDir)) {
       if (!name.endsWith(".json")) continue;
       let file: PendingFile | undefined;
       try {
         file = (await whileBusy(() => readJson(join(this.files.joinsDir, name)), this.env.platform)) as PendingFile | undefined;
-      } catch (e) {
+      } catch (error) {
         // An error with a code is the system's (too many open files, a busy file), not the content's.
-        if ((e as NodeJS.ErrnoException).code !== undefined) {
-          if (all) throw e;
+        if ((error as NodeJS.ErrnoException).code !== undefined) {
+          unread.push({ name, error });
           continue;
         }
       }
       // A request is checked again when it is admitted; here it only has to read.
-      if (typeof file?.at !== "number" || typeof file.exp !== "number" || verifyJoin(file.body).ok !== true) await tryRemove(join(this.files.joinsDir, name), this.env);
-      else out.push({ name, file });
+      if (typeof file?.at !== "number" || typeof file.exp !== "number" || verifyJoin(file.body).ok !== true) await this.drop(name);
+      else read.push({ name, file });
     }
-    return out;
+    return { read, unread };
   }
 
   /**
    * The requests still waiting, oldest first, with their bodies. Dropped as they are found: one
    * whose invite expired or was used, and one whose device the roster already lists or revoked.
+   *
+   * One that cannot be read just now stays, and is left out (`skipped`). With `strict` it rejects
+   * instead: for the count that decides about trust, which must not miss one.
    */
-  async list(roster: Roster, invites: Invites, now: number): Promise<Array<PendingRow & { body: JoinBody }>> {
+  async list(roster: Roster, invites: Invites, now: number, strict = false): Promise<Array<PendingRow & { body: JoinBody }>> {
     const rows: Array<PendingRow & { body: JoinBody }> = [];
-    for (const { name, file } of await this.entries(true)) {
+    const { read, unread } = await this.entries();
+    this.skipped = [];
+    const skip = (name: string, error: unknown): void => {
+      if (strict) throw error;
+      this.skipped.push(name.slice(0, -".json".length).replace(".", "/"));
+    };
+    for (const { name, error } of unread) {
+      // Its name says which invite it came with. Once that is over, the request is too, read or not.
+      const over = await invites.get(name.split(".")[0]!).then((r) => r === undefined || r.used || r.exp <= now, () => false);
+      if (over) await this.drop(name);
+      else skip(name, error);
+    }
+    for (const { name, file } of read) {
       const d = file.body.device;
       const known = roster.devices.some((x) => x.id === d.id) || roster.revoked.includes(d.id);
-      const record = await invites.get(file.body.invite);
+      let record: InviteRecord | undefined;
+      try {
+        record = await invites.get(file.body.invite);
+      } catch (error) {
+        skip(name, error);
+        continue;
+      }
       const live = file.exp > now && record?.used === false;
-      if (known || !live) await tryRemove(join(this.files.joinsDir, name), this.env);
+      if (known || !live) await this.drop(name);
       else rows.push({ name: d.name, id: d.id, invite: file.body.invite, at: file.at, exp: file.exp, own: ownInvite(record!), body: file.body });
     }
     return rows.sort((x, y) => x.at - y.at);
