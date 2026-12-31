@@ -88,6 +88,20 @@ jobs:
           echo "last reviewed commit: ${last:-none}"
           echo "sha=$last" >> "$GITHUB_OUTPUT"
 
+      # The session cannot read review threads, and after a rebase it reviews it all again.
+      - name: List the findings already posted
+        id: posted
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          {
+            echo "list<<END_$GITHUB_RUN_ID"
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/comments" \
+              --jq '.[] | select(.user.login == "github-actions[bot]") | "- \(.path): \(.body | split("\n")[0])"'
+            echo "END_$GITHUB_RUN_ID"
+          } >> "$GITHUB_OUTPUT"
+
       # Ubuntu 24.04 keeps bubblewrap from making a namespace until the setting is changed.
       - name: Install bubblewrap
         run: |
@@ -100,6 +114,9 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
+          # Set only because the action then keeps the job's token out of .git/config, where
+          # the session could read it. It lets no bot in: the job's `if` skips them all.
+          allowed_bots: github-actions
           prompt: |
             Review pull request ${{ github.event.pull_request.number }} of ${{ github.repository }}.
 
@@ -109,8 +126,10 @@ jobs:
             Read REVIEW.md first and follow it. Then read the change with `gh pr diff`. When
             there is a last reviewed commit, an earlier run has reviewed up to it: report only
             problems in what `git diff <last reviewed> <head>` adds, leave out what came in
-            from the base branch, and do not repeat an earlier finding. When there is none,
-            review the whole pull request.
+            from the base branch. When there is none, review the whole pull request.
+
+            Findings that earlier runs posted, resolved or not (do not post them again):
+            ${{ steps.posted.outputs.list }}
 
             When a finding depends on how a library, API or tool behaves, look that up with
             the context7 tools before you report it. Send them only the library's name and a
