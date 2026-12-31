@@ -446,7 +446,6 @@ describe("wim events --json", () => {
     // The relay stops answering peers and lease lists: snapshots fall back to what is known.
     relay.toRelay = (text) => (text === '{"t":"peers"}' || text === '{"t":"lease.list"}' ? undefined : text);
     expect(await e.request("snapshot")).toMatchObject({ ok: true });
-    await sleep(200);
     // Unreadable state fails a pass, not the process: a file where the held directory should be
     // cannot be listed, on any platform.
     const heldDir = join(stray, "held");
@@ -1041,6 +1040,24 @@ describe("wim events: a snapshot whose lookups at the relay fail", () => {
     leases.mockRestore();
     expect(await e.request("snapshot")).toMatchObject({ ok: true });
     expect([last()["sessions"], last()["leases"]]).toEqual([known, [expect.objectContaining({ holder: "peer@two" })]]);
+  });
+});
+
+describe("wim events: a lease poll the relay does not answer", () => {
+  it("reports nothing, and a later poll reports what changed", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    const e = await start(devices[0]!, mesh, relay);
+    // The first snapshot is out and no other is asked for, so the next look at the leases is the poll's.
+    const leases = vi.spyOn(e.session, "listLeases").mockRejectedValueOnce(new Error("the relay did not answer"));
+    await until(() => leases.mock.settledResults[0]?.type === "rejected", 5000, "the poll that fails");
+    expect(e.of("lease")).toEqual([]);
+    // Taken only after that failure, so the poll that reports it is a later one.
+    await peer.acquireLease("deploy", 60_000, false);
+    await until(() => e.of("lease").some((l) => l["holder"] === "peer@two"), 5000, "the lease");
+    leases.mockRestore();
   });
 });
 

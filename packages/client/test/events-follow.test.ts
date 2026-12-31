@@ -60,6 +60,18 @@ async function otherSession(d: TestDevice, mesh: string, relay: RelayHarness): P
 
 const entry = (text: string, at = Date.now()): string => `${JSON.stringify({ dir: "in", peer: "p@two", device: "d", id: ulid(), kind: "msg", at, text })}\n`;
 
+/**
+ * Adds two lines to `files` in turn and waits for each. The first may show in a pass that had
+ * passed the other sessions before the test broke one of them; the second shows only in a later
+ * pass, so by then one whole pass has met the broken session and gone on.
+ */
+async function followsOn(e: { texts: () => string[] }, files: SessionFiles): Promise<void> {
+  for (const text of ["still read", "and read again"]) {
+    appendFileSync(files.historyPath, entry(text));
+    await until(() => e.texts().includes(text), 3000, text);
+  }
+}
+
 describe("the history follower", () => {
   it("reads the lines written to a history file just before it rotated, and its successor from the start", async () => {
     const relay = new RelayHarness();
@@ -175,8 +187,7 @@ describe("the history follower, edges", () => {
     await fs.mkdir(broken.historyPath);
     // Not empty, so its size is not 0 on any file system, and reading it fails.
     await fs.writeFile(join(broken.historyPath, "some-entry-name"), "");
-    appendFileSync(files.historyPath, entry("still read"));
-    await until(() => e.texts().includes("still read"), 3000, "the other session");
+    await followsOn(e, files);
   });
 
   it("keeps following other sessions when one session's state cannot be read", async () => {
@@ -188,8 +199,7 @@ describe("the history follower, edges", () => {
     // Its address comes from its state file, which now fails to parse, on any platform.
     writeFileSync(broken.statePath, "{ not json");
     appendFileSync(broken.historyPath, entry("not shown"));
-    appendFileSync(files.historyPath, entry("still read"));
-    await until(() => e.texts().includes("still read"), 3000, "the other session");
+    await followsOn(e, files);
     expect(e.texts()).not.toContain("not shown");
   });
 
