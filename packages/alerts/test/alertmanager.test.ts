@@ -42,6 +42,10 @@ describe("Alertmanager webhook v4", () => {
     expect(line({ alertname: "Db (critical)", job: "x" })).toBe("- FIRING Db (critical) (no severity) job=x");
     expect(line({ alertname: "Db (critical)", severity: "warning" })).toBe("- FIRING Db (critical) (warning)");
     expect(line({ alertname: "Db" })).toBe("- FIRING Db");
+    // As it is shown: trimmed, and with nothing in it that looks like a label.
+    expect(line({ alertname: "Db (critical) " })).toBe("- FIRING Db (critical) (no severity)");
+    expect(line({ alertname: "Disk (critical) job=backup", severity: "warning", job: "x" })).toBe("- FIRING Disk (critical) job =backup (warning) job=x");
+    expect(line({ alertname: "A\tservice=a job=b cluster=c" })).toBe("- FIRING A service =a job =b cluster =c");
   });
 
   it("renders a resolved group with its end time", () => {

@@ -100808,6 +100808,7 @@ var WebhookSchema = external_exports.looseObject({
   alerts: external_exports.array(AlertSchema).min(1).max(MAX_ALERTS)
 });
 var SHOWN_LABELS = ["cluster", "namespace", "service", "job", "instance"];
+var LABEL_START = new RegExp(` (${SHOWN_LABELS.join("|")})=`, "g");
 function ended(endsAt) {
   if (endsAt === void 0 || endsAt.startsWith("0001-")) return void 0;
   return endsAt;
@@ -100815,8 +100816,9 @@ function ended(endsAt) {
 function block(a5) {
   const name = a5.labels["alertname"] ?? "(no alertname)";
   const sev = a5.labels["severity"];
+  const named2 = oneLine(name).replace(LABEL_START, " $1 =");
   const shown3 = SHOWN_LABELS.filter((k5) => a5.labels[k5] !== void 0).map((k5) => `${k5}=${oneLine(a5.labels[k5])}`);
-  const lines = [`- ${a5.status.toUpperCase()} ${oneLine(name)}${sev !== void 0 ? ` (${oneLine(sev)})` : a5.labels["alertname"]?.endsWith(")") === true ? " (no severity)" : ""}${shown3.length === 0 ? "" : ` ${shown3.join(" ")}`}`];
+  const lines = [`- ${a5.status.toUpperCase()} ${named2}${sev !== void 0 ? ` (${oneLine(sev)})` : a5.labels["alertname"] !== void 0 && named2.endsWith(")") ? " (no severity)" : ""}${shown3.length === 0 ? "" : ` ${shown3.join(" ")}`}`];
   const summary = a5.annotations["summary"];
   const description = a5.annotations["description"];
   if (summary !== void 0) lines.push(`  summary: ${oneLine(summary, LONG_MAX)}`);
@@ -111929,7 +111931,12 @@ var MeshSession = class _MeshSession extends EventEmitter {
   async takeWatchDrops() {
     const name = this.address.slice(0, this.address.indexOf("@"));
     const spool = async (t2) => {
-      await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid3(this.now()), at: this.now(), rendered: t2.rendered, informs: true, ...t2.quiet ? { quiet: true } : {} }, void 0);
+      let written2 = false;
+      const item = { kind: "watch", from: "night-watch", device: "", id: ulid3(this.now()), at: this.now(), rendered: t2.rendered, informs: true, ...t2.quiet ? { quiet: true } : {} };
+      await this.deliver(item, void 0, async () => void (written2 = true)).catch((error64) => {
+        if (!written2) throw error64;
+        this.log(`wim: night watch: a drop is in the inbox, but what follows failed: ${error64.message}`);
+      });
     };
     const dir = watchDir(this.o.mesh.dir, name);
     const problem2 = await grantDirProblem(dir, dirname10(dirname10(this.o.mesh.dir)), process.getuid?.());

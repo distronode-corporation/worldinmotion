@@ -2867,7 +2867,13 @@ export class MeshSession extends EventEmitter {
     const name = this.address.slice(0, this.address.indexOf("@"));
     const spool = async (t: Taken): Promise<void> => {
       // A watch item is no work assignment (SPEC section 6a), so reading it starts the derived window.
-      await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true, ...(t.quiet ? { quiet: true as const } : {}) }, undefined);
+      let written = false;
+      const item = { kind: "watch" as const, from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true as const, ...(t.quiet ? { quiet: true as const } : {}) };
+      await this.deliver(item, undefined, async () => void (written = true)).catch((error: unknown) => {
+        // Once it is in the spool it is delivered: sent again, it could start a second turn.
+        if (!written) throw error;
+        this.log(`wim: night watch: a drop is in the inbox, but what follows failed: ${(error as Error).message}`);
+      });
     };
     const dir = watchDir(this.o.mesh.dir, name);
     // A grant directory another user could write vouches for nothing: its drops are left, and the
