@@ -143234,8 +143234,11 @@ var passed = /* @__PURE__ */ new Set();
 async function secureStateRoot(root5, env4, create2) {
   if (env4.platform !== "win32" || await inDefaultPlace(root5)) return true;
   const key3 = root5.toLowerCase();
+  if (await absent(root5)) {
+    passed.delete(key3);
+    if (!create2) return false;
+  }
   if (passed.has(key3)) return true;
-  if (await absent(root5) && !create2) return false;
   const exists2 = await (env4.secureWindowsState ?? secureWindowsStateTree)(root5, create2);
   if (exists2) passed.add(key3);
   return exists2;
@@ -149950,6 +149953,7 @@ async function endpoint(ctx, create2) {
   return agentEndpoint(ctx.home.root, ctx.home.env, create2);
 }
 async function running(ctx) {
+  if (!await ctx.home.usable()) return void 0;
   const at = await endpoint(ctx, false);
   if (at === void 0 || !await answers(at)) return void 0;
   const file2 = await ctx.home.readKeyFile();

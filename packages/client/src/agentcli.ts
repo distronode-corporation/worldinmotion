@@ -176,6 +176,8 @@ async function endpoint(ctx: AgentCtx, create: boolean): Promise<string | undefi
 
 /** A client for the running signer, or undefined when none answers. */
 async function running(ctx: AgentCtx): Promise<SignerClient | undefined> {
+  // The endpoint's name is read from a file in the state directory.
+  if (!(await ctx.home.usable())) return undefined;
   const at = await endpoint(ctx, false);
   if (at === undefined || !(await answers(at))) return undefined;
   const file = await ctx.home.readKeyFile();

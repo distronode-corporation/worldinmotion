@@ -148,16 +148,19 @@ const passed = new Set<string>();
 
 /**
  * Whether the state directory may be used: true, or false when it does not exist yet and `create`
- * is not set. Throws when other accounts can open it, or that cannot be told. A directory that
- * passed is not checked again in this process, and one that is not there yet needs no PowerShell:
- * `wim mcp` asks every few seconds until the device is set up. POSIX has file modes for this
- * (`keyFileProblem`, `dirProblem`).
+ * is not set. Throws when other accounts can open it, when that cannot be told, or when its drive
+ * is not connected. A directory that passed is not checked again in this process while it is there,
+ * and one that is not there needs no PowerShell: `wim mcp` asks every few seconds until the device
+ * is set up. POSIX has file modes for this (`keyFileProblem`, `dirProblem`).
  */
 export async function secureStateRoot(root: string, env: FsEnv, create: boolean): Promise<boolean> {
   if (env.platform !== "win32" || (await inDefaultPlace(root))) return true;
   const key = root.toLowerCase();
+  if (await absent(root)) {
+    passed.delete(key);
+    if (!create) return false;
+  }
   if (passed.has(key)) return true;
-  if ((await absent(root)) && !create) return false;
   const exists = await (env.secureWindowsState ?? secureWindowsStateTree)(root, create);
   if (exists) passed.add(key);
   return exists;

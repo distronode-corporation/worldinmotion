@@ -161,13 +161,39 @@ describe("secureStateRoot", () => {
   });
 
   it("checks once per process when it passes, and again after an absent directory or a failure", async () => {
-    const root = await scratch("acl-once");
+    const base = await scratch("acl-once");
+    const root = join(base, "wim");
+    // One directory on Windows, two where names keep their case.
+    for (const name of ["wim", "WIM"]) await fs.mkdir(join(base, name), { recursive: true });
     const { env, asked } = checking(false, new Error("no"), true);
     expect(await secureStateRoot(root, env, false)).toBe(false);
     await expect(secureStateRoot(root, env, false)).rejects.toThrow("no");
     expect(await secureStateRoot(root, env, false)).toBe(true);
-    expect(await secureStateRoot(root.toUpperCase(), env, true)).toBe(true);
+    expect(await secureStateRoot(join(base, "WIM"), env, true)).toBe(true);
     expect(asked).toEqual([false, false, false]);
+  });
+
+  it("looks each time whether a directory that passed is still there", async () => {
+    const root = join(await scratch("acl-gone"), "wim");
+    await fs.mkdir(root);
+    const { env, asked } = checking(true, true);
+    expect(await secureStateRoot(root, env, false)).toBe(true);
+    const lstat = vi.spyOn(fs, "lstat").mockRejectedValueOnce(Object.assign(new Error("gone"), { code: "ENOENT" }));
+    const stat = vi.spyOn(fs, "stat").mockRejectedValueOnce(Object.assign(new Error("gone"), { code: "ENOENT" }));
+    const error = await secureStateRoot(root, env, false).catch((e: unknown) => e);
+    lstat.mockRestore();
+    stat.mockRestore();
+    expect(error).toBeInstanceOf(NotReadyYet);
+    expect((error as Error).message).toContain("cannot be reached: connect that drive or network share");
+    // Back again: what passed still counts.
+    expect(await secureStateRoot(root, env, false)).toBe(true);
+    expect(asked).toEqual([false]);
+    // Removed: absent, and one that is there later is checked like any other.
+    await fs.rmdir(root);
+    expect(await secureStateRoot(root, env, false)).toBe(false);
+    await fs.mkdir(root);
+    expect(await secureStateRoot(root, env, false)).toBe(true);
+    expect(asked).toEqual([false, false]);
   });
 });
 
@@ -212,14 +238,17 @@ describe("wim commands and a chosen directory on Windows", () => {
     const root = await scratch("acl-not-private");
     await fs.writeFile(join(root, "crash-reports"), "on\n");
     await fs.writeFile(join(root, "legacy-boxes"), "accept\n");
+    // Where a signer listens, as its file would name it.
+    await fs.mkdir(join(root, "agent"));
+    await fs.writeFile(join(root, "agent", "pipe"), "not-this-devices-signer\n");
     const secureWindowsState = (): Promise<boolean> => Promise.reject(new Error("not private"));
-    for (const argv of [...SETTINGS, ["crash-reports"], ["legacy-boxes"], ["recovery", "show"], ["notify-test"], ["init"]]) {
+    for (const argv of [...SETTINGS, ["crash-reports"], ["legacy-boxes"], ["recovery", "show"], ["notify-test"], ["init"], ["signer", "status"], ["signer", "lock"], ["signer", "stop"], ["signer", "unlock"]]) {
       const t = term(root, new RelayHarness(), { platform: "win32", secureWindowsState });
       t.answers.push("y");
       expect(await wim(t, ...argv)).toBe(1);
       expect([argv, t.err, t.out, t.answers]).toEqual([argv, [`wim: refusing to use ${root}: not private`], [], ["y"]]);
     }
-    expect(await fs.readdir(root)).toEqual(["crash-reports", "legacy-boxes"]);
+    expect(await fs.readdir(root)).toEqual(["agent", "crash-reports", "legacy-boxes"]);
     expect(await fs.readFile(join(root, "crash-reports"), "utf8")).toBe("on\n");
     expect(await fs.readFile(join(root, "legacy-boxes"), "utf8")).toBe("accept\n");
   });
