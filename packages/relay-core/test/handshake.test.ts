@@ -2,10 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { CLOSE, b64u, createGenesisRoster, generateDeviceKeys, randomBytes, rosterRef, signAuth } from "@worldinmotion/protocol";
+import { CLOSE, b64u, createGenesisRoster, generateDeviceKeys, hash, nextRoster, randomBytes, rosterRef, signAuth } from "@worldinmotion/protocol";
 import { describe, expect, it } from "vitest";
 import { MeshRelay, type MeshStore } from "../src/index.ts";
-import { Client, dev, Harness, KINDS, makeStore, MESH, publish, RELAY, roster, T0, world } from "./helpers.ts";
+import { Client, dev, Harness, KINDS, makeStore, MESH, publish, RELAY, roster, T0, world, type Dev } from "./helpers.ts";
 
 describe("config", () => {
   const host = { store: makeStore("memory"), now: () => T0, connections: () => [], getState: () => undefined, setState: () => {}, log: () => {} };
@@ -152,6 +152,22 @@ describe.each(KINDS)("handshake (%s store)", (kind) => {
     expect(c.connect({ pin: rosterRef(other) })[0]!["t"]).toBe("ready");
     expect(w.h.store.forks()).toMatchObject([{ kind: "pin", seq: 1, signer: c.d.id, b: rosterRef(other).hash }]);
     expect(w.h.logs.map((l) => l.event)).toContain("fork");
+  });
+
+  it("notes a device's pin mismatch once, and keeps fork evidence under its own limit", () => {
+    const w = world(kind, ["laptop", "server"], { limits: { forksPerMesh: 1 } });
+    const pinTo = (d: Dev, name: string) => {
+      const c = new Client(w.h, d, name);
+      expect(c.connect({ pin: { seq: 1, hash: hash(name) } })[0]!["t"]).toBe("ready");
+    };
+    pinTo(w.members[0]!, "one");
+    pinTo(w.members[0]!, "two");
+    pinTo(w.members[1]!, "three");
+    expect(w.h.store.forks()).toMatchObject([{ kind: "pin", signer: w.members[0]!.id, b: hash("one") }]);
+    expect(w.h.logs.filter((l) => l.event === "fork")).toHaveLength(1);
+    const rival = nextRoster(w.chain[0]!, { add: [dev("z").record] }, w.admin, T0 + 9);
+    expect(w.root.frame({ t: "roster.fork", a: w.chain[1], b: rival })).toEqual([]);
+    expect(w.h.store.forks().map((f) => f.kind)).toEqual(["pin", "evidence"]);
   });
 
   it("authenticates a connection only once", () => {

@@ -94630,6 +94630,14 @@ var LIMITS = {
   rosterPageMax: 64,
   /** Bytes of rosters in one `roster` page. */
   rosterPageBytes: 512 * KiB,
+  /** Fork reports accepted from one session and one device per hour. */
+  forkReportsPerSessionPerHour: 8,
+  forkReportsPerDevicePerHour: 16,
+  /**
+   * Fork rows a relay keeps for one mesh, counted for each kind on its own: pairs of rosters, and
+   * devices whose `auth` pin did not match. The two never take each other's room.
+   */
+  forksPerMesh: 16,
   /** Rooms in one mesh. */
   roomsPerMesh: 64,
   /** Rooms one session may be in. */
@@ -160888,6 +160896,7 @@ var MeshRelay = class {
     this.store.pruneWatches(now);
     this.store.pruneHistory(now - L2.roomHistoryLifetimeMs, HISTORY_SWEEP_BATCH);
     this.store.pruneRooms();
+    this.store.trimForks(L2.forksPerMesh);
     const freed = this.store.pruneChunks(now - L2.blobLifetimeMs);
     if (this.blobUsed !== void 0) this.blobUsed -= freed;
     this.store.pruneBuckets(now - DAY3);
@@ -161027,8 +161036,7 @@ var MeshRelay = class {
     const pinned = this.store.getRoster(f7.pin.seq);
     if (pinned.hash !== f7.pin.hash) {
       const fork = { at: now, seq: f7.pin.seq, kind: "pin", signer: f7.device, a: pinned.hash, b: f7.pin.hash };
-      this.store.addFork(fork);
-      this.host.log("fork", fork);
+      this.recordFork(fork, fork, now);
     }
     const claim3 = this.claim(f7, now);
     if (typeof claim3 === "string") return refuse2(claim3 === "limited" ? "limited" : "unauthorized", claim3);
@@ -161556,8 +161564,11 @@ var MeshRelay = class {
     if (!this.store.insertRoster({ seq: next.seq, hash: h6, json: JSON.stringify(next) })) {
       const held2 = this.store.getRoster(next.seq);
       if (held2.hash === h6) return this.emit(conn, { t: "roster", ...this.page(next.seq) });
-      this.store.addFork({ at: now, seq: next.seq, kind: "evidence", signer: next.by, a: held2.json, b: JSON.stringify(next) });
-      this.host.log("fork", { seq: next.seq, signer: next.by, source: "roster.publish" });
+      this.recordFork(
+        { at: now, seq: next.seq, kind: "evidence", signer: next.by, a: held2.json, b: JSON.stringify(next) },
+        { seq: next.seq, signer: next.by, source: "roster.publish" },
+        now
+      );
       return this.error(conn, "roster_conflict", "a different roster holds that seq", "roster.publish");
     }
     this.cached = next;
@@ -161610,16 +161621,43 @@ var MeshRelay = class {
     this.host.log("revoked", { device, sessions: sessions.length });
   }
   forkEvidence(conn, s3, a5, b6, now) {
+    const L2 = this.limits;
+    const sessionKey = `fork:session:${s3.sid}`;
+    const deviceKey = `fork:device:${s3.device}`;
+    const sessionRate = this.level(sessionKey, L2.forkReportsPerSessionPerHour, L2.forkReportsPerSessionPerHour / HOUR3, now);
+    const deviceRate = this.level(deviceKey, L2.forkReportsPerDevicePerHour, L2.forkReportsPerDevicePerHour / HOUR3, now);
+    if (sessionRate < 1 || deviceRate < 1) return this.error(conn, "limited", "too many fork reports", "roster.fork");
+    this.spend(sessionKey, sessionRate, 1, now);
+    this.spend(deviceKey, deviceRate, 1, now);
     const valid = (r6) => {
-      if (r6.seq === 1) return verifyGenesisRoster(r6).ok;
+      if (r6.seq === 1) return false;
       const prev = this.store.getRoster(r6.seq - 1);
       return prev !== void 0 && verifyNextRoster(JSON.parse(prev.json), r6).ok;
     };
     if (a5.mesh !== this.config.meshId || !detectFork(a5, b6) || !valid(a5) || !valid(b6)) {
       return this.error(conn, "malformed", "not evidence of a fork in this mesh", "roster.fork");
     }
-    this.store.addFork({ at: now, seq: a5.seq, kind: "evidence", signer: s3.device, a: JSON.stringify(a5), b: JSON.stringify(b6) });
-    this.host.log("fork", { seq: a5.seq, signer: s3.device, source: "roster.fork" });
+    this.recordFork(
+      { at: now, seq: a5.seq, kind: "evidence", signer: s3.device, a: JSON.stringify(a5), b: JSON.stringify(b6) },
+      { seq: a5.seq, signer: s3.device, source: "roster.fork" },
+      now
+    );
+  }
+  /**
+   * Keeps a fork and logs it, once each and only while the mesh is under its cap (`MeshStore.addFork`).
+   * One that cannot be kept yet, while an older relay's rows are trimmed, is logged as not stored, as
+   * often as its device may report forks.
+   */
+  recordFork(row2, fields2, now) {
+    const kept = this.store.addFork(row2, this.limits.forksPerMesh);
+    if (kept === true) this.host.log("fork", fields2);
+    if (kept !== void 0) return;
+    const cap = this.limits.forkReportsPerDevicePerHour;
+    const key3 = `fork:unstored:${row2.signer}`;
+    const left = this.level(key3, cap, cap / HOUR3, now);
+    if (left < 1) return;
+    this.spend(key3, left, 1, now);
+    this.host.log("fork", { ...fields2, stored: false });
   }
   // ---- rooms ----
   roomJoin(conn, s3, room, now) {
@@ -162221,6 +162259,9 @@ function healthz(problem2) {
   return problem2 === void 0 ? { status: 200, body: { ok: true } } : { status: 503, body: { ok: false, error: problem2 } };
 }
 
+// ../relay-core/src/store.ts
+var FORK_SWEEP_BATCH = 1e3;
+
 // ../relay-core/src/rdv.ts
 var HOUR4 = 36e5;
 var Rendezvous = class {
@@ -162385,8 +162426,20 @@ var MIGRATIONS = [
         last INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mesh, device, name, role, peer))`,
       `CREATE INDEX expiry_notices_age ON expiry_notices (mesh, at)`
     ]
+  },
+  // Finds one mesh's fork rows, which every sweep counts (SPEC section 4). Only an index, so its
+  // reader stays 1: an older relay reads and writes the table as it did.
+  {
+    reader: 1,
+    sql: [`CREATE INDEX forks_mesh_kind ON forks (mesh, kind)`]
   }
 ];
+var OLD_FORKS = {
+  evidence: `WITH old AS (SELECT rowid AS r, seq, a, b FROM forks WHERE mesh = ?1 AND kind = ?2 ORDER BY rowid LIMIT ?3),
+    firsts AS (SELECT MIN(r) AS r FROM old WHERE seq > 1 GROUP BY seq, MIN(a, b), MAX(a, b))`,
+  pin: `WITH old AS (SELECT rowid AS r, signer FROM forks WHERE mesh = ?1 AND kind = ?2 ORDER BY rowid LIMIT ?3),
+    firsts AS (SELECT MIN(r) AS r FROM old GROUP BY signer)`
+};
 var SCHEMA_VERSION = MIGRATIONS.length;
 function migrate(db2) {
   const meta3 = "INSERT INTO wim_meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v";
@@ -162544,8 +162597,29 @@ var SqlStore = class {
   rosterCountAt(seq2) {
     return this.count("SELECT COUNT(*) AS n FROM rosters WHERE mesh = ? AND seq = ?", seq2);
   }
-  addFork(row2) {
+  /** How many fork rows of a kind are kept, counted up to `most`: a look at the index alone. */
+  heldForks(kind, most) {
+    return this.count("SELECT COUNT(*) AS n FROM (SELECT 1 FROM forks WHERE mesh = ? AND kind = ? LIMIT ?)", kind, most);
+  }
+  addFork(row2, limit2) {
+    const window2 = limit2 + FORK_SWEEP_BATCH;
+    if (this.heldForks(row2.kind, window2 + 1) > window2) return void 0;
+    const alike = row2.kind === "evidence" ? this.one("SELECT 1 FROM forks WHERE mesh = ?1 AND kind = ?2 AND seq = ?3 AND ((a = ?4 AND b = ?5) OR (a = ?5 AND b = ?4)) LIMIT 1", row2.kind, row2.seq, row2.a, row2.b) : this.one("SELECT 1 FROM forks WHERE mesh = ? AND kind = ? AND signer = ? LIMIT 1", row2.kind, row2.signer);
+    if (alike !== void 0 || this.count(`${OLD_FORKS[row2.kind]} SELECT COUNT(*) AS n FROM firsts`, row2.kind, window2) >= limit2) return false;
     this.run("INSERT INTO forks (mesh, at, seq, kind, signer, a, b) VALUES (?, ?, ?, ?, ?, ?, ?)", row2.at, row2.seq, row2.kind, row2.signer, row2.a, row2.b);
+    return true;
+  }
+  trimForks(limit2) {
+    for (const kind of ["evidence", "pin"]) {
+      if (this.heldForks(kind, limit2 + 1) <= limit2) continue;
+      return this.run(
+        `${OLD_FORKS[kind]} DELETE FROM forks WHERE rowid IN (SELECT r FROM old WHERE r NOT IN (SELECT r FROM firsts ORDER BY r LIMIT ?4) ORDER BY r LIMIT ?5)`,
+        kind,
+        limit2 + FORK_SWEEP_BATCH,
+        limit2,
+        FORK_SWEEP_BATCH
+      );
+    }
   }
   forks() {
     return this.all("SELECT at, seq, kind, signer, a, b FROM forks WHERE mesh = ? ORDER BY rowid").map((r6) => ({

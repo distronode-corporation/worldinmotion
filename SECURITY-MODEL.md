@@ -711,7 +711,12 @@ roster.
   rosters under a local lock, so its own sessions cannot race. A client that sees two different
   valid rosters for one seq, whether from the relay, from a message's roster reference, or from the
   relay comparing its `auth` pin, treats the mesh as forked: it stops accepting roster changes and
-  items from devices added after the fork point, and alerts its person.
+  items from devices added after the fork point, and alerts its person. The relay keeps a record of a
+  fork for its operator, once per pair of rosters, only for rosters that follow one it holds, and up
+  to a limit for each mesh (`forksPerMesh`). A device whose pin does not match is recorded once, under
+  a limit of its own. While more than about 1,000 records from an older relay are left to trim, a new
+  fork is only logged, as often as a device may report forks; one past that limit is neither stored nor
+  logged. Clients do not depend on these records: each one checks the chain itself.
 - **Revoked admin keys.** A revoked admin's past signatures stay valid for history, which is
   correct. A stolen revoked admin key can still sign a branch from a roster in which it was admin;
   only clients that have not yet seen the revocation could accept it, and they meet the real chain,
