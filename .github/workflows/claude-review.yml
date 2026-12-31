@@ -32,7 +32,8 @@ on:
 permissions: {}
 
 # A newer push makes the running review out of date. A re-run has a group of its own, so
-# re-running an old review never cancels the current one.
+# re-running an old review never cancels the current one. GitHub can start two pushes made
+# seconds apart in the wrong order, which cancels the newer one: re-run that one then.
 concurrency:
   group: claude-review-${{ github.event.pull_request.number }}-${{ github.run_attempt == 1 && 'push' || github.run_id }}
   cancel-in-progress: true
@@ -114,7 +115,7 @@ jobs:
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR/comments?per_page=100" |
             jq -r '[.[][] | select(.user.login == "github-actions[bot]")]
               | "count=\(map(select(.original_commit_id == env.HEAD_SHA)) | length)",
-                "list=\(.[-40:] | reverse | map("\(.path[0:160]):\(.line // .original_line): \(.body | split("\n")[0][0:300])") | tojson)"' \
+                "list=\(.[-40:] | reverse | map("\(.path[0:160]):\(.line // .original_line // "?"): \(.body[0:300])") | tojson)"' \
             >> "$GITHUB_OUTPUT"
 
       # Ubuntu 24.04 keeps bubblewrap from making a namespace until the setting is changed.
