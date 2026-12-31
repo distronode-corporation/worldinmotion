@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { promises as fs, type PathLike } from "node:fs";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
-import { ulid } from "@worldinmotion/protocol";
+import { b64u, ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession } from "../src/client.ts";
 import { relayHost, runEvents, stableJson, TURN_MARKS_MAX } from "../src/events.ts";
@@ -17,7 +17,7 @@ import { saveCiRules, type CiRule } from "../src/cirules.ts";
 import type { HeldItem } from "../src/held.ts";
 import { processIo, type Proc } from "../src/io.ts";
 import { readPauses } from "../src/pauses.ts";
-import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice, breakerOf, OFFLINE } from "./helpers.ts";
+import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice, breakerOf, framedText, OFFLINE } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -576,6 +576,13 @@ describe("wim events --json", () => {
 });
 
 describe("wim watch", () => {
+  /**
+   * The text of each message among printed lines, from its own place: inside the frame of one that
+   * waited, or at the end of the line of one that came live. A line also holds random ids, which
+   * can hold any short word.
+   */
+  const textsOf = (lines: string[]): string[] => lines.flatMap((l) => framedText(l) ?? /^\S+ <- \S+ msg: (.*)$/.exec(l)?.[1] ?? []);
+
   it.each([["EPIPE", 0], ["ENOSPC", 1]])("ends once its output refuses a line (%s, exit %i), and the message stays unread", async (code, exit) => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
@@ -638,7 +645,7 @@ describe("wim watch", () => {
       await until(() => t.out.some((l) => l.startsWith("Watching as")), 5000);
       t.stop.abort();
       expect(await running).toBe(0);
-      return t.out.flatMap((l) => /\bm\d\b/.exec(l) ?? []);
+      return textsOf(t.out);
     };
     return { a, slow, shown, devices, mesh, relay };
   }
@@ -647,14 +654,14 @@ describe("wim watch", () => {
     const { a, slow, shown } = await waiting();
     const { asked, running } = slow();
     await until(() => asked.length === 1, 5000);
-    expect(asked[0]!.line).toContain("m1");
+    expect(framedText(asked[0]!.line)).toBe("m1");
     // Arrives while m1 is still being written: it may not pass m2 and m3.
     await a.send("reader@two", "m4");
     await sleep(100);
     expect(asked).toHaveLength(1);
     asked[0]!.take(true);
     await until(() => asked.length === 2, 5000);
-    expect(asked[1]!.line).toContain("m2");
+    expect(framedText(asked[1]!.line)).toBe("m2");
     asked[1]!.take(false);
     expect(await running).toBe(0);
     expect(asked).toHaveLength(2);
@@ -723,11 +730,11 @@ describe("wim watch", () => {
     const running = run(t, "watch", "--as", "reader");
     await until(() => t.out.some((l) => l.startsWith("Watching as")), 5000);
     await a.send("reader@two", "m5");
-    await until(() => t.out.some((l) => /\bm5\b/.test(l)), 5000);
+    await until(() => textsOf(t.out).includes("m5"), 5000);
     t.stop.abort();
     expect(await running).toBe(0);
     reading.mockRestore();
-    expect(t.out.flatMap((l) => /\bm\d\b/.exec(l) ?? [])).toEqual(["m1", "m2", "m3", "m4", "m5"]);
+    expect(textsOf(t.out)).toEqual(["m1", "m2", "m3", "m4", "m5"]);
     expect(await shown()).toEqual([]);
   }, 30_000);
 
@@ -738,7 +745,7 @@ describe("wim watch", () => {
     const running = run(t, "watch", "--as", "reader");
     await until(() => t.out.some((l) => l.startsWith("Watching as")), 5000);
     await a.send("reader@two", "m5", { relayed: true });
-    await until(() => t.out.some((l) => /\bm5\b/.test(l)), 5000);
+    await until(() => textsOf(t.out).includes("m5"), 5000);
     // The pass that keeps a relayed item nobody has read in its box.
     await sleep(300);
     t.stop.abort();
@@ -752,6 +759,25 @@ describe("wim watch", () => {
     t.stop.abort();
     expect(await run(t, "watch", "--as", "reader")).toBe(0);
     expect(t.out).toEqual([]);
+    expect(await shown()).toEqual(["m1", "m2", "m3"]);
+  }, 30_000);
+
+  it("tells the messages apart when a random id in each line holds the text of one of them (#471)", async () => {
+    // The 12 random bytes of a frame's boundary, which every line carries before its text.
+    const boundary = "AAAAA-m2-AAAAAAA";
+    const real = crypto.getRandomValues.bind(crypto);
+    const random = vi.spyOn(crypto, "getRandomValues").mockImplementation(((into: Uint8Array<ArrayBuffer>) => {
+      if (into.length !== 12) return real(into);
+      into.set(b64u.decode(boundary));
+      return into;
+    }) as typeof crypto.getRandomValues);
+    cleanup.push(async () => random.mockRestore());
+    const { slow, shown } = await waiting();
+    const { t, asked, running } = slow();
+    await until(() => asked.length === 1, 5000);
+    expect(asked[0]!.line).toContain(`<<<wim-message ${boundary}>>>`);
+    t.stop.abort();
+    expect(await running).toBe(0);
     expect(await shown()).toEqual(["m1", "m2", "m3"]);
   }, 30_000);
 
