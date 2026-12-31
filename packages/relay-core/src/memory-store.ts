@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { FORK_SWEEP_BATCH } from "./store.ts";
 import type {
   BucketRow,
   ChunkRow,
@@ -33,10 +34,15 @@ const pair = (a: string, b: string | number): string => `${a} ${b}`;
 // allows, so the expiry key is JSON, which no two different tuples share.
 const expiryKey = (device: string, name: string, role: string, peer: string): string => JSON.stringify([device, name, role, peer]);
 
+/** What makes two fork rows of a kind alike (`MeshStore.addFork`). */
+const forkKey = (row: ForkRow): string => (row.kind === "pin" ? row.signer : `${row.seq} ${[row.a, row.b].sort().join(" ")}`);
+/** Evidence at seq 1 proves no fork in this mesh, so what an older relay kept of it counts for nothing. */
+const countsAsFork = (row: ForkRow): boolean => row.kind === "pin" || row.seq > 1;
+
 /** An in-memory `MeshStore` for tests and for embedding a relay that needs no durability. */
 export class MemoryStore implements MeshStore {
   private readonly rosters = new Map<number, RosterRow>();
-  private readonly forkRows: ForkRow[] = [];
+  private forkRows: ForkRow[] = [];
   private readonly invites = new Map<string, InviteRow>();
   private readonly joinRows = new Map<string, JoinRow>();
   private readonly sessionRows = new Map<string, SessionRow>();
@@ -81,8 +87,24 @@ export class MemoryStore implements MeshStore {
     return true;
   }
 
-  addFork(row: ForkRow): void {
+  addFork(row: ForkRow, limit: number): boolean | undefined {
+    const rows = this.forkRows.filter((r) => r.kind === row.kind);
+    if (rows.length > limit + FORK_SWEEP_BATCH) return undefined;
+    if (rows.some((r) => forkKey(r) === forkKey(row)) || rows.filter(countsAsFork).length >= limit) return false;
     this.forkRows.push(copy(row));
+    return true;
+  }
+
+  trimForks(limit: number): void {
+    // Nothing here is from an older relay, so no two rows are alike.
+    for (const kind of ["evidence", "pin"] as const) {
+      const rows = this.forkRows.filter((r) => r.kind === kind);
+      if (rows.length <= limit) continue;
+      const kept = new Set(rows.filter(countsAsFork).slice(0, limit));
+      const surplus = new Set(rows.filter((r) => !kept.has(r)).slice(0, FORK_SWEEP_BATCH));
+      this.forkRows = this.forkRows.filter((r) => !surplus.has(r));
+      return;
+    }
   }
 
   forks(): ForkRow[] {

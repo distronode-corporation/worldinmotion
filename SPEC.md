@@ -4,6 +4,13 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 4 says which fork evidence a relay takes: two rosters that each
+follow one it holds, so none at seq 1. A relay's records cover those forks and `auth` pins that do not
+match, not every fork a client can see, and each client checks the chain itself. A relay may also limit
+how often a session or device reports, and how many reports it keeps for a mesh. No frame,
+kind or field changes. A client sends evidence as a courtesy and waits for no answer, so every existing
+client stays compatible, and a relay that takes more stays valid. This is a `wim/1` change.
+
 Version note, unreleased: section 8 states the order in which a relay answers the frames of one
 connection: the order they came, except `pong` and the answer to a `lease.acquire` that waits. The
 `lease` frame a `lease.watch` asked for comes when the key next frees. It also says how a client gets
@@ -303,6 +310,12 @@ cannot tell, and nothing in this document changed when the reference client adde
 - A client that sees two different valid rosters with the same mesh and seq MUST treat the mesh as
   forked: it stops accepting rosters, and messages from devices added after the fork point, and
   alerts its person. It SHOULD send both rosters to the relay as evidence (`roster.fork { a, b }`).
+- A relay SHOULD take evidence only when both rosters verify against the roster it holds at the seq
+  before, and answers `malformed` otherwise. So it takes none at seq 1, which follows no roster; it
+  notes a different genesis only when a device's `auth` pin names it. It MAY keep a limited number
+  of reports for a mesh, one per pair of rosters and one pin mismatch per device, and answer
+  `limited` to a session or device that reports too often. A client needs no answer to evidence: it
+  has already stopped accepting rosters and alerted its person.
 - An admin device MUST serialise roster signing across its sessions, so only one writer signs at a
   time (for example with a lock file next to its key file).
 

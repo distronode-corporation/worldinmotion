@@ -37,7 +37,7 @@ import {
   type RunResult,
   type ToolTrust,
 } from "../src/autostart.ts";
-import { scratch } from "./helpers.ts";
+import { POSIX, scratch, until } from "./helpers.ts";
 
 type Call = { cmd: string; args: readonly string[]; input: string | undefined };
 
@@ -93,6 +93,55 @@ describe("runProgram's time limit and abort", () => {
     // One that ends by itself first is not stopped, and the signal is let go.
     const r = await runProgram(process.execPath, ["-e", "0"], "", { timeoutMs: 60_000, signal: new AbortController().signal });
     expect(r).toEqual({ code: 0, stdout: "", stderr: "" });
+  });
+
+  const gone = (pid: number): boolean => {
+    try {
+      return !process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+  };
+  /** Runs a script that writes a process id to `file` once it is set up, and ends it then. */
+  async function ended(script: string, killMs?: number) {
+    const file = join(await scratch("stubborn"), "pid");
+    const abort = new AbortController();
+    const result = runProgram(process.execPath, ["-e", script, file], "", { signal: abort.signal, ...(killMs === undefined ? {} : { killMs }) });
+    const pid = async (): Promise<number> => Number(await fs.readFile(file, "utf8").catch(() => ""));
+    await until(async () => (await pid()) > 0, 15_000, "the program is set up");
+    abort.abort();
+    return { result, pid: await pid() };
+  }
+  const WRITE = "const w=(p)=>{const fs=require('fs');fs.writeFileSync(process.argv[1]+'.t',String(p));fs.renameSync(process.argv[1]+'.t',process.argv[1])};";
+
+  it.runIf(POSIX)("kills one that does not go when asked, with killMs", async () => {
+    const { result, pid } = await ended(`${WRITE}process.on('SIGTERM',()=>{});process.stdout.write('ready',()=>w(process.pid));setInterval(()=>{},1000)`, 200);
+    expect(await result).toEqual({ code: null, stdout: "ready", stderr: "", stopped: true });
+    await until(() => gone(pid), 5000, "the program is gone");
+  });
+
+  // A program that ends when asked, but whose child keeps its output open. Detached: on Windows a
+  // Node program's other children end with it.
+  const PARENT = `${WRITE}const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:'inherit',detached:true,windowsHide:true});w(c.pid);setInterval(()=>{},1000)`;
+
+  it("does not wait for what it started, with killMs", async () => {
+    const { result, pid } = await ended(PARENT, 200);
+    try {
+      expect(await result).toEqual({ code: null, stdout: "", stderr: "", stopped: true });
+      expect(gone(pid)).toBe(false);
+    } finally {
+      process.kill(pid, "SIGKILL");
+    }
+  });
+
+  it.runIf(POSIX)("waits for it without killMs, as before", async () => {
+    const { result, pid } = await ended(PARENT);
+    let answered = false;
+    void result.then(() => (answered = true));
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(answered).toBe(false);
+    process.kill(pid, "SIGKILL");
+    expect(await result).toMatchObject({ stopped: true });
   });
 });
 

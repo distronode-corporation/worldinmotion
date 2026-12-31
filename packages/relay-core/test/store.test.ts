@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { dropMesh, meshCount, migrate, SCHEMA_VERSION, SqlStore, type ExpiryRow, type IdleRow, type SessionRow } from "../src/index.ts";
 import { positional } from "../src/sql-store.ts";
+import { FORK_SWEEP_BATCH } from "../src/store.ts";
 import { KINDS, makeStore, MESH, sqlDb } from "./helpers.ts";
 
 const session = (sid: string, device = "dev"): SessionRow => ({
@@ -25,6 +26,55 @@ const session = (sid: string, device = "dev"): SessionRow => ({
 });
 
 describe.each(KINDS)("store contract (%s)", (kind) => {
+  it("keeps a pair of rosters once, in either order and from any reporter", () => {
+    const s = makeStore(kind);
+    const evidence = { at: 1, seq: 2, kind: "evidence" as const, signer: "one", a: "a", b: "b" };
+    expect(s.addFork(evidence, 9)).toBe(true);
+    expect(s.addFork({ ...evidence, at: 2, signer: "two", a: "b", b: "a" }, 9)).toBe(false);
+    expect(s.addFork({ ...evidence, seq: 3 }, 9)).toBe(true);
+    expect(s.addFork({ ...evidence, a: "0" }, 9)).toBe(true);
+    expect(s.addFork({ ...evidence, b: "c" }, 9)).toBe(true);
+    expect(s.forks()).toHaveLength(4);
+    // At seq 1 too, which counts for nothing.
+    expect([s.addFork({ ...evidence, seq: 1 }, 9), s.addFork({ ...evidence, seq: 1 }, 9)]).toEqual([true, false]);
+  });
+
+  it("keeps one pin mismatch per device, its first", () => {
+    const s = makeStore(kind);
+    const pin = { at: 1, seq: 1, kind: "pin" as const, signer: "one", a: "h1", b: "h2" };
+    expect(s.addFork(pin, 9)).toBe(true);
+    expect(s.addFork({ ...pin, at: 2, seq: 2, a: "h3", b: "h4" }, 9)).toBe(false);
+    expect(s.addFork({ ...pin, signer: "two" }, 9)).toBe(true);
+    expect(s.forks()).toEqual([pin, { ...pin, signer: "two" }]);
+  });
+
+  it("caps each kind of fork row on its own", () => {
+    const s = makeStore(kind);
+    const pin = { at: 1, seq: 1, kind: "pin" as const, signer: "one", a: "h1", b: "h2" };
+    const evidence = { at: 2, seq: 2, kind: "evidence" as const, signer: "one", a: "a", b: "b" };
+    expect(s.addFork(pin, 1)).toBe(true);
+    expect(s.addFork({ ...pin, signer: "two" }, 1)).toBe(false);
+    expect(s.addFork(evidence, 1)).toBe(true);
+    expect(s.addFork({ ...evidence, seq: 3 }, 1)).toBe(false);
+    expect(s.forks()).toEqual([pin, evidence]);
+  });
+
+  it("trims one kind a sweep to its oldest rows, evidence at seq 1 aside, and only past the limit", () => {
+    const s = makeStore(kind);
+    const pin = { at: 1, seq: 1, kind: "pin" as const, signer: "one", a: "h1", b: "h2" };
+    const pin2 = { ...pin, signer: "two" };
+    const evidence = { at: 2, seq: 2, kind: "evidence" as const, signer: "one", a: "a", b: "b" };
+    for (const row of [{ ...evidence, seq: 1 }, pin, pin2, evidence, { ...evidence, seq: 3 }]) expect(s.addFork(row, 9)).toBe(true);
+    s.trimForks(3);
+    expect(s.forks()).toHaveLength(5);
+    s.trimForks(1);
+    expect(s.forks()).toEqual([pin, pin2, evidence]);
+    s.trimForks(1);
+    expect(s.forks()).toEqual([pin, evidence]);
+    s.trimForks(1);
+    expect(s.forks()).toEqual([pin, evidence]);
+  });
+
   it("deletes a session with everything keyed by it, and nothing else", () => {
     const s = makeStore(kind);
     s.putSession(session("A"));
@@ -267,6 +317,118 @@ describe.each(KINDS)("store contract (%s)", (kind) => {
   });
 });
 
+describe("fork rows an older relay kept", () => {
+  /** A database whose fork rows were written straight into the table, as a relay without a limit did. */
+  function oldForks() {
+    const db = sqlDb(new DatabaseSync(":memory:"));
+    migrate(db);
+    let at = 0;
+    const put = (mesh: string, seq: number, kind: string, signer: string, a: string, b: string) =>
+      db.exec("INSERT INTO forks (mesh, at, seq, kind, signer, a, b) VALUES (?, ?, ?, ?, ?, ?, ?)", mesh, ++at, seq, kind, signer, a, b);
+    const s = new SqlStore(db, MESH);
+    return {
+      db,
+      s,
+      evidence: (a: string, b: string, times = 1, seq = 2) => {
+        for (let i = 0; i < times; i++) put(MESH, seq, "evidence", `dev${i % 7}`, a, b);
+      },
+      pin: (signer: string, b: string, mesh = MESH) => put(mesh, 1, "pin", signer, "h", b),
+      pairs: () => s.forks().map((f) => f.a + f.b),
+    };
+  }
+  const report = (a: string, b: string) => ({ at: 9, seq: 2, kind: "evidence" as const, signer: "me", a, b });
+
+  it("removes repeats before the limit applies, a bounded number a sweep", () => {
+    const { s, evidence, pairs } = oldForks();
+    evidence("a", "b", 800);
+    evidence("b", "a", 700);
+    evidence("x", "y", 40, 1);
+    evidence("c", "d");
+    evidence("e", "f", 3);
+    s.trimForks(16);
+    expect(pairs()).toHaveLength(1544 - FORK_SWEEP_BATCH);
+    expect(new Set(pairs())).toEqual(new Set(["ab", "ba", "xy", "cd", "ef"]));
+    s.trimForks(16);
+    expect(pairs()).toEqual(["ab", "cd", "ef"]);
+    expect(s.forks()[0]).toMatchObject({ at: 1 });
+    s.trimForks(16);
+    expect(pairs()).toEqual(["ab", "cd", "ef"]);
+  });
+
+  it("keeps the oldest different pairs up to the limit, wherever the repeats are", () => {
+    const { s, evidence, pairs } = oldForks();
+    for (let i = 0; i < 20; i++) {
+      evidence("a", "b", 60);
+      evidence("p", String(i));
+    }
+    for (let i = 0; i < 3; i++) s.trimForks(16);
+    expect(pairs()).toEqual(["ab", ...Array.from({ length: 15 }, (_, i) => `p${i}`)]);
+  });
+
+  it.each([16, 16 + FORK_SWEEP_BATCH])("takes a new pair while %i repeats of another fill the places, and no known one", (repeats) => {
+    const { s, evidence, pairs } = oldForks();
+    evidence("a", "b", repeats);
+    expect(s.addFork(report("a", "b"), 16)).toBe(false);
+    expect(s.addFork(report("b", "a"), 16)).toBe(false);
+    expect(s.addFork(report("c", "d"), 16)).toBe(true);
+    for (let i = 0; i < 2; i++) s.trimForks(16);
+    expect(pairs()).toEqual(["ab", "cd"]);
+  });
+
+  it("stores nothing while more rows are left than one sweep looks at, and does again after the sweeps", () => {
+    const { db, s, evidence, pairs } = oldForks();
+    evidence("a", "b", 3500);
+    for (let sweeps = 0; sweeps < 3; sweeps++) {
+      expect(s.addFork(report("c", "d"), 16)).toBeUndefined();
+      expect(pairs()).toHaveLength(3500 - sweeps * FORK_SWEEP_BATCH);
+      s.trimForks(16);
+    }
+    // The other kind, and another mesh, are not held up by it.
+    evidence("a", "b", 600);
+    expect(s.addFork(report("c", "d"), 16)).toBeUndefined();
+    expect(s.addFork({ ...report("h", "x"), kind: "pin" }, 16)).toBe(true);
+    expect(new SqlStore(db, "other").addFork(report("c", "d"), 16)).toBe(true);
+    for (let i = 0; i < 2; i++) s.trimForks(16);
+    expect(s.addFork(report("c", "d"), 16)).toBe(true);
+    expect(pairs()).toEqual(["ab", "hx", "cd"]);
+  });
+
+  it("does not take a pair for a new one before all the different ones were counted", () => {
+    const { s, evidence, pairs } = oldForks();
+    evidence("a", "b", 16 + FORK_SWEEP_BATCH);
+    for (let i = 0; i < 15; i++) evidence("p", String(i));
+    expect(s.addFork(report("c", "d"), 16)).toBeUndefined();
+    for (let i = 0; i < 2; i++) s.trimForks(16);
+    expect(s.addFork(report("c", "d"), 16)).toBe(false);
+    expect(pairs()).toEqual(["ab", ...Array.from({ length: 15 }, (_, i) => `p${i}`)]);
+  });
+
+  it("takes no new pair once the limit of different ones is there", () => {
+    const { s, evidence } = oldForks();
+    evidence("a", "b", 5);
+    evidence("c", "d", 5);
+    expect(s.addFork(report("e", "f"), 2)).toBe(false);
+    expect(s.addFork(report("e", "f"), 3)).toBe(true);
+  });
+
+  it("trims a device's later pin rows, in that mesh only", () => {
+    const { db, s, pin } = oldForks();
+    for (const mesh of ["other", MESH]) for (const b of ["x", "y"]) pin("one", b, mesh);
+    pin("two", "x");
+    pin("three", "x");
+    s.trimForks(2);
+    expect(s.forks().map((f) => [f.signer, f.b])).toEqual([["one", "x"], ["two", "x"]]);
+    expect(new SqlStore(db, "other").forks()).toHaveLength(2);
+  });
+
+  it("finds them through an index that a relay from before it can live with", () => {
+    const { db } = oldForks();
+    const plan = db.all("EXPLAIN QUERY PLAN SELECT 1 FROM forks WHERE mesh = ? AND kind = ? LIMIT ?", MESH, "pin", 17);
+    expect(plan.map((r) => r["detail"])).toEqual([expect.stringContaining("COVERING INDEX forks_mesh_kind")]);
+    expect(db.one("SELECT v FROM wim_meta WHERE k = 'reader'")!["v"]).toBe(1);
+  });
+});
+
 describe("sql schema", () => {
   it("migrates once, keeps meshes apart, and refuses a newer schema", () => {
     const raw = new DatabaseSync(":memory:");
@@ -307,12 +469,28 @@ describe("sql schema", () => {
     expect(st.queue("A", 0)).toHaveLength(1);
   });
 
+  it("adds the fork index to a database the last release wrote, keeping its rows", () => {
+    const raw = new DatabaseSync(":memory:");
+    const db = sqlDb(raw);
+    migrate(db);
+    db.exec("DROP INDEX forks_mesh_kind");
+    raw.prepare("UPDATE wim_meta SET v = 5 WHERE k = 'schema'").run();
+    const row = { at: 1, seq: 2, kind: "evidence" as const, signer: "d", a: "a", b: "b" };
+    db.exec("INSERT INTO forks (mesh, at, seq, kind, signer, a, b) VALUES (?, 1, 2, 'evidence', 'd', 'a', 'b')", MESH);
+    migrate(db);
+    expect(db.one("SELECT v FROM wim_meta WHERE k = 'schema'")!["v"]).toBe(SCHEMA_VERSION);
+    expect(db.one("SELECT v FROM wim_meta WHERE k = 'reader'")!["v"]).toBe(1);
+    expect(db.one("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'forks_mesh_kind'")).toBeDefined();
+    expect(new SqlStore(db, MESH).forks()).toEqual([row]);
+  });
+
   it("adds the expiry notices table to a database an older relay wrote, and an older relay runs on it", () => {
     const raw = new DatabaseSync(":memory:");
     const db = sqlDb(raw);
     migrate(db);
     // A database as schema 4 left it.
     db.exec("DROP TABLE expiry_notices");
+    db.exec("DROP INDEX forks_mesh_kind");
     raw.prepare("UPDATE wim_meta SET v = 4 WHERE k = 'schema'").run();
     migrate(db);
     expect(db.one("SELECT v FROM wim_meta WHERE k = 'schema'")!["v"]).toBe(SCHEMA_VERSION);
@@ -328,6 +506,7 @@ describe("sql schema", () => {
     // A database as schema 3 left it: a message from a session that relay already forgot.
     db.exec("DROP TABLE expiry_notices");
     db.exec("DROP TABLE retired_sids");
+    db.exec("DROP INDEX forks_mesh_kind");
     raw.prepare("UPDATE wim_meta SET v = 3 WHERE k = 'schema'").run();
     db.exec("INSERT INTO messages (mesh, id, sender, at) VALUES (?, 'm', 'A', 1)", MESH);
     migrate(db);
@@ -353,6 +532,7 @@ describe("sql schema", () => {
     db.exec("ALTER TABLE idle DROP COLUMN fired");
     db.exec("DROP TABLE expiry_notices");
     db.exec("DROP TABLE retired_sids");
+    db.exec("DROP INDEX forks_mesh_kind");
     raw.prepare("UPDATE wim_meta SET v = 2 WHERE k = 'schema'").run();
     db.exec("INSERT INTO idle (mesh, sub, target, exp) VALUES (?, 'A', 'B', 9)", MESH);
     migrate(db);

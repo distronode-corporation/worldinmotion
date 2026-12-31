@@ -44,7 +44,7 @@ $WIM_HOME/
                                that the relay told this device's sessions of, as sender and as
                                recipient (SPEC section 7), which `wim status` shows; counts only,
                                no address or id, added to under `relay-expired.lock`
-  codex-panel-wake.off         the kill switch for `wim codex panel-wake`: while this file exists, no
+  codex-panel-wake.off         the kill switch for `wim codex panel-wake` and `desktop-wake`: while this file exists, no
                                panel wake starts (an empty file; the person creates and removes it).
                                The waker looks at the start of each check, after the session
                                drains, and last just before it asks Codex for the turn; a file
@@ -65,6 +65,8 @@ $WIM_HOME/
     invites/<inviteId>.json 0600  issued invites: secret, exp, auto-accept flag, `own` (the person
                                said the new device is theirs: its admit sets `deliver`; never with
                                auto-accept, never in the code), used
+    codex-desktop-wake-<name>.lock  the process id of the `wim codex desktop-wake` that runs for the session
+                               <name>: only one does, and a lock whose process is gone is taken over
     seen.json                  dedupe ids with expiry (H3), per device, shared by sessions (locked writes),
                                keyed by id and receiving session id, never the relay-assigned address
     seq.json                   SeqTracker state (M3), per receiving session id
@@ -104,21 +106,30 @@ $WIM_HOME/
                                "busy-mesh" before a wake, and "idle <n>" when the turn it started
                                completes (a turn that may still run keeps "busy-mesh"), or what
                                it read before when a wake is given back (over a busy one, a new
-                               "idle <n>"); or by
+                               "idle <n>"); or by `wim codex desktop-wake`: "busy-mesh" before a wake,
+                               and "idle <n>" at a check at least 30 minutes after it first saw the
+                               announced mail read; or by
                                `wim events` for a local UI (`mesh-turn`):
                                "busy-mesh" before the UI starts a turn, and what it read before
                                when that turn could not be started
                                (`mesh-turn-release`), only while the file still is that very write
       hook-announced.json      the newest item each wake announced, per agent session (`wim hook`,
-                               `wim run` and `wim codex panel-wake`), so an unread item is not
-                               announced twice; locked writes, an entry unused for 7 days lapses.
-                               When a panel wake's turn never starts (Codex refuses the resume or
-                               the turn, or the waker stops first), its entry is given back: put
+                               `wim run`, `wim codex panel-wake`, and `wim codex desktop-wake` for each
+                               chat), so an unread item is not
+                               announced twice; locked writes, an entry unused for 7 days lapses,
+                               and only the 64 newest are kept.
+                               When a wake of the last two never starts (Codex refuses the resume or
+                               the turn or the notice, or the waker stops first), its entry is given back: put
                                back as it was before that wake, or removed when there was none,
                                unless a later announcement already replaced it
-      codex-panel-wakes.json   the times of the panel wakes started in the last hour (`wim codex
-                               panel-wake`, at most 12), locked writes; a wake whose turn never
-                               starts is taken out again
+      codex-desktop-wake.json  the last notice `wim codex desktop-wake` queued: its chat, the newest item
+                               it announced, when, whether the wake link was opened after it, and when
+                               the chat was first seen to have read what it announced. One
+                               whose link was not opened gets it at the next check, and no second notice.
+                               `codex-desktop-wake.json.lock` is held while one is made
+      codex-panel-wakes.json   the times of the wakes started in the last hour (`wim codex panel-wake`
+                               and `desktop-wake`, at most 12 together), locked writes; a wake whose
+                               turn or notice never starts is taken out again
       held/                    messages held for the person's approval (and approve/refuse marks)
       dismiss/                 dismiss marks for relayed items
       files/                   received files (safe names)

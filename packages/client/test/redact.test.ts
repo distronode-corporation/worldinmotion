@@ -11,6 +11,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BREAKER_REFUSED, REDACTED_FILE, REDACTED_TEXT, type Inbound, type MeshSession } from "../src/client.ts";
+import { whileBusy } from "../src/fsx.ts";
 import { HeldBox } from "../src/held.ts";
 import { History } from "../src/history.ts";
 import { MeshFiles, type BreakerLimits } from "../src/mesh.ts";
@@ -37,7 +38,8 @@ async function filesHolding(dir: string, needle: string): Promise<string[]> {
       const p = join(d, e.name);
       if (e.isDirectory()) await walk(p);
       // A file renamed away between the listing and the read (an atomic write's temporary) holds nothing.
-      else if (e.isFile() && (await fs.readFile(p).catch((err: NodeJS.ErrnoException) => (err.code === "ENOENT" ? Buffer.alloc(0) : Promise.reject(err)))).includes(needle)) hits.push(p);
+      // One that Windows is still deleting (a lock just released) refuses the read until it is gone.
+      else if (e.isFile() && (await whileBusy(() => fs.readFile(p), process.platform).catch((err: NodeJS.ErrnoException) => (err.code === "ENOENT" ? Buffer.alloc(0) : Promise.reject(err)))).includes(needle)) hits.push(p);
     }
   };
   await walk(dir);
