@@ -10,7 +10,7 @@ import { revokeDevice } from "../src/admin.ts";
 import { closestAddress } from "../src/cli.ts";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { ForgottenList } from "../src/forgotten.ts";
-import { fsOps } from "../src/fsx.ts";
+import { fsOps, writeAtomic } from "../src/fsx.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { listSessions } from "../src/session.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until } from "./helpers.ts";
@@ -112,7 +112,8 @@ describe("one-off sends", () => {
     const request = (await requests())[0]!;
     await fs.rm(join(w.files.controlDir, request));
     const answer = { ok: true, id: ulid(), results: [{ to: "cli@two", status: "queued" }], live: ["proj@two"] };
-    await fs.writeFile(join(w.files.controlDir, request.replace(/\.json$/, ".done.json")), JSON.stringify(answer));
+    // Renamed into place, as a watch answers: the waiting send could read a plain write half done.
+    await writeAtomic(join(w.files.controlDir, request.replace(/\.json$/, ".done.json")), JSON.stringify(answer), FS);
     expect(await sending).toBe(0);
     expect(t.out).toContain("cli@two: queued (that session is offline; the relay keeps it 24 h)");
     expect(said(t)).not.toMatch(/live on/);

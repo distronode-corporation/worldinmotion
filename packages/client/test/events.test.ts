@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { promises as fs, type PathLike } from "node:fs";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
-import { ulid } from "@worldinmotion/protocol";
+import { b64u, ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession } from "../src/client.ts";
 import { relayHost, runEvents, stableJson, TURN_MARKS_MAX } from "../src/events.ts";
@@ -17,7 +17,7 @@ import { saveCiRules, type CiRule } from "../src/cirules.ts";
 import type { HeldItem } from "../src/held.ts";
 import { processIo, type Proc } from "../src/io.ts";
 import { readPauses } from "../src/pauses.ts";
-import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice, breakerOf, OFFLINE } from "./helpers.ts";
+import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, term, until, type TestDevice, breakerOf, framedText, OFFLINE } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -446,7 +446,6 @@ describe("wim events --json", () => {
     // The relay stops answering peers and lease lists: snapshots fall back to what is known.
     relay.toRelay = (text) => (text === '{"t":"peers"}' || text === '{"t":"lease.list"}' ? undefined : text);
     expect(await e.request("snapshot")).toMatchObject({ ok: true });
-    await sleep(200);
     // Unreadable state fails a pass, not the process: a file where the held directory should be
     // cannot be listed, on any platform.
     const heldDir = join(stray, "held");
@@ -576,6 +575,13 @@ describe("wim events --json", () => {
 });
 
 describe("wim watch", () => {
+  /**
+   * The text of each message among printed lines, from its own place: inside the frame of one that
+   * waited, or at the end of the line of one that came live. A line also holds random ids, which
+   * can hold any short word.
+   */
+  const textsOf = (lines: string[]): string[] => lines.flatMap((l) => framedText(l) ?? /^\S+ <- \S+ msg: (.*)$/.exec(l)?.[1] ?? []);
+
   it.each([["EPIPE", 0], ["ENOSPC", 1]])("ends once its output refuses a line (%s, exit %i), and the message stays unread", async (code, exit) => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
@@ -638,7 +644,7 @@ describe("wim watch", () => {
       await until(() => t.out.some((l) => l.startsWith("Watching as")), 5000);
       t.stop.abort();
       expect(await running).toBe(0);
-      return t.out.flatMap((l) => /\bm\d\b/.exec(l) ?? []);
+      return textsOf(t.out);
     };
     return { a, slow, shown, devices, mesh, relay };
   }
@@ -647,14 +653,14 @@ describe("wim watch", () => {
     const { a, slow, shown } = await waiting();
     const { asked, running } = slow();
     await until(() => asked.length === 1, 5000);
-    expect(asked[0]!.line).toContain("m1");
+    expect(framedText(asked[0]!.line)).toBe("m1");
     // Arrives while m1 is still being written: it may not pass m2 and m3.
     await a.send("reader@two", "m4");
     await sleep(100);
     expect(asked).toHaveLength(1);
     asked[0]!.take(true);
     await until(() => asked.length === 2, 5000);
-    expect(asked[1]!.line).toContain("m2");
+    expect(framedText(asked[1]!.line)).toBe("m2");
     asked[1]!.take(false);
     expect(await running).toBe(0);
     expect(asked).toHaveLength(2);
@@ -723,11 +729,11 @@ describe("wim watch", () => {
     const running = run(t, "watch", "--as", "reader");
     await until(() => t.out.some((l) => l.startsWith("Watching as")), 5000);
     await a.send("reader@two", "m5");
-    await until(() => t.out.some((l) => /\bm5\b/.test(l)), 5000);
+    await until(() => textsOf(t.out).includes("m5"), 5000);
     t.stop.abort();
     expect(await running).toBe(0);
     reading.mockRestore();
-    expect(t.out.flatMap((l) => /\bm\d\b/.exec(l) ?? [])).toEqual(["m1", "m2", "m3", "m4", "m5"]);
+    expect(textsOf(t.out)).toEqual(["m1", "m2", "m3", "m4", "m5"]);
     expect(await shown()).toEqual([]);
   }, 30_000);
 
@@ -738,11 +744,12 @@ describe("wim watch", () => {
     const running = run(t, "watch", "--as", "reader");
     await until(() => t.out.some((l) => l.startsWith("Watching as")), 5000);
     await a.send("reader@two", "m5", { relayed: true });
-    await until(() => t.out.some((l) => /\bm5\b/.test(l)), 5000);
+    await until(() => textsOf(t.out).includes("m5"), 5000);
     // The pass that keeps a relayed item nobody has read in its box.
     await sleep(300);
     t.stop.abort();
     expect(await running).toBe(0);
+    expect(textsOf(t.out).filter((text) => text === "m5")).toHaveLength(1);
     expect(await shown()).toEqual([]);
   }, 30_000);
 
@@ -752,6 +759,25 @@ describe("wim watch", () => {
     t.stop.abort();
     expect(await run(t, "watch", "--as", "reader")).toBe(0);
     expect(t.out).toEqual([]);
+    expect(await shown()).toEqual(["m1", "m2", "m3"]);
+  }, 30_000);
+
+  it("tells the messages apart when a random id in each line holds the text of one of them (#471)", async () => {
+    // The 12 random bytes of a frame's boundary, which every line carries before its text.
+    const boundary = "AAAAA-m2-AAAAAAA";
+    const real = crypto.getRandomValues.bind(crypto);
+    const random = vi.spyOn(crypto, "getRandomValues").mockImplementation(((into: Uint8Array<ArrayBuffer>) => {
+      if (into.length !== 12) return real(into);
+      into.set(b64u.decode(boundary));
+      return into;
+    }) as typeof crypto.getRandomValues);
+    cleanup.push(async () => random.mockRestore());
+    const { slow, shown } = await waiting();
+    const { t, asked, running } = slow();
+    await until(() => asked.length === 1, 5000);
+    expect(asked[0]!.line).toContain(`<<<wim-message ${boundary}>>>`);
+    t.stop.abort();
+    expect(await running).toBe(0);
     expect(await shown()).toEqual(["m1", "m2", "m3"]);
   }, 30_000);
 
@@ -887,7 +913,9 @@ describe("wim events: deciding a held set", () => {
     expect(e.of("held").filter((h) => h["op"] === "remove").map((h) => (h["item"] as { id: string }).id).sort()).toEqual([plain.id, pinning.id].sort());
     // A damaged rules file groups every notice on its own; the set of one is still decided.
     await fs.writeFile(e.files.ciRulesPath, "damaged");
-    await sleep(100);
+    // Answered once the held items and the rules were read again, so with the damaged file.
+    expect(await e.request("snapshot")).toMatchObject({ ok: true });
+    expect(row(gone.id).at(-1)).toMatchObject({ set: `ci-removed:${gone.id}` });
     expect(await e.request("approve", { held: gone.id, set: [gone.id] })).toMatchObject({ ok: true, result: { decided: [gone.id] } });
   });
 });
@@ -1016,6 +1044,24 @@ describe("wim events: a snapshot whose lookups at the relay fail", () => {
     expect(await e.request("snapshot")).toMatchObject({ ok: true });
     expect([last()["sessions"], last()["leases"]]).toEqual([known, [expect.objectContaining({ holder: "peer@two" })]]);
   });
+});
+
+describe("wim events: a lease poll the relay does not answer", () => {
+  it("reports nothing, and a later poll reports what changed", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    const e = await start(devices[0]!, mesh, relay);
+    // The first snapshot is out and no other is asked for, so the next look at the leases is the poll's.
+    const leases = vi.spyOn(e.session, "listLeases").mockRejectedValueOnce(new Error("the relay did not answer"));
+    await until(() => leases.mock.settledResults[0]?.type === "rejected", 5000, "the poll that fails");
+    expect(e.of("lease")).toEqual([]);
+    // Taken only after that failure, so the poll that reports it is a later one.
+    await peer.acquireLease("deploy", 60_000, false);
+    await until(() => e.of("lease").some((l) => l["holder"] === "peer@two"), 5000, "the lease");
+    leases.mockRestore();
+  }, 30_000);
 });
 
 describe("wim events: a held set whose first id was decided elsewhere", () => {
