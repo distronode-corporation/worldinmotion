@@ -7,7 +7,7 @@
 export { botIO, ciIO, meshPort, workerIO } from "./adapters.ts";
 export { createMesh, decideJoin, issueInvite, joinMesh, promoteDevice, publishRoster, recoverMesh, revokeDevice, Invites } from "./admin.ts";
 export { Breaker, pauseNotice } from "./breaker.ts";
-export { cardFor, cardLabel, readBranch } from "./cards.ts";
+export { cardFor, cardLabel, clientLabel, readBranch } from "./cards.ts";
 export { main, parseArgs, parseDuration, toName, USAGE, VERSION, type CliIO } from "./cli.ts";
 export { ClientError, MeshSession, type Inbound, type PeerRow, type SendOptions, type SendOutcome, type SessionOptions } from "./client.ts";
 export { HeldBox, preview, type HeldItem } from "./held.ts";

@@ -23,6 +23,11 @@ body line with a bracket.
   desktop-wake unit` prints a launchd agent or a systemd user service
   ([docs/peers.md](docs/peers.md#waking-a-chat-in-the-chatgpt-app-experimental)).
 
+- **`wim peers` can show which version each session runs.** The listing, `--probe`, `--json`, the
+  `peers` tool, the Claude Code plugin and VS Code show the program and version a session names. No
+  session names it yet: clients up to 2.3 would show no folder or branch for one that does, so this
+  release learns to read it and a later one sends it (SPEC section 17).
+
 ### Changed
 
 - **The commands that verify a download also check the release tag.** `gh attestation verify` now

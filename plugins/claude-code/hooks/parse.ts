@@ -251,13 +251,14 @@ export function parsePeers(value: unknown): WimPeer[] {
     rooms: Array.isArray(row.rooms) ? row.rooms.filter(r => typeof r === 'string') : [],
     ...(typeof row.cwd === 'string' && row.cwd !== '' ? { cwd: row.cwd } : {}),
     ...(typeof row.branch === 'string' && row.branch !== '' ? { branch: row.branch } : {}),
+    ...(isRecord(row.client) && typeof row.client.name === 'string' && typeof row.client.version === 'string' ? { client: `${row.client.name}/${row.client.version}` } : {}),
   }))
 }
 
 /**
  * One peer as a line, in the client's own `peers` format (its render.ts peerLine): address,
  * kind, status, rooms joined by commas or `-` for none, then `cwd=` and `branch=` with
- * whitespace as `_`. packages/vscode/test/contract.test.ts holds the two equal.
+ * whitespace as `_`, then `client=`. packages/vscode/test/contract.test.ts holds the two equal.
  */
 export function peerLine(peer: WimPeer): string {
   const card = [
@@ -265,7 +266,8 @@ export function peerLine(peer: WimPeer): string {
     ...(peer.branch === undefined ? [] : [`branch=${peer.branch.replace(/\s/g, '_')}`]),
   ].join(' ')
   const rooms = peer.rooms.length === 0 ? '-' : peer.rooms.join(',')
-  return [peer.address, peer.kind, peer.status, rooms, card].filter(part => part !== '').join('  ')
+  const client = peer.client === undefined ? '' : `client=${peer.client.replace(/\s/g, '_')}`
+  return [peer.address, peer.kind, peer.status, rooms, card, client].filter(part => part !== '').join('  ')
 }
 
 export function parseHeld(value: unknown): WimHeld[] {

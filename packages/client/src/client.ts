@@ -33,6 +33,7 @@ import {
   type ErrorFrame,
   type ExpiredNoticeFrame,
   type Card,
+  type ClientInfo,
   type Poll,
   type CiClaims,
   type CiNotice,
@@ -196,6 +197,12 @@ export type SessionOptions = {
   random?: () => number;
   /** The working directory shown in this session's peer card. */
   cwd?: string;
+  /**
+   * The program and version this session's peer card names (SPEC section 17, `client`). No command
+   * of this release sets it: clients up to 2.3 refuse a card that carries it, so a released version
+   * must read it first.
+   */
+  client?: ClientInfo;
   /** This process opens the session for a moment at this interval: its card says so (standby.ts). */
   poll?: Poll;
   /** With `poll`: a turn came and went since the last check, which no check saw run. */
@@ -245,12 +252,12 @@ export type SessionOptions = {
   withFrame?: boolean;
 };
 
-/** A peer row with its card's labels and, for a session that checks in, what that makes of it (standby.ts). */
-export type PeerRow = Peer & { card?: Card; checkIn?: CheckIn };
+/** A peer row with its card's labels, the client it says it runs and, for a session that checks in, what that makes of it (standby.ts). */
+export type PeerRow = Peer & { card?: Card; client?: ClientInfo; checkIn?: CheckIn };
 
-/** A row without a `checkIn` the relay may have put in it: only this client works that out. */
+/** A row without a `checkIn` or `client` the relay may have put in it: one is this client's to work out, the other the card's to say. */
 function bare(p: Peer): Peer {
-  const { checkIn: _checkIn, ...row } = p as PeerRow;
+  const { checkIn: _checkIn, client: _client, ...row } = p as PeerRow;
   return row;
 }
 
@@ -646,6 +653,8 @@ export class MeshSession extends EventEmitter {
   private readonly cards = new Map<string, Card>();
   /** How the sessions that say so check in, by the same key as `cards`. */
   private readonly polls = new Map<string, Poll>();
+  /** The client each session says it runs, by the same key as `cards`. */
+  private readonly clients = new Map<string, ClientInfo>();
   /**
    * By address, the relay's `since` of a peer row and when that was by this device's clock
    * (rowsFrom); `live` is its last status while connected, and `said` the one it last left with.
@@ -1248,13 +1257,19 @@ export class MeshSession extends EventEmitter {
   knownPeers(): PeerRow[] {
     return [...this.peers.values()].map((p) => {
       const card = this.cards.get(this.cardKey(p));
-      return { ...bare(p), ...(card === undefined ? {} : { card }), ...this.checksIn(p) };
+      return { ...bare(p), ...(card === undefined ? {} : { card }), ...this.runs(p), ...this.checksIn(p) };
     });
   }
 
   /** Where a peer row's card is kept: its device id and sid. */
   private cardKey(p: Peer): string {
     return `${this.pairOf(p.address).split("/")[0]!}/${p.sid}`;
+  }
+
+  /** A row's `client` field, for a session whose card names it. */
+  private runs(p: Peer): { client?: ClientInfo } {
+    const client = this.clients.get(this.cardKey(p));
+    return client === undefined ? {} : { client };
   }
 
   /** A row's `checkIn` field, for a session that says it checks in and still does. */
@@ -1682,8 +1697,10 @@ export class MeshSession extends EventEmitter {
     // A card belongs to its sending session: device id and sid, never the relay's name label.
     const from = opened.value.from;
     const key = `${from.device}/${from.sid}`;
-    // Kept apart from the labels: a card with only a `poll` still names nothing (isStalePeer).
-    const { poll, ...labels } = opened.value.card;
+    // Kept apart from the labels: a card with only a `poll` or a `client` still names nothing (isStalePeer).
+    const { poll, client, ...labels } = opened.value.card;
+    if (client === undefined) this.clients.delete(key);
+    else this.clients.set(key, client);
     if (poll === undefined) this.polls.delete(key);
     else this.polls.set(key, poll);
     // A card with no labels only carried its prekey (cards off, or no working directory).
@@ -3004,7 +3021,7 @@ export class MeshSession extends EventEmitter {
     const widened = keyed.some((id) => !before.keyed.has(id));
     this.cardKeyed = new Set(keyed);
     const labels = this.o.cwd === undefined || shared === false ? {} : await cardFor(this.o.cwd, shared === "full", this.o.userHome ?? homedir());
-    const card: Card = { ...labels, ...(poll === undefined ? {} : { poll }) };
+    const card: Card = { ...labels, ...(poll === undefined ? {} : { poll }), ...(this.o.client === undefined || shared === false ? {} : { client: this.o.client }) };
     this.publishCard(link, card, await this.cardFrame(force || rotated || widened, card, await this.refusesLegacy()), before);
   }
 
@@ -4122,13 +4139,13 @@ export class MeshSession extends EventEmitter {
     // The cards that came before this answer are read: a command that lists once has no later look.
     await this.cardsOpened;
     return answer.peers.map((p) => {
-      const device = this.pairOf(p.address).split("/")[0]!;
-      const card = this.cards.get(`${device}/${p.sid}`);
+      const card = this.cards.get(this.cardKey(p));
+      const client = this.runs(p);
       // Whether it checks in is this client's own reading of two numbers, so every row says it.
       const row = { ...bare(p), ...this.checksIn(p) };
-      if (card === undefined) return row;
-      const level = policyLevel(this.config, device);
-      return opts.forPane === true || level === "deliver" || level === "deliver-relayed" ? { ...row, card } : row;
+      if (card === undefined && client.client === undefined) return row;
+      const shown = opts.forPane === true || isTrusted(this.config, this.pairOf(p.address).split("/")[0]!);
+      return shown ? { ...row, ...(card === undefined ? {} : { card }), ...client } : row;
     });
   }
 

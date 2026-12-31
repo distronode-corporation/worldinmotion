@@ -5,11 +5,11 @@
 // Peer cards (revision 3b, section 17): a session's working directory and git branch, sealed to
 // every device and shown next to its peer row. Read from files only; no git subprocess.
 
-import { cardSchema, sanitizeForDisplay, type Card } from "@worldinmotion/protocol";
+import { cardSchema, sanitizeForDisplay, type Card, type ClientInfo } from "@worldinmotion/protocol";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { readText } from "./fsx.ts";
 
-export type { Card };
+export type { Card, ClientInfo };
 
 /** The card field limits, as the protocol's card schema states them (SPEC section 17). */
 const limit = (field: "cwd" | "branch" | "title"): number => cardSchema.shape[field].unwrap().maxLength!;
@@ -54,7 +54,12 @@ export async function cardFor(cwd: string, full: boolean, home: string): Promise
 }
 
 export function sameCard(a: Card | undefined, b: Card): boolean {
-  return a !== undefined && a.cwd === b.cwd && a.branch === b.branch && a.title === b.title && a.poll?.every === b.poll?.every && a.poll?.busy === b.poll?.busy;
+  return a !== undefined && a.cwd === b.cwd && a.branch === b.branch && a.title === b.title && a.poll?.every === b.poll?.every && a.poll?.busy === b.poll?.busy && a.client?.name === b.client?.name && a.client?.version === b.client?.version;
+}
+
+/** The client a peer says it runs, for display beside its row: sanitized, a label only; nothing for an older client. */
+export function clientLabel(client: ClientInfo | undefined): string {
+  return client === undefined ? "" : `client=${sanitizeForDisplay(`${client.name}/${client.version}`).replace(/\s/g, "_")}`;
 }
 
 /** A card's fields for display in a peer row: sanitized, never trusted. */

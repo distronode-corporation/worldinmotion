@@ -183,6 +183,8 @@ wim peers --probe
   session at once and marks each `answered` (with the round trip), `silent` (did not answer within
   the wait, 5 s by default) or `unknown` (with why: a session the relay lists as not connected is
   not asked). `--json` gives the rows to a script. A probe starts no turn anywhere.
+- A row ends in `client=<program>/<version>` when that session names the client it runs. No released
+  version names it yet, so a row without it is any client up to now.
 - Tool `rename` changes this session's name (`take` to take over an offline session's address, as
   above, only when the person asked for it).
 
