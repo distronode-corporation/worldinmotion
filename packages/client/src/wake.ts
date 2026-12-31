@@ -73,7 +73,7 @@ export async function waitingIn(mesh: MeshFiles, files: SessionFiles, env: FsEnv
   return { messages: items.length - notices, notices, newest: Math.max(...items.map((i) => i.cursor)) };
 }
 
-/** The same eligibility check at wake time and at the desktop inbox tool's read time. */
+/** Those items themselves. */
 export async function eligibleItems(mesh: MeshFiles, files: SessionFiles, env: FsEnv, now: number): Promise<SpoolItem[]> {
   const config = await mesh.loadConfig();
   const paused = new Set((await readPauses(files.breakerPath, now)).map((p) => p.peer));

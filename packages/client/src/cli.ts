@@ -50,11 +50,11 @@ import { checkDialable, Link, UNKNOWN_MESH, WireError, wsDialer, type Dialer } f
 import { describeInfo, fetchRelayInfo } from "./relayinfo.ts";
 import { resolveInvite } from "./shortcode.ts";
 import { agentCommand, SIGNER_USAGE, wimCommand } from "./agentcli.ts";
-import type { Programs } from "./autostart.ts";
+import type { Programs, Run } from "./autostart.ts";
 import { APPROVALS_USAGE, approvalsCommand } from "./approvalscli.ts";
 import { CI_ACTIONS, ciCommand, type SignerRef } from "./cicli.ts";
 import { agentRoute, signerRenamed, WORKER_USAGE, workerCommand } from "./workercli.ts";
-import { CODEX_USAGE, codexCommand, DEFAULT_NAME } from "./codexcli.ts";
+import { CODEX_USAGE, codexCommand, codexName } from "./codexcli.ts";
 import type { DoctorDeps } from "@worldinmotion/agent";
 import { RECOVERY_TITLE, runSetup, STORED_PROMPT, type ToolRun } from "./setup.ts";
 import { ACP_AGENTS, acpAgent, findLaunch, onPath, setupAgents, whichPath } from "./agentsetup.ts";
@@ -158,6 +158,8 @@ export type CliIO = {
   delay?: (ms: number) => Promise<void>;
   /** The Codex app-server control socket `wim codex` uses, instead of the one under `$CODEX_HOME` (tests). */
   codexSocket?: string;
+  /** Runs the programs `wim codex desktop-wake` uses, instead of the real ones (tests: no app is started). */
+  codexRun?: Run;
 };
 
 type Args = { positional: string[]; flags: Map<string, string | true> };
@@ -165,7 +167,7 @@ type Args = { positional: string[]; flags: Map<string, string | true> };
 const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd", "codex"]);
+const VALUE_FLAGS = new Set(["as", "thread", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd", "codex"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -199,7 +201,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   // The worker, and the signer's words under their old name for one release (agentRoute).
   agent: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "as", "take", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "once", "config", "worker", "kit", "service", "cli", "senders", "accept-derived-from", "cwd", "dry-run", "wim"],
   run: ["prompt"],
-  codex: ["as", "once", "launchd", "systemd", "codex"],
+  codex: ["as", "once", "launchd", "systemd", "codex", "thread"],
   mcp: ["kind"],
   "crash-reports": [],
   "legacy-boxes": [],
@@ -733,7 +735,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
           version: VERSION,
           positional: rest,
           flags: args.flags,
-          name: () => nameFor(ctx, rest[0] === "desktop-wake" ? "codex-desktop" : DEFAULT_NAME),
+          name: () => nameFor(ctx, codexName(rest[0])),
           mesh: async () => (await ctx.mesh()).files,
           drain: async (name, poll, turnEnded, polled) => {
             const s = await ctx.session(name, { agent: true, ...(poll === undefined ? {} : { poll, turnEnded: turnEnded === true, polled }) });
@@ -754,6 +756,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
           now: io.now,
           signal: io.signal,
           ...(io.codexSocket === undefined ? {} : { sock: io.codexSocket }),
+          ...(io.codexRun === undefined ? {} : { run: io.codexRun }),
         });
       case "ci":
         if (CI_ACTIONS.includes(rest[0] ?? "")) return await ciCommand({ env, io, positional: rest, flags: args.flags, mesh: () => ctx.mesh(), signer: () => signerRef(ctx) });

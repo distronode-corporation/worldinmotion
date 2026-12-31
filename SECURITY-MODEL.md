@@ -2046,30 +2046,39 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   on macOS against a real panel (Codex 0.179.0): a normal wake, and one whose `turn/start` was
   refused. The launchd agents themselves were not part of that check.
 
-### 7.8b Codex Desktop on Linux (experimental)
+### 7.8b The desktop wake (`wim codex desktop-wake`, experimental)
 
-`wim codex desktop-wake` shares section 7.8a's person-only start, session policy,
-privacy checks, poll and busy marks, wake ledger, backoff, breaker and stop file.
-The differences are these.
+The ChatGPT desktop app keeps its connection to Codex to itself, so the waker does not join it. It
+stores a message for one saved chat with the app's own `codex queue`, then opens the app's own link
+`codex://threads/wake/<chat id>`, which has the running app load that chat and take what is queued. What
+may wake, the announce record, the hourly limit, the backoff, the kill switch, the privacy settings and
+who may start it are those of section 7.8a. The differences are these.
 
-- The person installs two user services. The server listens on a Unix socket under
-  `$XDG_RUNTIME_DIR/wim-codex` (0700, umask 0077). Other processes of the same user
-  remain in the trust boundary. Only activity on this server affects its busy status.
-  The waker checks loaded threads by id and opens a fresh thread after reserving a
-  wake. No existing chat receives input. The journal includes its local thread link.
-- The fixed wake text asks for a summary. It includes no incoming text or peer-selected
-  field. Only a dynamic tool call for that thread, turn and tool may read a batch once.
-  It takes no routing parameters. The waker rechecks eligibility and the stop file,
-  excludes cursors outside this announcement and returns at most 64 KiB of whole
-  rendered frames. The tool leaves the cursor alone. A later manual read can still
-  acknowledge the items. An unanswered wake can use up its announcement as in 7.8a.
-- The waker uses configured MCP server names to disable each for the thread and
-  refuses a writable, ephemeral or non-idle thread, an incomplete MCP tool listing
-  or a listing with tools. It never answers approval requests. This is a saved Codex
-  thread, with the trust boundary of the person's Codex installation. The model can
-  still see built-in tools and instructions. A prompt is no access control. The person
-  should consider the risk of hostile input from a trusted device before opting in.
-  The model provider can receive the framed data and Codex can save it with the chat.
+- **The chat's own permissions apply, and they are the limit.** A woken turn has the model, folder,
+  sandbox and approvals the person gave that chat, and a trusted device decides when it starts and what
+  it reads. The fixed line says that what it reads is data, which asks the model and enforces nothing.
+  So a chat with full access, or one that approves by itself, hands those rights to whatever a trusted
+  device's agent can talk the model into. The docs ask for a chat of its own that asks first.
+- **One chat, chosen by the person.** `--thread` takes only a chat id (a lower-case UUID), at the
+  waker's start. wim never picks the newest chat or one a message names. The id is the only thing in the
+  link that varies, and it is checked again when it comes from the record on disk.
+- **The notice holds nothing from a peer.** It is 7.8a's fixed line, given to `codex queue` as one
+  argument with no shell. Codex's own answers are matched and never logged.
+- **At most one notice for the same mail.** The wake is counted, the items are announced, and the notice
+  is recorded in the session directory before it is queued. After a crash the next check opens the link
+  of a recorded notice and queues nothing; the app ignores the link for a chat with nothing queued. When
+  Codex does not answer in time the notice counts as queued, so it can be lost, never doubled. While the
+  chat has not read what the last notice announced, newer mail waits for up to 30 minutes.
+- **The app is never started.** The link would start a closed app, so the waker looks for the app's own
+  process first. An app closed between that look and the link would still be started. While the app
+  is closed the session is not opened either, so peers see it offline.
+- **Derived until 30 minutes after the mail was read.** The app does not say when a turn ends. The
+  session keeps `busy-mesh` from the wake until 30 minutes after a check first sees that the chat read
+  what was announced, also while the notice waits in a busy chat. A turn that still runs after that can
+  send unmarked messages.
+- **Who else can do this.** Any process of the same OS user can queue a message for any chat and open
+  the link, with or without wim (section 5.8). The waker adds no access, but its record and its
+  printed service are files that such a process can change.
 
 ### 7.9 Alert webhooks (`wim alerts`)
 

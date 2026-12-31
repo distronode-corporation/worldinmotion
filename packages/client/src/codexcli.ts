@@ -2,15 +2,16 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// `wim codex panel-wake|panel-bridge` (experimental; codexwake.ts): the words, the refusals and
-// the real sockets, files and processes the two commands use.
+// `wim codex panel-wake|panel-bridge|desktop-wake` (experimental; codexwake.ts, codexdesktop.ts):
+// the words, the refusals and the real sockets, files and processes the commands use.
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { Poll } from "@worldinmotion/protocol";
-import { Backoff, Turns, connectCodex, controlSocket, DEFAULT_NAME, newestCodex, openSocket, panelBridge, panelUnits, runPanelWake, type Child, type CodexConnection } from "./codexwake.ts";
-import { desktopSocket, desktopUnit } from "./codexdesktop.ts";
+import { runProgram, type Run } from "./autostart.ts";
+import { checkDesktop, DEFAULT_CODEX, DESKTOP_NAME, desktopApp, desktopService, isThreadId } from "./codexdesktop.ts";
+import { Backoff, Turns, connectCodex, controlSocket, DEFAULT_NAME, newestCodex, openSocket, panelBridge, panelUnits, runPanelWake, runWaker, type Child, type CodexConnection, type WakerOptions } from "./codexwake.ts";
 import { SetupError } from "./errors.ts";
 import type { FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
@@ -19,9 +20,10 @@ import type { SessionFiles } from "./session.ts";
 
 export const CODEX_USAGE = `wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental)
   wim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)
-  wim codex desktop-wake [--as <name>] [--once] | wim codex desktop-wake units --systemd server|wake [--codex <path>] [--as <name>] (experimental)`;
+  wim codex desktop-wake --thread <chat id> [--as <name>] [--codex <path>] [--once] | wim codex desktop-wake unit --launchd|--systemd --thread <chat id> [--as <name>] [--codex <path>] (experimental)`;
 
-export { DEFAULT_NAME };
+/** The session a `wim codex` command reads as, unless `--as` or WIM_NAME says otherwise. */
+export const codexName = (action: string | undefined): string => (action === "desktop-wake" ? DESKTOP_NAME : DEFAULT_NAME);
 
 export type CodexDeps = {
   env: Record<string, string | undefined>;
@@ -32,7 +34,7 @@ export type CodexDeps = {
   /** The words after `wim codex`. */
   positional: readonly string[];
   flags: ReadonlyMap<string, string | true>;
-  /** The session name (`--as`, else WIM_NAME, else codex-panel), checked by the CLI. */
+  /** The session name (`--as`, else WIM_NAME, else codexName), checked by the CLI. */
   name: () => string;
   mesh: () => Promise<MeshFiles>;
   /** Opens the CLI session `name`, lets the relay hand over its queue, and closes it. */
@@ -52,6 +54,8 @@ export type CodexDeps = {
   connect?: (sock: string) => Promise<CodexConnection>;
   /** Runs the real codex for the bridge. */
   spawn?: (file: string, args: readonly string[]) => Child;
+  /** Runs the programs desktop-wake uses. */
+  run?: Run;
 };
 
 const usage = (): never => {
@@ -64,51 +68,64 @@ const codexHome = (d: CodexDeps): string => d.env["CODEX_HOME"] || join(d.homedi
 /** Runs `wim codex ...`. */
 export async function codexCommand(d: CodexDeps): Promise<number> {
   const [action, ...rest] = d.positional;
-  const desktop = action === "desktop-wake";
-  if (!desktop && (d.flags.has("systemd") || (action !== "panel-wake" && action !== "panel-bridge"))) return usage();
+  if (action === "desktop-wake") return desktopWake(d, rest);
+  if ((action !== "panel-wake" && action !== "panel-bridge") || d.flags.has("thread") || d.flags.has("systemd")) return usage();
   if (action === "panel-bridge") return bridge(d, rest);
+  notAnAgent(d, "the panel wake", "a launchd agent (wim codex panel-wake units --launchd)");
+  if (rest[0] === "units") return units(d, rest.slice(1));
+  if (rest.length > 0 || d.flags.has("launchd") || d.flags.has("codex")) return usage();
+  const sock = d.sock ?? controlSocket(codexHome(d));
+  return runPanelWake({ ...(await waker(d)), turns: new Turns(), sock, connect: d.connect ?? ((s) => connectCodex(s, d.version)) });
+}
+
+/** Refuses to start or print a waker in an agent's shell: which chat a message may wake is the person's choice. */
+function notAnAgent(d: CodexDeps, what: string, service: string): void {
   // CODEX_HOME says where Codex keeps its state, not that Codex runs this shell.
   const { CODEX_HOME: _home, ...shell } = d.env;
   const agent = agentEnv(shell);
-  if (desktop && agent !== undefined) throw new SetupError(`${agent} is set: run desktop-wake from your own terminal or a systemd user service`);
-  if (agent !== undefined) throw new SetupError(`${agent} is set: an agent's shell does not start the panel wake. Run it from your own terminal or a launchd agent (wim codex panel-wake units --launchd)`);
-  if (desktop && d.flags.has("launchd")) return usage();
-  if (rest[0] === "units") return desktop ? linuxUnit(d, rest.slice(1)) : units(d, rest.slice(1));
-  if (d.flags.has("systemd")) return usage();
-  if (rest.length > 0 || d.flags.has("launchd") || d.flags.has("codex")) return usage();
+  if (agent !== undefined) throw new SetupError(`${agent} is set: an agent's shell does not start ${what}. Run it from your own terminal or ${service}`);
+}
+
+/** What both wakers are given. */
+async function waker(d: CodexDeps): Promise<WakerOptions> {
   const name = d.name();
-  const sock = d.sock ?? (desktop ? desktopSocket(d.env["XDG_RUNTIME_DIR"]) : controlSocket(codexHome(d)));
-  const mesh = await d.mesh();
-  return runPanelWake({
-    desktop,
+  return {
     name,
     backoff: new Backoff(),
-    turns: new Turns(),
-    sock,
-    mesh,
+    mesh: await d.mesh(),
     fsEnv: d.fsEnv,
     home: d.wimHome,
     codexConfig: join(codexHome(d), "config.toml"),
     drain: (poll, turnEnded, polled) => d.drain(name, poll, turnEnded, polled),
-    connect: d.connect ?? ((s) => connectCodex(s, d.version, undefined, desktop)),
     now: d.now,
     delay: (ms, until) => wait(ms, until === undefined ? d.signal : AbortSignal.any([d.signal, until])),
     signal: d.signal,
     out: d.out,
     debug: d.env["WIM_DEBUG"] === "1",
     once: d.flags.get("once") === true,
-  });
+  };
 }
 
-function linuxUnit(d: CodexDeps, rest: readonly string[]): number {
-  const role = rest[0];
-  const codex = d.flags.get("codex") ?? "/usr/lib/chatgpt/resources/codex";
-  if (d.flags.get("systemd") !== true || d.flags.has("once") || rest.length !== 1 || (role !== "server" && role !== "wake") || codex === true) return usage();
+/** `wim codex desktop-wake`: runs the waker for the chat `--thread` names, or prints the service that does (`unit`). */
+async function desktopWake(d: CodexDeps, rest: readonly string[]): Promise<number> {
+  notAnAgent(d, "the desktop wake", "the service `wim codex desktop-wake unit` prints");
+  const on = (f: string): boolean => d.flags.get(f) === true;
+  const kind = on("launchd") ? "launchd" : "systemd";
+  const unit = rest.length === 1 && rest[0] === "unit" && on("launchd") !== on("systemd") && !d.flags.has("once");
+  if (!unit && (rest.length > 0 || d.flags.has("launchd") || d.flags.has("systemd"))) return usage();
+  const thread = d.flags.get("thread");
+  if (thread === undefined || thread === true) return usage();
+  if (!isThreadId(thread)) throw new SetupError("--thread takes a chat's id, the 36 characters after `codex://threads/` in the link that Copy deeplink gives");
+  // A service can be printed for the other system; the waker runs on this one.
+  const platform = unit ? (kind === "launchd" ? "darwin" : "linux") : d.fsEnv.platform;
+  const codex = d.flags.get("codex") ?? DEFAULT_CODEX[platform];
+  if (codex === undefined) throw new SetupError("desktop-wake runs on macOS and Linux only");
+  if (codex === true) return usage();
+  const app = desktopApp(platform, codex, d.run ?? runProgram);
+  if (!unit) return runWaker({ ...(await waker(d)), thread, app }, `desktop-wake (experimental): wakes the chat ${thread} in the ChatGPT app`, checkDesktop);
+  const home = d.env["CODEX_HOME"];
   const mesh = d.flags.get("mesh") ?? d.env["WIM_MESH"];
-  d.out(desktopUnit({
-    role, codex, wim: d.wim, wimHome: d.wimHome, codexHome: codexHome(d), name: d.name(),
-    ...(typeof mesh === "string" ? { mesh } : {}),
-  }));
+  d.out(desktopService({ kind, wim: d.wim, thread, codex, name: d.name(), wimHome: d.wimHome, userHome: d.homedir, ...(home ? { codexHome: home } : {}), ...(typeof mesh === "string" && mesh !== "" ? { mesh } : {}) }));
   return 0;
 }
 

@@ -49,8 +49,6 @@ export class FakeCodex {
     });
     this.handlers.set("initialize", () => ({ userAgent: UA_179, codexHome: "/home/u/.codex", platformFamily: "unix", platformOs: "macos" }));
     this.handlers.set("thread/loaded/list", () => ({ data: [], nextCursor: null }));
-    this.handlers.set("config/read", () => ({ config: {} }));
-    this.handlers.set("mcpServerStatus/list", () => ({ data: [], nextCursor: null }));
     this.handlers.set("thread/resume", () => ({ thread: { id: "t" } }));
   }
 

@@ -22,22 +22,6 @@ Packages are written against it; change it here first.
 | `packages/vscode` | the VS Code extension: the mesh, rooms, leases, held messages and live activity, through `wim events` ([events.md](events.md)) |
 | `plugins/claude-code` | the Claude Code plugin: a mod, `.mcp.json` running the client from npm (`npx -y worldinmotion@<version> mcp --kind claude-code`, pinned to the release), a skill |
 
-## Linux Codex Desktop inbox
-
-`wim codex desktop-wake` checks a dedicated CLI session (`codex-desktop` by default).
-Two user services share a private socket under `$XDG_RUNTIME_DIR/wim-codex`. The
-app-server uses the person's Codex installation. The waker uses the same spool, wake
-predicate, reservation, hourly cap, backoff, stop file and busy marks as the panel.
-It checks loaded threads by id because a new thread can be absent from the history list.
-A busy server defers the wake. Once there is eligible mail and a reservation, the waker
-creates a fresh saved thread. It never resumes a chat from the desktop.
-
-Only counts and a fixed request reach the first turn. A read-only dynamic tool can then
-peek at the framed, eligible items of this batch, bound to that thread and turn. The
-reader rechecks trust and pauses, leaves the spool cursor alone and has no send method.
-The local log gives the person a `codex://threads/` link. No extra persistent inbox
-or index is needed. See [Linux setup](peers.md#codex-desktop-on-linux-experimental).
-
 ## State on disk
 
 `WIM_HOME` defaults to `$XDG_CONFIG_HOME/worldinmotion` (`~/.config/worldinmotion`), or
@@ -60,7 +44,7 @@ $WIM_HOME/
                                that the relay told this device's sessions of, as sender and as
                                recipient (SPEC section 7), which `wim status` shows; counts only,
                                no address or id, added to under `relay-expired.lock`
-  codex-panel-wake.off         the kill switch for `wim codex panel-wake`: while this file exists, no
+  codex-panel-wake.off         the kill switch for `wim codex panel-wake` and `desktop-wake`: while this file exists, no
                                panel wake starts (an empty file; the person creates and removes it).
                                The waker looks at the start of each check, after the session
                                drains, and last just before it asks Codex for the turn; a file
@@ -132,6 +116,10 @@ $WIM_HOME/
                                the turn, or the waker stops first), its entry is given back: put
                                back as it was before that wake, or removed when there was none,
                                unless a later announcement already replaced it
+      codex-desktop-wake.json  the last notice `wim codex desktop-wake` queued: its chat, the newest item
+                               it announced, when, whether the wake link was opened after it, and when
+                               the chat was first seen to have read what it announced. One
+                               whose link was not opened gets it at the next check, and no second notice
       codex-panel-wakes.json   the times of the panel wakes started in the last hour (`wim codex
                                panel-wake`, at most 12), locked writes; a wake whose turn never
                                starts is taken out again
