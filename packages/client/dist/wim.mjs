@@ -166281,7 +166281,7 @@ async function invite(ctx) {
     ctx.io.out(`It expires at ${until}. Waiting for the device to join (Ctrl-C to stop)...`);
     const tellOthers = async () => {
       if (otherSaid) return;
-      await s3.settled();
+      await s3.joinsKept();
       const kept = await new PendingJoins(s3.mesh, ctx.fsEnv).list(s3.roster, new Invites(s3.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
       otherSaid = kept.some((p4) => p4.invite !== made.inviteId);
       if (otherSaid) ctx.io.out("Another device waits to join with another invite. `wim devices pending` shows it.");

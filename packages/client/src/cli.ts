@@ -1256,7 +1256,8 @@ async function invite(ctx: Ctx): Promise<number> {
     // Said once, and only of a request that passed the checks and is kept; nothing it wrote is shown.
     const tellOthers = async (): Promise<void> => {
       if (otherSaid) return;
-      await s.settled();
+      // Only for the requests to be kept: the whole queue can hold a file download.
+      await s.joinsKept();
       const kept = await new PendingJoins(s.mesh, ctx.fsEnv).list(s.roster, new Invites(s.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
       otherSaid = kept.some((p) => p.invite !== made.inviteId);
       if (otherSaid) ctx.io.out("Another device waits to join with another invite. `wim devices pending` shows it.");

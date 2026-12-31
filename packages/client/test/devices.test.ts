@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { admitPending, decideJoin, issueInvite, joinMesh, promoteDevice } from "../src/admin.ts";
 import { ClientError, MeshSession } from "../src/client.ts";
 import { Invites, PENDING_MAX, PendingJoins, sameCode } from "../src/joins.ts";
-import { MeshFiles } from "../src/mesh.ts";
+import { MeshFiles, setDevicePolicy } from "../src/mesh.ts";
 import { canConfirm } from "../src/secretout.ts";
 import { OWN_QUESTION } from "../src/cli.ts";
 import { FS, inviteCodeOf, makeMesh, newDevice, openSession, RELAY, RelayHarness, run, said, sasOf, scratch, term, until, type TestDevice } from "./helpers.ts";
@@ -253,6 +253,32 @@ describe("join requests kept on an admin device", () => {
     expect(await inviting).toBe(0);
     await last.done;
     expect(said(a).split("Another device waits")).toHaveLength(2);
+  }, 20_000);
+
+  it("do not make a `wim invite` wait for a file download before it asks about its own", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin", "peer"]);
+    const early = await inviteAndLeave(relay, devices[0]!, mesh);
+    await setDevicePolicy(new MeshFiles(devices[0]!.home.meshDir(mesh), FS), devices[1]!.device.id, "deliver");
+    const peer = await session(devices[1]!, mesh, relay, { name: "peer" });
+    const a = term(devices[0]!.root, relay);
+    let code = "";
+    a.answers.push("n", () => code);
+    const inviting = run(a, "invite");
+    await until(() => said(a).includes("Waiting for the device to join"));
+    // The relay never answers for the file, so it stays at the head of the queue.
+    let asked = false;
+    relay.toRelay = (text) => (text.startsWith('{"t":"blob.get"') ? void (asked = true) : text);
+    const file = join(await scratch("slow"), "f.txt");
+    await fs.writeFile(file, "slow");
+    await peer.sendFile("invite@admin", file);
+    await until(() => asked);
+    (await joining(relay, "early", early)).done.catch(() => undefined);
+    await until(() => said(a).includes("Another device waits to join with another invite."));
+    const late = await joining(relay, "late", inviteCodeOf(a), (sas) => void (code = sas));
+    expect(await inviting).toBe(0);
+    expect(said(a)).toContain("Admitted late.");
+    await late.done;
   }, 20_000);
 
   it("are not mentioned by `wim invite` when they are not kept", async () => {
