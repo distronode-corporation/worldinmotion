@@ -27,6 +27,7 @@ import { createMesh, decideJoin, Invites, issueInvite, joinMesh, promoteDevice, 
 import { MeshSession } from "../src/client.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import type { Dialer, WireSocket } from "../src/wire.ts";
+import { fsOps, withLock } from "../src/fsx.ts";
 import { FS, makeMesh, newDevice, openSession, RELAY, RelayHarness, until, rosterSeqs, keysOf } from "./helpers.ts";
 
 const open: MeshSession[] = [];
@@ -136,6 +137,39 @@ describe("invites and joining", () => {
     }, Date.now);
     expect(await decision).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
     expect((await admin.mesh.loadConfig()).policy[joiner.device.id]).toBeUndefined();
+    await Promise.all(joins);
+  });
+
+  it("counts a request that came while it waited to sign", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter" });
+    const joiner = await newDevice("newbox");
+    const join = (code: string) => joinMesh({ home: joiner.home, device: joiner.device, code, dialer: relay.dialer, now: Date.now, showSas: () => undefined }).catch(() => undefined);
+    const own = await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now });
+    const ordinary = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
+    const body = new Promise<JoinBody>((resolve) => admin.once("join", resolve));
+    const joins = [join(own.code)];
+    const request = await body;
+    // Another process signs a roster, so this one waits for the lock: that is when it sleeps.
+    const sleep = fsOps.sleep;
+    let decision!: Promise<unknown>;
+    try {
+      await withLock(admin.mesh.rosterLock, async () => {
+        const waits = new Promise<void>((resolve) => (fsOps.sleep = (ms) => (resolve(), sleep(ms))));
+        decision = decideJoin(admin, request, async () => true, Date.now);
+        await waits;
+        const second = new Promise((resolve) => admin.once("join", resolve));
+        joins.push(join(ordinary.code));
+        await second;
+        await admin.settled();
+      }, FS);
+    } finally {
+      fsOps.sleep = sleep;
+    }
+    expect(await decision).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+    expect((await admin.mesh.loadConfig()).policy[joiner.device.id]).toBeUndefined();
+    for (const i of [own, ordinary]) expect((await new Invites(admin.mesh, FS, Date.now).get(i.inviteId))!.used).toBe(true);
     await Promise.all(joins);
   });
 

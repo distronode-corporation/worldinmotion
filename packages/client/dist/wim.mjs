@@ -143536,12 +143536,15 @@ async function decideJoin(session, body2, confirm, now) {
   const { record: record2, device, sas } = screened;
   const own2 = ownInvite(record2);
   if (!record2.auto && !await confirm({ name: device.name, id: device.id, sas, own: own2 })) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
-  await session.settled();
   const still = await screenJoin(invites, session.roster, body2, now());
   if (still.outcome !== "ok") return still;
   const pending2 = new PendingJoins(session.mesh, session.files.env);
-  const others = (await pending2.list(session.roster, invites, now())).filter((p4) => p4.id === device.id && p4.invite !== record2.id);
-  await publishRoster(session, (current) => nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now()));
+  let others = [];
+  await publishRoster(session, async (current) => {
+    await session.settled();
+    others = (await pending2.list(current, invites, now())).filter((p4) => p4.id === device.id && p4.invite !== record2.id);
+    return nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now());
+  });
   for (const id3 of [record2.id, ...others.map((p4) => p4.invite)]) {
     await invites.markUsed(id3);
     await pending2.remove(id3);
@@ -161169,8 +161172,9 @@ var MeshRelay = class {
     for (const c5 of same.slice(0, Math.max(0, same.length - this.limits.pendingJoinsPerInvite + 1))) {
       this.shut(c5, this.host.getState(c5), CLOSE.replaced, "replaced by a newer join");
     }
-    const admitted = pending2 !== void 0 && this.roster().devices.some((d6) => d6.id === body2.device.id);
-    if (inv.joiner !== null || admitted) {
+    if (inv.joiner !== null || this.roster().devices.some((d6) => d6.id === body2.device.id)) {
+      this.store.putInvite({ ...inv, joiner: body2.device.id });
+      this.store.deleteJoin(inv.id);
       this.host.setState(conn, { ...st, join: inv.id, deadline: now + this.limits.authDeadlineMs });
       return this.emit(conn, { t: "joined", ...this.page(inv.pinSeq) });
     }

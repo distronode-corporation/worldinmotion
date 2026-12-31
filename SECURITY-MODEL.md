@@ -308,10 +308,12 @@ An invite code is a bearer credential: whoever reads it before it is used and be
   its own string is typed. The file holds the device's public keys and the invite id, nothing
   secret; whoever can write it is the device anyway (section 5.8), and the request is checked again
   against the invite's secret when it is admitted. A device can have more than one request waiting,
-  with several invites and the same string. One admission answers all of them and uses up all of
-  those invites, so it does not matter which one is newest. A confirmation is only for the request the
-  person was shown: once its invite is over, no other request stands in for it. The client counts what it
-  has received when it signs; two admin processes share no lock for this, so a request that only
+  with several invites and the same string. One admission answers all that still wait and uses up
+  all of their invites, so it does not matter which one is newest. A request the person refused no longer
+  waits (the relay may hand it to a new session again, and then it does): a later yes to a request on an
+  own-device invite gives the trust it says. A confirmation is only for the request the
+  person was shown: once its invite is over, no other request stands in for it. The client counts what
+  waits when it signs; two admin processes share no lock for this, so a request that only
   another process has received and not yet written down can be missed.
 - **After use or expiry.** The admin client records each invite, refuses a join for one already used
   or past its expiry by its own clock, and deletes the secret. A relay that ignores "used" gains

@@ -498,10 +498,11 @@ export class MeshRelay {
     for (const c of same.slice(0, Math.max(0, same.length - this.limits.pendingJoinsPerInvite + 1))) {
       this.shut(c, this.host.getState(c)!, CLOSE.replaced, "replaced by a newer join");
     }
-    // Admitted, but a relay that stopped part way left this join waiting: no admin can add it again.
-    const admitted = pending !== undefined && this.roster().devices.some((d) => d.id === body.device.id);
-    if (inv.joiner !== null || admitted) {
-      // The joined device missed `joined`: it gets the answer again, then authenticates.
+    if (inv.joiner !== null || this.roster().devices.some((d) => d.id === body.device.id)) {
+      // Admitted already, on this invite or another: no admin can add it again. It gets the answer (once
+      // more, when it missed `joined`), then authenticates. Its invite is used, and waits for nobody.
+      this.store.putInvite({ ...inv, joiner: body.device.id });
+      this.store.deleteJoin(inv.id);
       this.host.setState(conn, { ...st, join: inv.id, deadline: now + this.limits.authDeadlineMs });
       return this.emit(conn, { t: "joined", ...this.page(inv.pinSeq) });
     }

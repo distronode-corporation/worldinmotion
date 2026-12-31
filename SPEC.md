@@ -7,8 +7,9 @@ hold a WebSocket and do the crypto below can be a peer.
 Version note, unreleased: section 5 says which join a relay answers when one device has more than one
 waiting, as after a join its admin refused: all of them. Their invites are used, and every connection
 the device still waits on gets `joined`, again when it asks again. Expired joins do not count. Before,
-the answer could go to a join whose connection was gone. For an admin client too, one admission answers
-all of that device's requests, with the smallest trust among their invites.
+the answer could go to a join whose connection was gone. A device that is admitted already gets `joined`
+on any invite. For an admin client too, one admission answers all of that device's waiting requests, with
+the smallest trust among their invites.
 No frame, kind or field changes, so every existing client and relay stays compatible. This is a `wim/1`
 change.
 
@@ -506,11 +507,14 @@ sends:
   and MUST send `joined` on every connection that waits on one of them. A join whose invite has expired
   counts for neither, whether or not the relay has removed it yet.
 - A connection of that device that missed the answer MAY send its `join` again on the invite it waited
-  on: the relay answers `joined` and asks no admin. A relay sends no admin the waiting joins of a device the roster lists or has revoked.
-- The published roster names no invite, so one admission answers every request of that device. The
-  admin client counts all it has received when it signs, treats all of their invites as used, and gives the device the smallest trust among
-  them, so own-device trust (section 6a) only when every one of those invites was made for a device of
-  the person's own. A client that gives less than an invite promised SHOULD say so. A confirmation is for
+  on: the relay answers `joined` and asks no admin. So it does for any `join` of a device the roster lists,
+  also on a new invite, which is then used for that device. A relay sends no admin the joins of a device the
+  roster lists or has revoked.
+- The published roster names no invite, so one admission answers every request of that device that still
+  waits. The admin client counts those that wait with it when it signs, treats all of their invites as used,
+  and gives the device the smallest trust among them, so own-device trust (section 6a) only when every one of
+  those invites was made for a device of the person's own. A request the person refused no longer waits,
+  unless the relay hands it to the client again. A client that gives less than an invite promised SHOULD say so. A confirmation is for
   the invite the person was shown: when that one is over by then, the client MUST NOT admit the device
   on another in its place.
 

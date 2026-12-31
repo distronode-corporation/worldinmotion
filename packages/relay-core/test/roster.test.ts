@@ -431,6 +431,25 @@ describe.each(KINDS)("invites and joins (%s store)", (kind) => {
     for (let i = 0; i < most; i++) invite(w);
   });
 
+  it("answers a device that is admitted already at once when it joins with a new invite, and uses that invite", () => {
+    const w = world(kind);
+    const { d, joinWith } = joiner(w);
+    w.h.drop(joinWith(invite(w)));
+    const next = publish(w, { add: [d.record] });
+    const fresh = invite(w);
+    w.root.conn.take();
+    const c = joinWith(fresh);
+    expect(c.last()).toEqual({ t: "joined", chain: [next], more: false });
+    expect(w.root.conn.of("join.request")).toEqual([]);
+    expect(w.h.store.getInvite(fresh.inviteId)!.joiner).toBe(d.id);
+    expect(w.h.store.joins()).toEqual([]);
+    expect(w.h.store.liveInviteCount(w.admin.id, w.h.now)).toBe(0);
+    // Used: nobody else joins with it.
+    const rival = w.h.open();
+    w.h.sendFrame(rival, createJoin(fresh.parsed, "rival", dev("rival").keys, rival.nonce));
+    expect(rival.last()).toMatchObject({ code: "invite_used" });
+  });
+
   it("answers an admitted device whose join a relay that stopped part way left waiting", () => {
     const w = world(kind);
     const { d, joinWith } = joiner(w);
@@ -444,6 +463,8 @@ describe.each(KINDS)("invites and joins (%s store)", (kind) => {
     const later = new Client(w.h, w.admin, "later");
     expect(later.connect().filter((f) => f["t"] === "join.request")).toEqual([]);
     expect(joinWith(a).last()["t"]).toBe("joined");
+    expect(w.h.store.getInvite(a.inviteId)!.joiner).toBe(d.id);
+    expect(w.h.store.joins()).toEqual([]);
   });
 
   it("asks an admin that connects later only about devices that can still be admitted", () => {

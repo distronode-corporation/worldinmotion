@@ -11,7 +11,7 @@ import { b64u, canonBytes, createJoin, generateDeviceKeys, parseInvite, sasFor, 
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { admitPending, issueInvite, joinMesh, promoteDevice } from "../src/admin.ts";
+import { admitPending, decideJoin, issueInvite, joinMesh, promoteDevice } from "../src/admin.ts";
 import { ClientError, MeshSession } from "../src/client.ts";
 import { Invites, PENDING_MAX, PendingJoins, sameCode } from "../src/joins.ts";
 import { MeshFiles } from "../src/mesh.ts";
@@ -158,6 +158,30 @@ describe("join requests kept on an admin device", () => {
       for (const id of j.ids) expect((await invites.get(id))!.used, name).toBe(true);
     }
     expect((await pending.list(s.roster, invites, now)).map((r) => r.id)).toEqual([other.id]);
+  }, 20_000);
+
+  it("count only while they wait: one the person refused does not take the trust from a later own-device invite", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const s = await session(devices[0]!, mesh, relay, { name: "a" });
+    const pending = new PendingJoins(s.mesh, FS);
+    const d = await newDevice("newbox");
+    /** The device asks with an invite, and the person answers; a refused request is dropped, as `wim invite` does. */
+    const ask = async (own: boolean, yes: boolean) => {
+      const inv = await issueInvite(s, { ttlMs: 3_600_000, auto: false, own, now: Date.now });
+      const body = new Promise<JoinBody>((resolve) => s.once("join", resolve));
+      const joined = joinMesh({ home: d.home, device: d.device, code: inv.code, dialer: relay.dialer, now: Date.now, showSas: () => undefined }).catch(() => undefined);
+      const decision = await decideJoin(s, await body, async () => yes, Date.now);
+      await s.settled();
+      if (!yes) await pending.remove(inv.inviteId, d.device.id);
+      return { decision, joined };
+    };
+    expect((await ask(false, false)).decision).toMatchObject({ outcome: "refused" });
+    // Yes to a request on an invite for a device of their own: that trust is what they agreed to.
+    const second = await ask(true, true);
+    expect(second.decision).toEqual({ outcome: "admitted", name: "newbox", trusted: true });
+    expect((await s.mesh.loadConfig()).policy[d.device.id]).toBe("deliver");
+    await second.joined;
   }, 20_000);
 
   it("give no trust from an own-device invite whose request was refused and comes back", async () => {

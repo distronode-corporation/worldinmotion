@@ -174,13 +174,17 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
   const { record, device, sas } = screened;
   const own = ownInvite(record);
   if (!record.auto && !(await confirm({ name: device.name, id: device.id, sas, own }))) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
-  // The person took a while: what came meanwhile counts too, and this invite may be over by now.
-  await session.settled();
+  // The person took a while: this invite may be over by now.
   const still = await screenJoin(invites, session.roster, body, now());
   if (still.outcome !== "ok") return still;
   const pending = new PendingJoins(session.mesh, session.files.env);
-  const others = (await pending.list(session.roster, invites, now())).filter((p) => p.id === device.id && p.invite !== record.id);
-  await publishRoster(session, (current) => nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now()));
+  let others: Awaited<ReturnType<typeof pending.list>> = [];
+  await publishRoster(session, async (current) => {
+    // Read just before signing: what came while the person decided, or while this waited for its turn, counts too.
+    await session.settled();
+    others = (await pending.list(current, invites, now())).filter((p) => p.id === device.id && p.invite !== record.id);
+    return nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now());
+  });
   for (const id of [record.id, ...others.map((p) => p.invite)]) {
     await invites.markUsed(id);
     // Other requests on this invite (someone else's who also held the code) can never be admitted now.
