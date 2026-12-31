@@ -103728,6 +103728,7 @@ var Watcher = class {
       }
       incident.status = "acked";
       incident.by = "phone";
+      this.d.log(`incident ${id3}: acknowledged by a verified caller`);
       const saved = (await readState(this.d.stateDir)).state.incidents[incident.key];
       return saved?.id === id3 && saved.status === "acked" && saved.by === "phone";
     });
@@ -104043,6 +104044,7 @@ var Watcher = class {
    */
   page(channel, incidents, now) {
     const owner = ++this.attempts;
+    const resumed = incidents.every((i6) => this.underWay.has(i6.id));
     for (const i6 of incidents) {
       this.owner.set(i6.id, owner);
       i6.status = "paging";
@@ -104068,7 +104070,7 @@ var Watcher = class {
       this.d.log(`${incidents.length} more alert(s) page at once, beside the page in progress, which places no call`);
     }
     const ids = new Set(incidents.map((i6) => i6.id));
-    const page = { ids, calls, joined: /* @__PURE__ */ new Map(), owner };
+    const page = { ids, calls, joined: /* @__PURE__ */ new Map(), owner, resumed };
     this.pages.add(page);
     const summary = summaryOf(incidents);
     this.background(
@@ -104193,7 +104195,7 @@ var Watcher = class {
       page.calls = true;
     }
     const ids = page.ids;
-    const provider = this.d.voice && p4.call.attempts > 1 ? this.d.voice(phone.provider, () => Object.values(this.state.incidents).filter((i6) => ids.has(i6.id) && i6.firing && i6.status === "paging").map((i6) => i6.id), p4.call.attempts) : phone.provider;
+    const provider = this.d.voice && p4.call.attempts > 1 ? this.d.voice(phone.provider, () => Object.values(this.state.incidents).filter((i6) => ids.has(i6.id) && i6.firing && i6.status === "paging").map((i6) => i6.id), p4.call.attempts, page.resumed) : phone.provider;
     const r6 = await escalate(
       { to: phone.to, from: p4.from, smsFrom, message: message4, summary, call: p4.call },
       { provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), onAttempt: () => void (page.attempt = ++this.mark), summary: () => this.spoken(page), ...this.d.signal === void 0 ? {} : { signal: this.d.signal } }
