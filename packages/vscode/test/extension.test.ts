@@ -142,6 +142,8 @@ describe("activate", () => {
     expect(t.get("worldinmotion.mesh")!.message).toBe("Not connected (starting).");
     await waitFor(() => expect(api!.store.messages.length).toBe(2));
     await waitFor(() => expect(t.get("worldinmotion.held")!.badge).toEqual({ value: 1, tooltip: "1 held for you" }));
+    // The board's number is the Mesh view's, where the Board group is first.
+    expect(t.get("worldinmotion.mesh")!.badge).toBeUndefined();
     expect(t.get("worldinmotion.mesh")!.message).toBeUndefined();
     expect(t.get("worldinmotion.rooms")!.message).toBeUndefined();
     expect(t.get("worldinmotion.leases")!.message).toBeUndefined();

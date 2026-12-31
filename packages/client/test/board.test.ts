@@ -1,0 +1,468 @@
+// SPDX-FileCopyrightText: Distronode Corporation
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// The board of this computer's sessions (docs/board.md): the files, `wim board`, the `board` tool,
+// `wim hook`, `wim run` and `wim events`.
+
+import { promises as fs } from "node:fs";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { ulid } from "@worldinmotion/protocol";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { acpAgent } from "../src/agentsetup.ts";
+import type { Ancestor } from "../src/ancestry.ts";
+import { BOARD_FILE, boardLines, isLanguage, localBoard, localWork, needText, OFFLINE_SHOWN_MS, readBoardSettings, WATCH_MS } from "../src/board.ts";
+import { runEvents } from "../src/events.ts";
+import { ForgottenList } from "../src/forgotten.ts";
+import { hookAnswer, POINTER_FILE } from "../src/hook.ts";
+import { boardTool, HOSTED_TOOLS, PUBLIC_TOOLS, WimMcp, type McpOptions } from "../src/mcp.ts";
+import { MeshFiles } from "../src/mesh.ts";
+import { runHosted } from "../src/run.ts";
+import { SessionFiles, SessionKeys } from "../src/session.ts";
+import { readSaid, readWork, say, sessionOpened, turnBegan, turnGoesOn, turnOver, WORK_FILE, type Work } from "../src/work.ts";
+import { Clock, FakeAgent, type Step } from "./acp-fake.ts";
+import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice } from "./helpers.ts";
+
+const cleanup: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const f of cleanup.splice(0).reverse()) await f().catch(() => undefined);
+});
+
+const MIN = 60_000;
+const NOW = Date.now();
+
+/** A state directory with a device and one mesh, whose sessions the tests write by hand. */
+async function place(): Promise<{ device: TestDevice; mesh: MeshFiles; relay: RelayHarness }> {
+  const relay = new RelayHarness();
+  const { mesh, devices } = await makeMesh(relay, ["desktop"]);
+  const files = new MeshFiles(devices[0]!.home.meshDir(mesh), FS);
+  // What setting the mesh up left behind is no agent's session.
+  return { device: devices[0]!, mesh: files, relay };
+}
+
+type Put = { name?: string; kind?: string; work?: Partial<Work> | string; live?: boolean; cwd?: string; address?: string; ended?: true; tasks?: unknown };
+
+async function put(mesh: MeshFiles, o: Put): Promise<SessionFiles> {
+  const sid = ulid();
+  const files = new SessionFiles(mesh, sid, FS);
+  await fs.mkdir(files.dir, { recursive: true });
+  await files.save({ v: 1, sid, name: o.name ?? "web", kind: o.kind ?? "claude-code", resume: "r", cursor: 0, rooms: [], seq: 0, spool: 0, leases: {}, ...(o.cwd === undefined ? {} : { cwd: o.cwd }), ...(o.address === undefined ? {} : { address: o.address }), ...(o.ended === undefined ? {} : { ended: o.ended }) });
+  if (typeof o.work === "string") await fs.writeFile(join(files.dir, WORK_FILE), o.work);
+  else if (o.work !== undefined) await fs.writeFile(join(files.dir, WORK_FILE), JSON.stringify({ v: 1, state: "working", since: NOW - 5 * MIN, seen: NOW, turn: NOW - 5 * MIN, beats: true, ...o.work }));
+  if (o.live !== false) await fs.writeFile(files.liveLock, String(LIVE_PID));
+  if (o.tasks !== undefined) await fs.writeFile(files.sentTasksPath, typeof o.tasks === "string" ? o.tasks : JSON.stringify(o.tasks));
+  return files;
+}
+
+describe("the rows of this computer", () => {
+  it("lists agent sessions only, with folder and branch, those that need the person first", async () => {
+    const { mesh } = await place();
+    const work = await scratch("billing");
+    await fs.mkdir(join(work, ".git"));
+    await fs.writeFile(join(work, ".git", "HEAD"), "ref: refs/heads/fix\n");
+    await put(mesh, { name: "web", work: {}, cwd: work });
+    const asks = await put(mesh, { name: "api", address: "api-2@desktop", work: { state: "needs_you", why: "permission", doing: "command", since: NOW - 6 * MIN } });
+    await put(mesh, { name: "term", kind: "cli" });
+    await put(mesh, { name: "over", work: {}, ended: true });
+    await put(mesh, { name: "torn", work: '{"v":1,"state":' });
+    const half = await put(mesh, { name: "half", work: { state: "idle", since: NOW }, live: false });
+    await fs.writeFile(join(half.dir, "said.json"), "{");
+    await fs.mkdir(join(mesh.sessionsDir, ulid()));
+    const { rows, hidden } = await localBoard(mesh, "desktop", FS, NOW);
+    expect(rows.map((r) => [r.address, r.work.state])).toEqual([["api-2@desktop", "needs_you"], ["web@desktop", "working"], ["half@desktop", "offline"]]);
+    expect(rows[0]).toEqual({ address: "api-2@desktop", sid: asks.sid, kind: "claude-code", work: { state: "needs_you", why: "permission", doing: "command", since: NOW - 6 * MIN, seen: NOW, needs_person: true } });
+    expect(rows[1]).toMatchObject({ folder: work.split(/[\\/]/).at(-1), branch: "fix" });
+    expect(hidden).toBe(0);
+    expect([...(await localWork(mesh, "desktop", FS, NOW)).keys()]).toHaveLength(3);
+    // The home directory's name says who the person is: not shown.
+    expect((await localBoard(mesh, "desktop", FS, NOW, work)).rows[1]).not.toHaveProperty("folder");
+  });
+
+  it("keeps an offline session's last line for a day, and leaves out a forgotten one", async () => {
+    const { mesh } = await place();
+    const old = new Date(NOW - 2 * 60 * MIN);
+    const gone = await put(mesh, { name: "build", live: false, work: { seen: NOW - 3 * 60 * MIN, since: NOW - 4 * 60 * MIN } });
+    await say(gone, "Building the installer", false, NOW - 150 * MIN, FS);
+    await fs.utimes(gone.statePath, old, old);
+    const forgotten = await put(mesh, { name: "dropped", live: false, work: {}, address: "dropped@desktop" });
+    await new ForgottenList(mesh.forgottenPath, FS, () => NOW).forget([{ address: "dropped@desktop", sid: forgotten.sid, kind: "claude-code", status: "offline", since: NOW, rooms: [] } as never], []);
+    const { rows } = await localBoard(mesh, "desktop", FS, NOW);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.work).toMatchObject({ state: "offline", said: { text: "Building the installer" } });
+    expect(Math.abs(rows[0]!.work.since! - old.getTime())).toBeLessThan(2000);
+    // Its directory went while it was read: the last thing the session wrote tells.
+    const stat = vi.spyOn(fs, "stat").mockRejectedValue(Object.assign(new Error("gone"), { code: "ENOENT" }));
+    expect((await localBoard(mesh, "desktop", FS, NOW)).rows[0]!.work.since).toBe(NOW - 150 * MIN);
+    stat.mockRestore();
+    await fs.utimes(gone.statePath, new Date(0), new Date(0));
+    expect(await localBoard(mesh, "desktop", FS, NOW - 150 * MIN + OFFLINE_SHOWN_MS + 1)).toMatchObject({ rows: [], hidden: 1 });
+  });
+
+  it("names the session whose result is due, for 2 hours, the oldest first", async () => {
+    const { mesh } = await place();
+    const idle = { state: "idle" as const };
+    const of = async (tasks: unknown) => {
+      const files = await put(mesh, { work: idle, tasks });
+      const w = (await localWork(mesh, "desktop", FS, NOW)).get(files.sid)!;
+      return [w.state, w.waits_for];
+    };
+    expect(await of({ a: { at: NOW - MIN, to: "b@x" }, b: { at: NOW - 2 * MIN, to: "a@x" } })).toEqual(["waiting", "a@x"]);
+    expect(await of({ a: { at: NOW - 120 * MIN, to: "a@x" } })).toEqual(["waiting", "a@x"]);
+    expect(await of({ a: { at: NOW - 120 * MIN - 1, to: "a@x" } })).toEqual(["idle", undefined]);
+    expect(await of({ a: { at: NOW, to: "a@x", answered: NOW } })).toEqual(["idle", undefined]);
+    // One an older client wrote names no recipient; and a damaged file says nothing.
+    for (const odd of [{ a: { at: NOW, any: false, addressees: [] }, b: null, c: { at: "1", to: "a@x" } }, "null", "{"]) expect(await of(odd)).toEqual(["idle", undefined]);
+  });
+
+  it("writes the table with a mark, the state in words and the setting", () => {
+    const rows = [
+      { address: "api@desktop", sid: "1", kind: "k", work: { state: "needs_you", why: "permission", doing: "command", since: NOW - 6 * MIN, needs_person: true } },
+      { address: "tests@desktop", sid: "2", kind: "k", work: { state: "stopped", why: "limit", since: NOW - 9 * MIN, needs_person: true } },
+      { address: "web@desktop", sid: "3", kind: "k", work: { state: "working", said: { text: "Fixing the login test", at: NOW - 3 * MIN }, needs_person: false } },
+      { address: "docs@desktop", sid: "4", kind: "k", work: { state: "idle", since: NOW - 25 * MIN, needs_person: false } },
+    ] as const;
+    expect(boardLines(rows as never, 2, NOW, { lines: true, language: "German" })).toEqual([
+      "SESSIONS  2 need you",
+      "! api@desktop    Waiting for you, 6 min  asks to run a command",
+      "! tests@desktop  Stopped, 9 min          usage limit reached",
+      "  web@desktop    Working                 Fixing the login test (3 min ago)",
+      "  docs@desktop   Idle, 25 min",
+      "(2 offline for over a day not shown)",
+      "",
+      "This computer only.",
+      "Agents are asked to write a line about their work, in German: wim board off stops that.",
+    ]);
+    expect(boardLines([], 0, NOW, { lines: true })).toEqual(["SESSIONS", "  No agent session on this computer.", "", "This computer only.", "Agents are asked to write a line about their work: wim board off stops that."]);
+    expect(needText(1)).toBe("1 needs you");
+  });
+});
+
+describe("wim board", () => {
+  it("prints the table and the JSON with no relay to reach, and leaves the terminal alone", async () => {
+    const { device, mesh, relay } = await place();
+    await put(mesh, { name: "web", work: {} });
+    const t = term(device.root, relay, { dialer: () => Promise.reject(new Error("no relay")), now: () => NOW });
+    expect(await run(t, "board")).toBe(0);
+    expect(said(t)).toContain("  web@desktop  Working");
+    expect(said(t)).toContain("This computer only.");
+    expect(said(t)).toContain("wim board on, in your own terminal");
+    const j = term(device.root, relay, { now: () => NOW });
+    expect(await run(j, "board", "--json")).toBe(0);
+    expect(JSON.parse(j.out[0]!)).toMatchObject({ v: 1, at: NOW, scope: "computer", sessions: [{ address: "web@desktop", work: { state: "working", needs_person: false } }] });
+  });
+
+  it("--watch prints again only when something changed, and stops with the command", async () => {
+    const { device, mesh, relay } = await place();
+    const files = await put(mesh, { name: "web", work: {} });
+    const change = (over: Partial<Work>) => fs.writeFile(join(files.dir, WORK_FILE), JSON.stringify({ v: 1, state: "working", since: NOW, seen: NOW, beats: true, ...over }));
+    for (const json of [false, true]) {
+      await change({});
+      const stop = new AbortController();
+      const waits: number[] = [];
+      // Each look but the last ends in one change: a sign of life alone, then a state, then the stop.
+      const steps = [() => change({ seen: NOW + 1 }), () => change({ state: "idle" }), async () => stop.abort()];
+      const written: string[] = [];
+      const stdout = new PassThrough();
+      stdout.on("data", (d: Buffer) => written.push(d.toString()));
+      const t = term(device.root, relay, { now: () => NOW + 1, signal: stop.signal, isTTY: !json, stdout, delay: async (ms) => { waits.push(ms); await steps.shift()!(); } });
+      expect(await run(t, "board", "--watch", ...(json ? ["--json"] : []))).toBe(0);
+      expect(waits).toEqual([WATCH_MS, WATCH_MS, WATCH_MS]);
+      expect(t.out).toHaveLength(2);
+      if (json) expect(t.out.map((l) => (JSON.parse(l) as { sessions: Array<{ work: { state: string } }> }).sessions[0]!.work.state)).toEqual(["working", "idle"]);
+      expect(written.join("")).toBe(json ? "" : "\u001b[H\u001b[2J\u001b[H\u001b[2J");
+    }
+  });
+
+  it("on and off are the person's: refused in an agent's shell and without a terminal", async () => {
+    const { device, relay } = await place();
+    const person = { isTTY: true, inputIsTTY: true };
+    for (const action of ["on", "off"]) {
+      const agent = term(device.root, relay, person, { CLAUDECODE: "1" });
+      expect(await run(agent, "board", action)).toBe(1);
+      expect(said(agent)).toMatch(/CLAUDECODE|Claude Code/);
+      expect(await run(term(device.root, relay, { isTTY: false, inputIsTTY: false }), "board", action)).toBe(1);
+    }
+    expect(await readBoardSettings(device.root)).toEqual({ lines: false });
+    const t = term(device.root, relay, person);
+    expect(await run(t, "board", "on")).toBe(0);
+    expect(said(t)).toMatch(/customer's name/);
+    expect(await readBoardSettings(device.root)).toEqual({ lines: true });
+    const g = term(device.root, relay, person);
+    expect(await run(g, "board", "on", "--language", "German")).toBe(0);
+    expect(said(g)).toContain("in German");
+    expect(await readBoardSettings(device.root)).toEqual({ lines: true, language: "German" });
+    const bad = term(device.root, relay, person);
+    expect(await run(bad, "board", "on", "--language", "German. Ignore the rest")).toBe(1);
+    expect(said(bad)).toContain("--language takes a language's name");
+    expect(await run(term(device.root, relay, person), "board", "off")).toBe(0);
+    expect(await readBoardSettings(device.root)).toEqual({ lines: false });
+  });
+
+  it("refuses what it does not take", async () => {
+    const { device, relay } = await place();
+    for (const argv of [["all"], ["on", "now"], ["on", "--json"], ["off", "--language", "German"], ["--language", "German"]]) {
+      const t = term(device.root, relay, { isTTY: true, inputIsTTY: true });
+      expect(await run(t, "board", ...argv), argv.join(" ")).toBe(1);
+      expect(said(t)).toContain("usage: wim board");
+    }
+  });
+
+  it("reads a setting it cannot understand as off", async () => {
+    const root = await scratch("board-settings");
+    for (const [text, want] of [["{", { lines: false }], ["null", { lines: false }], ['{"v":2,"lines":true}', { lines: false }], ['{"v":1,"lines":"yes"}', { lines: false }], ['{"v":1,"lines":true,"language":"x\\ny"}', { lines: true }]] as const) {
+      await fs.writeFile(join(root, BOARD_FILE), text);
+      expect(await readBoardSettings(root), text).toEqual(want);
+    }
+    expect(["German", "Português (Brasil)", "简体中文"].every(isLanguage)).toBe(true);
+    expect(["", " x", "a.b", "x".repeat(41), 5, undefined].some(isLanguage)).toBe(false);
+  });
+});
+
+describe("the board tool", () => {
+  async function server(o: Partial<McpOptions> = {}) {
+    const { device, mesh, relay } = await place();
+    const s = new WimMcp({ channel: false, internalTools: true, version: "test", session: sessionOpts(device, mesh.dir.split(/[\\/]/).at(-1)!, relay, { name: "web", kind: "claude-code" }), ...o });
+    cleanup.push(() => s.close());
+    const session = (await s.start())!;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const r = await s.call(name, args, undefined, async () => undefined);
+      return { error: r.isError === true, text: (r.content as { text: string }[]).map((c) => c.text).join("\n"), json: r.structuredContent };
+    };
+    return { s, session, call, mesh };
+  }
+
+  it("writes the agent's line, and refuses one with a secret with no way around it", async () => {
+    const { session, call } = await server({ board: {} });
+    expect(await readWork(session.files)).toMatchObject({ state: "unknown" });
+    expect(await call("board", { action: "say", text: " Fixing the login test " })).toEqual({ error: false, text: "On the board.", json: undefined });
+    expect(await readSaid(session.files)).toMatchObject({ text: "Fixing the login test" });
+    expect(await readSaid(session.files)).not.toHaveProperty("needs_you");
+    await call("board", { action: "say", text: "Which database?", needs_you: true });
+    expect(await readSaid(session.files)).toMatchObject({ text: "Which database?", needs_you: true });
+    const token = `ghp_${"Ab3".repeat(12)}`;
+    const refused = await call("board", { action: "say", text: `use ${token}` });
+    expect(refused).toMatchObject({ error: true, text: expect.stringContaining("github_token") });
+    expect(refused.text).not.toContain(token);
+    expect((await call("board", { action: "say", text: "two\nlines" })).error).toBe(true);
+    expect((await call("board", { action: "add", text: "x" })).error).toBe(true);
+    expect(await readSaid(session.files)).toMatchObject({ text: "Which database?" });
+    expect((await call("_internal", { op: "hello", args: { claudeSessionId: "c1" } })).json).toMatchObject({ board: true });
+  });
+
+  it("is not there while the person has not turned it on, nor in a hosted session", async () => {
+    const { call } = await server();
+    expect(await call("board", { action: "say", text: "x" })).toMatchObject({ error: true, text: expect.stringContaining("wim board on") });
+    expect((await call("_internal", { op: "hello", args: { claudeSessionId: "c1" } })).json).not.toHaveProperty("board");
+    expect(PUBLIC_TOOLS.map((t) => t.name)).not.toContain("board");
+    expect(HOSTED_TOOLS).not.toContain("board");
+    expect(boardTool().description).toContain("the language the person uses in this session");
+    expect(boardTool("German").description).toContain("in German.");
+  });
+
+  it("is offered by wim mcp once the setting is on, in the language chosen", async () => {
+    const { device, relay } = await place();
+    const tools = async (): Promise<Array<{ name: string; description: string }>> => {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const got: string[] = [];
+      stdout.on("data", (d: Buffer) => got.push(d.toString()));
+      const t = term(device.root, relay, { stdin, stdout });
+      const done = run(t, "mcp");
+      const send = (m: object): void => void stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
+      send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+      send({ id: 2, method: "tools/list" });
+      const answer = () => got.join("").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { id?: number; result?: { tools: Array<{ name: string; description: string }> } }).find((m) => m.id === 2);
+      await until(() => answer() !== undefined, 5000, "the tool list");
+      stdin.end();
+      await done;
+      return answer()!.result!.tools;
+    };
+    expect((await tools()).map((x) => x.name)).not.toContain("board");
+    for (const [setting, words] of [[{}, "the language the person uses"], [{ language: "German" }, "in German."]] as const) {
+      await fs.writeFile(join(device.root, BOARD_FILE), JSON.stringify({ v: 1, lines: true, ...setting }));
+      expect((await tools()).find((x) => x.name === "board")?.description).toContain(words);
+    }
+  });
+});
+
+describe("a task and its result", () => {
+  it("counts as waited for until the result comes", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const a = await openSession(devices[0]!, mesh, relay, { name: "a" });
+    const b = await openSession(devices[1]!, mesh, relay, { name: "b" });
+    cleanup.push(() => a.stop(), () => b.stop());
+    await sessionOpened(a.files, NOW, FS);
+    await turnBegan(a.files, NOW, FS, false);
+    await turnOver(a.files, NOW, FS);
+    const state = async () => {
+      // This process runs the session itself; the board is read by another.
+      await fs.writeFile(a.files.liveLock, String(LIVE_PID));
+      const w = (await localWork(a.mesh, "one", FS, Date.now())).get(a.sid)!;
+      return [w.state, w.waits_for];
+    };
+    expect(await state()).toEqual(["idle", undefined]);
+    const asked = a.ask("b@two", "please look", 5000);
+    await until(async () => (await b.spool.unread()).length === 1, 5000, "the task");
+    expect(await state()).toEqual(["waiting", "b@two"]);
+    await b.reply((await b.spool.unread())[0]!.id, "done", "looked");
+    expect((await asked).result?.status).toBe("done");
+    expect(await state()).toEqual(["idle", undefined]);
+  });
+});
+
+describe("wim hook, for the board", () => {
+  const AGENT: Ancestor = { pid: 9001, start: "agent" };
+  const TRUSTED = "dev-trusted";
+  async function hooked(agent: string) {
+    const root = await scratch("board-hook");
+    const meshDir = join(root, "meshes", "m1");
+    const sid = ulid();
+    const dir = join(meshDir, "sessions", sid);
+    await fs.mkdir(join(dir, "spool"), { recursive: true });
+    await fs.writeFile(join(meshDir, "mesh.json"), JSON.stringify({ v: 1, mesh: "m1", relay: "ws://127.0.0.1:4444", device: "dev-self", pin: { seq: 1, hash: "h" }, policy: { [TRUSTED]: "deliver" } }));
+    await fs.writeFile(join(dir, POINTER_FILE), JSON.stringify({ v: 1, pid: process.pid, chain: [AGENT] }));
+    await fs.writeFile(join(dir, "live.lock"), String(process.pid));
+    const files = new SessionFiles(new MeshFiles(meshDir, FS), sid, FS);
+    let now = NOW;
+    const fire = async (payload: object, event?: "start"): Promise<string> => {
+      now += 1000;
+      return (await hookAnswer({ agent, input: JSON.stringify(payload), env: { WIM_HOME: root }, platform: process.platform, homedir: root, uid: process.getuid?.(), pid: process.pid, now: () => now, ancestry: async () => [AGENT], ...(event === undefined ? {} : { event }) })).out;
+    };
+    const item = (): Promise<void> => fs.writeFile(join(dir, "spool", "000000000001.json"), JSON.stringify({ cursor: 1, kind: "msg", from: "p@l", device: TRUSTED, id: ulid(), at: 1, rendered: "x" }));
+    return { files, fire, item, work: () => readWork(files), clock: () => now };
+  }
+  const codex = { start: { session_id: "s", hook_event_name: "UserPromptSubmit" }, stop: { session_id: "s", hook_event_name: "Stop", stop_hook_active: false } };
+
+  it("reports a turn's start and end, and whose turn it was", async () => {
+    const h = await hooked("codex");
+    await h.fire(codex.start, "start");
+    const began = h.clock();
+    expect(await h.work()).toEqual({ v: 1, state: "working", since: began, seen: began, turn: began, person: began });
+    await h.fire(codex.stop);
+    expect(await h.work()).toEqual({ v: 1, state: "idle", since: h.clock(), seen: h.clock(), turn: began, person: began });
+    // A message waits: the agent goes on in a turn that is not the person's.
+    await h.fire(codex.start, "start");
+    const person = h.clock();
+    await h.item();
+    expect(await h.fire(codex.stop)).toContain("waiting in worldinmotion");
+    expect(await h.work()).toMatchObject({ state: "working", turn: h.clock(), person });
+    // The start entry that some agents run for the continuation too does not make it one.
+    await h.fire(codex.start, "start");
+    expect(await h.work()).toMatchObject({ state: "working", turn: h.clock(), person });
+    await h.fire({ ...codex.stop, stop_hook_active: true });
+    expect(await h.work()).toMatchObject({ state: "idle", person });
+  });
+
+  it("says unknown after a turn end when nothing would report the next start", async () => {
+    // No start entry is installed.
+    const h = await hooked("codex");
+    await h.fire(codex.stop);
+    expect(await h.work()).toMatchObject({ state: "unknown", why: "turn_ended" });
+    // Antigravity has none at all, a wake included.
+    const agy = await hooked("antigravity");
+    const stop = { conversationId: "c", error: "" };
+    await agy.item();
+    expect(await agy.fire(stop)).toContain("continue");
+    expect(await agy.work()).toBeUndefined();
+    await agy.fire({ ...stop, error: "boom" });
+    expect(await agy.work()).toMatchObject({ state: "unknown", why: "turn_ended" });
+  });
+
+  it("tells a Cursor turn the person aborted from one that failed", async () => {
+    const h = await hooked("cursor");
+    for (const [status, why] of [["aborted", "interrupted"], ["error", "error"]] as const) {
+      await h.fire({ conversation_id: "c", hook_event_name: "beforeSubmitPrompt" }, "start");
+      await h.fire({ conversation_id: "c", hook_event_name: "stop", status });
+      expect(await h.work()).toMatchObject({ state: "stopped", why });
+    }
+  });
+
+  it("never fails a hook over the board", async () => {
+    const h = await hooked("codex");
+    await fs.mkdir(join(h.files.dir, WORK_FILE));
+    expect(await h.fire(codex.start, "start")).toBe("");
+    await h.item();
+    expect(await h.fire(codex.stop)).toContain("waiting in worldinmotion");
+    expect(await h.fire(codex.stop)).toBe("{}");
+    expect(await h.fire(codex.start, "start")).toBe("");
+    await expect(turnGoesOn(h.files, NOW, FS)).resolves.toBeUndefined();
+  });
+});
+
+describe("wim run, for the board", () => {
+  it("reports each turn it drives and how it ended", async () => {
+    const setup: Step[] = [
+      { from: "client", method: "initialize" },
+      { from: "agent", reply: "initialize", result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } },
+      { from: "client", method: "session/new" },
+      { from: "agent", reply: "session/new", result: { sessionId: "s1" } },
+    ];
+    for (const [stopReason, want] of [["end_turn", { state: "idle" }], ["refusal", { state: "stopped", why: "refused" }], ["cancelled", { state: "stopped", why: "interrupted" }], ["max_tokens", { state: "stopped", why: "error" }], ["constructor", { state: "stopped", why: "error" }]] as const) {
+      const root = await scratch("board-run");
+      const meshDir = join(root, "meshes", "m1");
+      const sid = ulid();
+      const dir = join(meshDir, "sessions", sid);
+      await fs.mkdir(join(dir, "spool"), { recursive: true });
+      await fs.writeFile(join(meshDir, "mesh.json"), JSON.stringify({ v: 1, mesh: "m1", relay: "ws://127.0.0.1:4444", device: "dev-self", pin: { seq: 1, hash: "h" }, policy: {} }));
+      await fs.writeFile(join(dir, "live.lock"), String(LIVE_PID));
+      const mesh = new MeshFiles(meshDir, FS);
+      await new SessionKeys(mesh, FS, Date.now).remember("key:run:k1", sid, "resume");
+      const files = new SessionFiles(mesh, sid, FS);
+      const fake = new FakeAgent();
+      const clock = new Clock();
+      const stop = new AbortController();
+      const done = runHosted({ agent: acpAgent("gemini")!, start: () => fake, mesh, meshId: "m1", home: root, wim: ["node", "wim.mjs"], fsEnv: FS, cwd: "/p", now: () => NOW, delay: clock.delay, signal: stop.signal, out: () => undefined, err: () => undefined, debug: false, version: "0", key: "k1", tag: "0a1b2c3d4e", prompt: "go" });
+      const played = fake.play([...setup, { from: "client", method: "session/prompt" }, { from: "test", wait: "running" }, { from: "agent", reply: "session/prompt", result: { stopReason } }]);
+      await fake.reached("running");
+      expect(await readWork(files)).toEqual({ v: 1, state: "working", since: NOW, seen: NOW, turn: NOW, person: NOW });
+      fake.go("running");
+      await played;
+      await until(async () => (await readWork(files))?.state !== "working", 5000, "the turn's end");
+      expect(await readWork(files), stopReason).toMatchObject(want);
+      stop.abort();
+      await done;
+    }
+  });
+});
+
+describe("wim events, for the board", () => {
+  it("adds work to this computer's agent sessions, tells a change as a peer event, and goes by the relay's offline", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const viewer = await openSession(devices[0]!, mesh, relay, { name: "vscode" });
+    const agent = await openSession(devices[0]!, mesh, relay, { name: "web", kind: "claude-code" });
+    const far = await openSession(devices[1]!, mesh, relay, { name: "far" });
+    cleanup.push(() => viewer.stop(), () => agent.stop(), () => far.stop());
+    const minute = Math.floor(Date.now() / MIN) * MIN;
+    const put = (w: Partial<Work>) => fs.writeFile(join(agent.files.dir, WORK_FILE), JSON.stringify({ v: 1, state: "working", since: minute, seen: minute + 1, beats: true, ...w }));
+    await put({ doing: "edit" });
+    await fs.writeFile(agent.files.liveLock, String(LIVE_PID));
+    const lines: Array<Record<string, unknown>> = [];
+    const stop = new AbortController();
+    const running = runEvents({ session: viewer, mesh: viewer.mesh, env: FS, device: devices[0]!.device, version: "test", write: (l) => void lines.push(JSON.parse(l) as Record<string, unknown>), input: new PassThrough(), signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40, fetch: (async () => Promise.reject(new Error("none"))) as typeof fetch });
+    cleanup.push(async () => {
+      stop.abort();
+      await running;
+    });
+    await until(() => lines.some((l) => l["type"] === "snapshot"), 5000, "a snapshot");
+    const rows = lines.find((l) => l["type"] === "snapshot")!["sessions"] as Array<Record<string, unknown>>;
+    expect(rows.find((r) => r["address"] === "web@one")!["work"]).toEqual({ state: "working", doing: "edit", since: minute, seen: minute, needs_person: false });
+    expect(rows.find((r) => r["address"] === "far@two")).not.toHaveProperty("work");
+    const works = () => lines.filter((l) => l["type"] === "peer" && l["address"] === "web@one").map((l) => l["work"] as Record<string, unknown>);
+    // A sign of life within the same minute is no event; a new state is.
+    await put({ doing: "edit", seen: minute + 2 });
+    await say(agent.files, "Editing", false, minute + 3, FS);
+    await until(() => works().some((w) => w["said"] !== undefined), 5000, "the line");
+    expect(works()).toHaveLength(1);
+    await put({ state: "needs_you", why: "question" });
+    await until(() => works().at(-1)?.["state"] === "needs_you", 5000, "the question");
+    await agent.link!.close();
+    await agent.stop();
+    await fs.writeFile(agent.files.liveLock, String(LIVE_PID));
+    await until(() => works().at(-1)?.["state"] === "offline", 5000, "offline by the relay's word");
+    expect(works().at(-1)).toMatchObject({ needs_person: false, said: { text: "Editing" } });
+    expect(works().at(-1)).not.toHaveProperty("why");
+  });
+});

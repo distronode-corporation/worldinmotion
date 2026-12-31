@@ -5,6 +5,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { isPermitHook } from '../hooks/permit'
 import { register } from '../hooks/register'
+import { WorkTracker } from '../hooks/work'
 import type { FsEntry, McpToolResult, On } from 'claude-code'
 
 const SERVER = 'plugin:worldinmotion:worldinmotion'
@@ -3124,4 +3125,223 @@ test('a client that names no read directory gets no read marks', async ($, on) =
   await clock.settle()
   expect(w.submitted).toHaveLength(1)
   expect([...w.files.keys()].filter(path => path.endsWith('.read'))).toEqual([])
+})
+
+// The board: what this session does, as the client reads it from work.json (hooks/work.ts).
+const WORK = `${SESSION}/work.json`
+const workOf = (w: World) => JSON.parse(w.files.get(WORK) ?? 'null') as Record<string, unknown> | null
+const turn = (n: number, text = 'fix it') => ({ text, turnId: `t${n}` })
+const typed = (text: string, kind = 'composer') => ({ text, wait: false, origin: { kind } }) as never
+type Engine = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[0]
+const step = async ($: Engine, extra: object = {}) => {
+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, ...extra } as never) as AsyncIterable<unknown>) void _
+}
+
+test('the board file follows the turn: working, a permission prompt, its answer, the end', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on, { tools: { '_permit-done': () => json({ ok: true }) } })
+  on('tool.check', () => ({ decision: 'ask' }))
+  on('ui.render', () => ({ type: 'Text', props: {} }) as never)
+  on('classic.PermissionRequest', () => ({}) as never)
+  const input = { command: 'cat /secret/path && echo hunter2' }
+  const seen: (Record<string, unknown> | null)[] = []
+  await $.session.start(START)
+  const at = workOf(w)!.since as number
+  expect(workOf(w)).toEqual({ v: 1, state: 'idle', since: at, seen: at, beats: true })
+
+  await clock.advance(1000)
+  await $.prompt.submit(typed('fix it'))
+  await $.turn.start(turn(1))
+  expect(workOf(w)).toEqual({ v: 1, state: 'working', doing: 'think', since: at + 1000, seen: at + 1000, turn: at + 1000, person: at + 1000, beats: true })
+
+  await $.tool.check({ tool: 'Bash', input, tool_use_id: 'toolu_b1' })
+  await $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: input, cwd: '/work' } as never)
+  seen.push(workOf(w))
+  // Its row is drawn as waiting, then as running: the person said yes.
+  for (const isRunning of [false, true]) {
+    await $.ui.render({ surface: 'terminal', component: 'ToolUse', requestId: 'r', props: { tool_use_id: 'toolu_b1', tool: 'Bash', input, isRunning } } as never)
+    await clock.advance(1)
+    seen.push(workOf(w))
+  }
+  const asks = { state: 'needs_you', why: 'permission', doing: 'command', since: at + 1000 }
+  expect(seen).toEqual([expect.objectContaining(asks), expect.objectContaining(asks), expect.objectContaining({ state: 'working', seen: at + 1001 })])
+  expect(seen[2]).not.toHaveProperty('why')
+  await $.turn.complete(COMPLETE)
+  const end = workOf(w)!
+  expect(end).toMatchObject({ state: 'idle', turn: at + 1000, person: at + 1000 })
+  expect(Object.keys(end).sort()).toEqual(['beats', 'person', 'seen', 'since', 'state', 'turn', 'v'])
+  // Nothing of the call or the prompt was ever in the file.
+  expect(JSON.stringify([...seen, end])).not.toMatch(/secret|hunter2|fix it|Bash/)
+})
+
+test('a plan is put to the person by the call itself, but not by a helper agent', async ($, on) => {
+  mock.clock(on)
+  const w = world(on)
+  const seen: unknown[] = []
+  on('tool.call', { tool: 'ExitPlanMode' }, () => {
+    seen.push([workOf(w)!.state, workOf(w)!.why])
+    return { result: {} } as never
+  })
+  await $.session.start(START)
+  await $.turn.start(turn(1))
+  await $.tool.call({ tool: 'ExitPlanMode', tool_use_id: 'toolu_p' } as never)
+  await $.tool.call({ tool: 'ExitPlanMode', tool_use_id: 'toolu_q', agentId: 'helper' } as never)
+  expect(seen).toEqual([['needs_you', 'plan'], ['working', undefined]])
+  expect(workOf(w)).toMatchObject({ state: 'working', doing: 'think' })
+})
+
+test('how a turn ended, and what is still due after it, whichever event comes first', async ($, on) => {
+  mock.clock(on)
+  const w = world(on)
+  on('classic.Stop', () => ({}) as never)
+  on('classic.StopFailure', () => ({}) as never)
+  await $.session.start(START)
+  const stop = (extra: object) => $.classic.Stop({ hook_event_name: 'Stop', stop_hook_active: false, ...extra } as never)
+  const fail = (error: string) => $.classic.StopFailure({ hook_event_name: 'StopFailure', error } as never)
+  const end = async (reason: string, before?: () => Promise<unknown>, after?: () => Promise<unknown>) => {
+    await $.turn.start(turn(1))
+    await before?.()
+    await $.turn.complete({ ...COMPLETE, reason, isAborted: reason === 'aborted' } as never)
+    await after?.()
+    const { state, why } = workOf(w)!
+    return [state, why]
+  }
+  const job = () => stop({ background_tasks: [{ id: 'b', type: 'shell', status: 'running', description: 'npm test', command: 'npm test' }], session_crons: [{}] })
+  expect(await end('answer')).toEqual(['idle', undefined])
+  expect(await end('answer', () => stop({}))).toEqual(['idle', undefined])
+  expect(await end('answer', job)).toEqual(['waiting', 'job'])
+  expect(w.files.get(WORK)).not.toContain('npm')
+  expect(await end('answer', undefined, job)).toEqual(['waiting', 'job'])
+  expect(await end('answer', () => stop({ background_tasks: [], session_crons: [{}] }))).toEqual(['waiting', 'wake'])
+  // A Stop that sent the model on is not the end: the next request forgets what was due.
+  expect(await end('answer', async () => (await job(), await step($)))).toEqual(['idle', undefined])
+  expect(await end('aborted')).toEqual(['stopped', 'interrupted'])
+  expect(await end('refusal')).toEqual(['stopped', 'refused'])
+  expect(await end('error')).toEqual(['stopped', 'error'])
+  expect(await end('error', () => fail('rate_limit'))).toEqual(['stopped', 'limit'])
+  expect(await end('error', undefined, () => fail('billing_error'))).toEqual(['stopped', 'limit'])
+  expect(await end('error', () => fail('server_error'))).toEqual(['stopped', 'error'])
+  expect(await end('answer', undefined, () => fail('rate_limit'))).toEqual(['idle', undefined])
+})
+
+test('signs of life are written at most every 10 seconds, and the last one of a burst is not lost', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  on('tool.call', { tool: 'Read' }, () => ({ result: 'x' }) as never)
+  await $.session.start(START)
+  await $.turn.start(turn(1))
+  const began = workOf(w)!.seen as number
+  await clock.advance(2000)
+  await step($)
+  await step($, { agentId: 'helper' })
+  await $.tool.call({ tool: 'Read', file_path: '/x', tool_use_id: 'toolu_r' } as never)
+  expect(workOf(w)!.seen).toBe(began)
+  await clock.advance(7999)
+  expect(workOf(w)!.seen).toBe(began)
+  await clock.advance(5001)
+  expect(workOf(w)!.seen).toBe(began + 2000)
+  await step($)
+  expect(workOf(w)!.seen).toBe(began + 2000)
+  // Idle: nothing more to say, however long.
+  await $.turn.complete(COMPLETE)
+  const idle = w.files.get(WORK)
+  await step($, { agentId: 'helper' })
+  await clock.advance(60_000)
+  expect(w.files.get(WORK)).toBe(idle)
+})
+
+test("only the person's own prompt counts as theirs", async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  await $.session.start(START)
+  await $.prompt.submit(typed('hello'))
+  await $.turn.start(turn(1))
+  const person = workOf(w)!.person
+  await $.turn.complete(COMPLETE)
+  await clock.advance(1000)
+  for (const kind of ['task-notification', 'scheduled-trigger', 'peer']) {
+    await $.prompt.submit(typed('done', kind))
+    await $.turn.start(turn(2, 'done'))
+    expect(workOf(w)!.person, kind).toBe(person)
+    await $.turn.complete(COMPLETE)
+  }
+  await $.prompt.submit(typed('hello', 'bridge'))
+  await $.turn.start(turn(3))
+  expect(workOf(w)!.person).toBe((person as number) + 1000)
+})
+
+test('a turn of 5 minutes with no new line is reminded once, in a tool result, and only when the person asked for lines', async ($, on) => {
+  const clock = mock.clock(on)
+  let board = true
+  const w = world(on, { tools: { _hello: () => json({ spool: SPOOL, sid: 's1', address: 'builder@desk', token: TOKEN, ...(board ? { board: true } : {}) }) } })
+  const appended = mock.session(on)
+  on('tool.call', { tool: 'Read' }, () => ({ result: 'x', context: ['theirs'] }) as never)
+  await $.session.start(START)
+  const said = async (extra: object = {}) => ((await $.tool.call({ tool: 'Read', file_path: '/x', tool_use_id: 'toolu_r', ...extra } as never)) as { context?: string[] }).context
+  await $.turn.start(turn(1))
+  await clock.advance(5 * 60_000 - 1)
+  expect(await said()).toEqual(['theirs'])
+  await clock.advance(1)
+  // A helper agent is not the one to say it.
+  expect(await said({ agentId: 'helper' })).toEqual(['theirs'])
+  const now = (workOf(w)!.turn as number) + 5 * 60_000
+  w.files.set(`${SESSION}/said.json`, JSON.stringify({ v: 1, text: 'Reading', at: now - 60_000 }))
+  expect(await said()).toEqual(['theirs'])
+  await clock.advance(4 * 60_000)
+  expect(await said()).toEqual(['theirs', expect.stringContaining('board tool with action say')])
+  await clock.advance(5 * 60_000)
+  expect(await said()).toEqual(['theirs'])
+  await $.turn.complete(COMPLETE)
+  // The next turn may be reminded again; a damaged line file is no line.
+  w.files.set(`${SESSION}/said.json`, '{')
+  await $.turn.start(turn(2))
+  await clock.advance(5 * 60_000)
+  expect(await said()).toHaveLength(2)
+  await $.turn.complete(COMPLETE)
+  // It never started a turn and appended no row.
+  expect(w.submitted).toEqual([])
+  expect(appended.appended()).toEqual([])
+})
+
+test('without wim board on, no turn is reminded', async ($, on) => {
+  const clock = mock.clock(on)
+  world(on)
+  on('tool.call', { tool: 'Read' }, () => ({ result: 'x' }) as never)
+  await $.session.start(START)
+  await $.turn.start(turn(1))
+  await clock.advance(6 * 60_000)
+  expect(((await $.tool.call({ tool: 'Read', file_path: '/x', tool_use_id: 'toolu_r' } as never)) as { context?: string[] }).context).toBeUndefined()
+})
+
+test('the tracker goes on from a file it wrote, and from nothing else', () => {
+  const file = { v: 1, state: 'waiting', why: 'job', since: 5, seen: 6, turn: 4, beats: true }
+  const after = (text: string | undefined, isBusy: boolean) => {
+    const t = new WorkTracker()
+    t.resume(text, isBusy, 100)
+    return JSON.parse(t.pending(100, true)!) as Record<string, unknown>
+  }
+  expect(after(JSON.stringify(file), false)).toEqual(file)
+  expect(after(JSON.stringify({ ...file, state: 'needs_you' }), true)).toMatchObject({ state: 'needs_you', since: 5 })
+  // It says idle, but a turn runs; the client's own first file; damaged; another writer's.
+  for (const text of [JSON.stringify(file), JSON.stringify({ v: 1, state: 'unknown', since: 1, seen: 1 }), '{', 'null', undefined, JSON.stringify({ ...file, state: 'working', since: 'x' })]) {
+    expect(after(text, true)).toEqual({ v: 1, state: 'working', since: 100, seen: 100, turn: 100, beats: true })
+  }
+  // Two prompts at once: answered one by one.
+  const t = new WorkTracker()
+  expect(t.promptOpened('early', 'Bash', 1)).toBe(false)
+  t.turnStarted(true, 10)
+  t.callStarted('c1', 'Bash', 10)
+  t.callStarted('a', 'mcp__x__y', 11)
+  expect(JSON.parse(t.pending(11, true)!)).toMatchObject({ state: 'working', doing: 'command' })
+  t.callEnded('c1', 11)
+  expect(t.promptOpened('a', 'mcp__x__y', 12)).toBe(true)
+  expect(t.promptOpened('b', 'WebFetch', 13)).toBe(false)
+  expect(t.promptClosed('zzz', 14)).toBe(false)
+  expect(t.promptClosed('a', 15)).toBe(true)
+  expect(JSON.parse(t.pending(15, true)!)).toMatchObject({ state: 'needs_you', why: 'permission', doing: 'web' })
+  expect(t.promptOpened('c', 'AskUserQuestion', 15)).toBe(false)
+  expect(t.promptClosed('b', 16)).toBe(true)
+  expect(JSON.parse(t.pending(16, true)!)).toMatchObject({ state: 'needs_you', why: 'question' })
+  expect(t.promptClosed('c', 16)).toBe(true)
+  expect(JSON.parse(t.pending(16, true)!)).toEqual({ v: 1, state: 'working', doing: 'tool', since: 10, seen: 16, turn: 10, person: 10, beats: true })
 })

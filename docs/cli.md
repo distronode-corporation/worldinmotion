@@ -59,6 +59,12 @@ wim devices pending | wim devices admit <name> <code>
 wim peers [--all] [--probe [--timeout 5s] [--json]] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
 ```
 
+### `wim board`
+
+```text
+wim board [--watch] [--json] | wim board on [--language <language>] | wim board off
+```
+
 ### `wim send`
 
 ```text
@@ -299,11 +305,12 @@ wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor
 | `--full` | invite, test | invite: print the long invite code instead of the short one; test: add the signer and a CI notice to the run |
 | `--help` | every command | print the command's usage lines |
 | `--hold` | ci | ci allow: hold every notice the rule matches for you instead of delivering it |
-| `--json` | events, night-watch, peers, test, wait-idle | one JSON object per line, for scripts (peers `--probe`: one object, `{v, from, timeout_ms, rows}`); night-watch status: the state file as JSON; night-watch service status: the service as JSON |
+| `--json` | board, events, night-watch, peers, test, wait-idle | one JSON object per line, for scripts (peers `--probe`: one object, `{v, from, timeout_ms, rows}`); night-watch status: the state file as JSON; night-watch service status: the service as JSON |
 | `--key-env` | init, mesh, setup, test | the variable holding the relay's operator key (`WIM_CREATE_KEY`), for a relay that needs one to create a mesh |
 | `--keyring` | agent, signer | signer: keep the passphrase in the macOS keychain or libsecret (read SECURITY-MODEL.md section 5.8 first) |
 | `--kind` | mcp | mcp: the label other peers see for this session (never `claude-code`) |
 | `--kit` | agent | agent init: write the deployment kit (systemd units, sudoers line, launcher) into this new or empty directory |
+| `--language` | board | TODO |
 | `--launchd` | codex, night-watch | night-watch units: print a launchd agent for `run`; codex panel-wake units: print the shared app-server's and the waker's launchd agents; codex desktop-wake unit: print the waker's launchd agent; none installs anything |
 | `--limit` | history | history: how many items, at most 200 |
 | `--listen` | alerts | alerts serve: the `host:port` to listen on (default `127.0.0.1:9095`); beyond loopback it needs `--tls-cert` and `--tls-key` |
@@ -353,6 +360,7 @@ wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor
 | `--wait` | recovery, send | send: wait this long for the delivery receipt (up to 1h); recovery show: keep the code on screen until Enter |
 | `--wait-idle` | send | send: wait until each recipient finishes its turn |
 | `--wake-file` | agent | agent init: a file holding the wake code a message must start with |
+| `--watch` | board | TODO |
 | `--wim` | agent, night-watch | night-watch service install, agent install: the standalone wim the service runs (an absolute path to wim.mjs, or the wim command npm installed); default: this wim, else the wim on PATH |
 | `--worker` | agent | agent privileged: the job child the root launcher starts itself (internal) |
 | `--workflow` | ci | ci allow (GitHub): the workflow file a rule takes, such as `ci.yml` |

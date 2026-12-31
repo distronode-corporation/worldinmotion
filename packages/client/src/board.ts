@@ -77,7 +77,7 @@ export async function localWork(mesh: MeshFiles, device: string, env: FsEnv, now
 
 /** The board's rows, in the order they are shown, and how many long-offline sessions were left out. */
 export async function localBoard(mesh: MeshFiles, device: string, env: FsEnv, now: number, home = homedir()): Promise<{ rows: BoardRow[]; hidden: number }> {
-  const forgotten = new Set((await new ForgottenList(mesh.forgottenPath, env, () => now).read()).map((f) => f.sid));
+  const forgotten = new Set((await new ForgottenList(mesh.forgottenPath, env, Date.now).read()).map((f) => f.sid));
   const rows: BoardRow[] = [];
   let hidden = 0;
   for (const sid of await listSessions(mesh)) {
