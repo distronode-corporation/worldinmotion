@@ -113113,7 +113113,6 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const answer = await link3.peers(this.answerMs);
     this.config = await this.o.mesh.loadConfig();
     await this.allCardsRead(link3);
-    await this.cardsOpened;
     return answer.peers.map((p4) => this.withCard(p4, opts.forPane === true));
   }
   /** How a SendMessage target would be treated (the plugin's `_internal` op `route`). */
