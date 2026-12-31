@@ -1,12 +1,13 @@
 # Packaging
 
 How a release reaches each install channel. Every channel carries the same client build: the
-`wim.mjs` that `release.yml` builds from the tag, checks against `SHA256SUMS` and attests.
+`wim.mjs` that `release.yml` builds from the tag, compares with the committed bundle in a separate
+job (`verify-client`), and attests. Each publishing job checks the digest that job accepted.
 For users, [docs/install.md](../docs/install.md) shows how to install from each one.
 
 | Channel | What users run | Built from | Published by |
 |---|---|---|---|
-| GitHub Release | `wim.mjs` + `SHA256SUMS` + `wim.mjs.sigstore.json` (the attestation bundle) | `release.yml` `client` | `release.yml` `draft`, `publish` |
+| GitHub Release | `wim.mjs` + `SHA256SUMS` + `wim.mjs.sigstore.json` (the attestation bundle) | `release.yml` `client`, `verify-client` | `release.yml` `draft`, `publish` |
 | npm | `npx worldinmotion`, `npm install --global worldinmotion` | `packaging/npm` + `wim.mjs` | `release.yml` `npm` (gated) |
 | Homebrew | `brew install distronode-corporation/tap/worldinmotion` | the npm tarball | the tap's `bump-worldinmotion.yml`, in [homebrew-tap](https://github.com/distronode-corporation/homebrew-tap) |
 | VS Code Marketplace | the extension `distronode.worldinmotion` | `packages/vscode` | `release.yml` `marketplace` (gated) |

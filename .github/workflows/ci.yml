@@ -12,10 +12,9 @@ name: CI
 #                      100 percent.
 #   relay-cloudflare   the Workers relay's suite inside workerd.
 #   vscode-extension   the extension's smoke test in a real VS Code, its packaging as a
-#                      .vsix, and the check that the committed client bundle
-#                      equals a fresh build. Called from release.yml with `vsix_artifact`,
-#                      it also uploads that .vsix, which release.yml's gated marketplace and
-#                      openvsx jobs publish.
+#                      .vsix, and the check that the committed client bundle equals a fresh
+#                      build. Called from release.yml with `vsix_artifact`, it also uploads
+#                      that .vsix for release.yml's `verify-vsix`.
 #   claude-code-plugin the Claude Code plugin's own tests.
 #   relay-image        a no-push build of the relay's Dockerfile.
 #   versions           every version string in the repository agrees, and the marketplace
@@ -46,9 +45,9 @@ on:
         default: false
       vsix_artifact:
         description: >-
-          Upload the packaged .vsix as the artifact `vsix`. release.yml sets it, so the
-          extension it publishes is the one this run tested and packaged; on pushes and
-          pull requests nothing is uploaded.
+          Upload the packaged .vsix as the artifact `built-vsix`. release.yml sets it, then
+          verifies its embedded client against the tagged blob before publishing it; on
+          pushes and pull requests nothing is uploaded.
         type: boolean
         default: false
 
@@ -181,11 +180,14 @@ jobs:
           npm run bundle --workspace=worldinmotion
 
       # The GitHub Action runs the committed bundle from the repository at a tag, so it must be
-      # tracked and exactly what the sources build.
+      # exactly what the sources build. The comparison is with the commit itself. release.yml repeats
+      # it in a job of its own.
       - name: the committed client bundle equals a fresh build
         run: |
-          git ls-files --error-unmatch packages/client/dist/wim.mjs
-          git diff --exit-code --stat packages/client/dist/wim.mjs
+          set -euo pipefail
+          expected="$RUNNER_TEMP/committed-wim.mjs"
+          git show "$GITHUB_SHA:packages/client/dist/wim.mjs" > "$expected"
+          cmp "$expected" packages/client/dist/wim.mjs
 
       - name: xvfb
         run: command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
@@ -204,7 +206,7 @@ jobs:
         if: inputs.vsix_artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vsix
+          name: built-vsix
           path: packages/vscode/*.vsix
           if-no-files-found: error
 
