@@ -108244,6 +108244,10 @@ var MeshFiles = class {
   get joinsDir() {
     return join10(this.dir, "joins");
   }
+  /** Notes of the requests that were dropped from there while their invite was still open. */
+  get joinsDroppedPath() {
+    return join10(this.dir, "joins-dropped.json");
+  }
   get sessionsDir() {
     return join10(this.dir, "sessions");
   }
@@ -109755,6 +109759,9 @@ import { join as join15 } from "node:path";
 function ownInvite(r6) {
   return r6.own === true && !r6.auto;
 }
+function inviteOver(invites, id3, now) {
+  return invites.get(id3).then((r6) => r6 === void 0 || r6.used || r6.exp <= now, () => false);
+}
 var Invites = class {
   files;
   env;
@@ -109811,6 +109818,11 @@ function sameCode(typed, sas) {
   return norm(typed) === norm(sas);
 }
 var PENDING_MAX = 16;
+var DROPPED_MAX = 64;
+function isDroppedFile(x2) {
+  const f7 = x2;
+  return f7?.v === 1 && (f7.more === void 0 || typeof f7.more === "number") && Array.isArray(f7.notes) && f7.notes.every((n3) => typeof n3?.id === "string" && typeof n3.name === "string" && typeof n3.invite === "string" && typeof n3.exp === "number");
+}
 var PendingJoins = class {
   /** The requests the last `list` left out because they could not be read, each as `<invite>/<device id>`. */
   skipped = [];
@@ -109826,14 +109838,61 @@ var PendingJoins = class {
   /** Keeps a screened request. True when it was not kept before. */
   async save(body2, exp, now) {
     const path2 = this.path(body2.invite, body2.device.id);
-    const fresh = await withLock(`${this.files.joinsDir}.lock`, async () => {
+    return this.locked(async () => {
       const first = await readJson(path2).catch(() => void 0) === void 0;
       await writeJson(path2, { v: 1, at: now, exp, body: body2 }, this.env);
+      const rows = (await this.entries()).read.sort((x2, y) => Number(x2.file.exp > now) - Number(y.file.exp > now) || x2.file.at - y.file.at);
+      const surplus = rows.slice(0, Math.max(0, rows.length - PENDING_MAX));
+      const waits = surplus.filter((r6) => r6.file.exp > now);
+      const noted = await this.note(now, waits.map(({ file: { body: b6, exp: until } }) => ({ id: b6.device.id, name: b6.device.name, invite: b6.invite, exp: until }))).then(() => true, () => false);
+      for (const r6 of surplus) if (noted || !waits.includes(r6)) await this.drop(r6.name);
       return first;
-    }, this.env);
-    const rows = (await this.entries()).read.sort((x2, y) => Number(x2.file.exp > now) - Number(y.file.exp > now) || x2.file.at - y.file.at);
-    for (const { name } of rows.slice(0, Math.max(0, rows.length - PENDING_MAX))) await this.drop(name);
-    return fresh;
+    });
+  }
+  locked(fn) {
+    return withLock(`${this.files.joinsDir}.lock`, fn, this.env);
+  }
+  /** The notes, or undefined when there are none. Rejects when they cannot be read, with a code when that is the system's doing. */
+  async notes() {
+    const file2 = await whileBusy(() => readJson(this.files.joinsDroppedPath), this.env.platform);
+    if (file2 !== void 0 && !isDroppedFile(file2)) throw new Error(`${this.files.joinsDroppedPath}: not a list of dropped requests`);
+    return file2;
+  }
+  /** Adds notes, and forgets those `gone` names and those whose invite is over. Under the lock. */
+  async note(now, add, gone = () => false) {
+    const old = await this.notes().catch((error64) => {
+      if (error64.code !== void 0) throw error64;
+      return { v: 1, notes: [], more: now + LIMITS.inviteMaxTtlMs };
+    });
+    if (old === void 0 && add.length === 0) return;
+    const invites = new Invites(this.files, this.env, () => now);
+    const all = /* @__PURE__ */ new Map();
+    for (const n3 of [...old?.notes ?? [], ...add]) if (!gone(n3) && !await inviteOver(invites, n3.invite, now)) all.set(`${n3.invite}/${n3.id}`, n3);
+    const sorted = [...all.values()].sort((x2, y) => y.exp - x2.exp);
+    const more = Math.max(old?.more ?? 0, sorted[DROPPED_MAX]?.exp ?? 0);
+    if (sorted.length === 0 && more <= now) await removeFile(this.files.joinsDroppedPath);
+    else await writeJson(this.files.joinsDroppedPath, { v: 1, notes: sorted.slice(0, DROPPED_MAX), ...more > now ? { more } : {} }, this.env);
+  }
+  /**
+   * The requests that still wait but were dropped for newer ones, for the count that decides about
+   * trust. `complete` is false when some may be missing: the notes cannot be read or were too many,
+   * or one could not be written, so that more requests than the limit are `kept`. Read after `list`:
+   * a request dropped in between is in one of the two.
+   */
+  async dropped(roster, invites, now, kept) {
+    let file2;
+    try {
+      file2 = await this.notes();
+    } catch {
+      return { rows: [], complete: false };
+    }
+    const rows = [];
+    for (const n3 of file2?.notes ?? []) {
+      if (n3.exp <= now || roster.devices.some((d6) => d6.id === n3.id) || roster.revoked.includes(n3.id)) continue;
+      const record2 = await invites.get(n3.invite);
+      if (record2?.used === false) rows.push({ ...n3, own: ownInvite(record2) });
+    }
+    return { rows, complete: kept <= PENDING_MAX && (file2?.more ?? 0) <= now };
   }
   /** Removes a file that no longer counts. One that cannot be removed is found again, and counts no more then either. */
   async drop(name) {
@@ -109875,8 +109934,7 @@ var PendingJoins = class {
       this.skipped.push(name.slice(0, -".json".length).replace(".", "/"));
     };
     for (const { name, error: error64 } of unread) {
-      const over = await invites.get(name.split(".")[0]).then((r6) => r6 === void 0 || r6.used || r6.exp <= now, () => false);
-      if (over) await this.drop(name);
+      if (await inviteOver(invites, name.split(".")[0], now)) await this.drop(name);
       else skip2(name, error64);
     }
     for (const { name, file: file2 } of read) {
@@ -109895,11 +109953,14 @@ var PendingJoins = class {
     }
     return rows.sort((x2, y) => x2.at - y.at);
   }
-  /** Drops every request on an invite (it was used), or one device's request on it. */
-  async remove(invite2, device) {
-    for (const name of await listFiles(this.files.joinsDir)) {
-      if (name.startsWith(`${invite2}.${device ?? ""}`)) await tryRemove(join15(this.files.joinsDir, name), this.env);
-    }
+  /** Drops every request on an invite (it was used), or one device's request on it, and the notes of them. */
+  async remove(invite2, now, device) {
+    await this.locked(async () => {
+      for (const name of await listFiles(this.files.joinsDir)) {
+        if (name.startsWith(`${invite2}.${device ?? ""}`)) await tryRemove(join15(this.files.joinsDir, name), this.env);
+      }
+      await this.note(now, [], (n3) => n3.invite === invite2 && (device === void 0 || n3.id === device));
+    });
   }
 };
 
@@ -144520,7 +144581,9 @@ async function decideJoin(session, body2, confirm, now) {
     if (still.outcome !== "ok") throw stop(still);
     received = session.recheckJoins();
     await received;
-    const rows = await pending2.list(current, invites, now(), true);
+    const saved = await pending2.list(current, invites, now(), true);
+    const dropped = await pending2.dropped(current, invites, now(), saved.length);
+    const rows = [...saved, ...dropped.rows];
     rows.push(...session.unsavedJoins.values());
     if (received !== session.joinsKept()) throw again();
     const at = now();
@@ -144528,7 +144591,7 @@ async function decideJoin(session, body2, confirm, now) {
     others = rows.filter((p4) => p4.id === device.id && p4.invite !== record2.id && p4.exp > at);
     namesake = rows.some((p4) => p4.id !== device.id && p4.name === device.name && p4.exp > at);
     const unread = session.unreadJoins().filter((b6) => b6.invite !== record2.id);
-    unclear = unread.some((b6) => b6.device.id === device.id);
+    unclear = !dropped.complete || unread.some((b6) => b6.device.id === device.id);
     namesake ||= unread.some((b6) => b6.device.id !== device.id && b6.device.name === device.name);
     return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
   }, async () => {
@@ -144543,7 +144606,7 @@ async function decideJoin(session, body2, confirm, now) {
     }
     for (const id3 of [record2.id, ...others.map((p4) => p4.invite)]) {
       await invites.markUsed(id3);
-      await pending2.remove(id3).catch(() => void 0);
+      await pending2.remove(id3, now()).catch(() => void 0);
     }
   }, () => {
     if (received !== session.joinsKept()) throw again();
@@ -144572,18 +144635,18 @@ async function decideJoin(session, body2, confirm, now) {
 }
 async function admitPending(session, name, typed, now, invite2) {
   const invites = new Invites(session.mesh, session.files.env, now);
-  const waiting3 = (await new PendingJoins(session.mesh, session.files.env).list(session.roster, invites, now())).filter((p4) => p4.name === name);
-  if (waiting3.length === 0) throw new ClientError(`no device named ${name} is waiting to join`, "not_found");
+  const pending2 = new PendingJoins(session.mesh, session.files.env);
+  const waiting3 = (await pending2.list(session.roster, invites, now())).filter((p4) => p4.name === name);
   const shown3 = waiting3.filter((p4) => invite2 === void 0 || p4.invite === invite2);
-  if (shown3.length === 0) throw new ClientError(`the request from ${name} that was shown is not waiting any more: its invite expired or was used. Look at the waiting requests again`, "not_found");
   const match2 = shown3.find((p4) => sameCode(typed, sasFor(p4.body.device)));
-  if (match2 === void 0) {
-    throw new ClientError(
-      `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,
-      "mismatch"
-    );
-  }
-  return decideJoin(session, match2.body, async () => true, now);
+  if (match2 !== void 0) return decideJoin(session, match2.body, async () => true, now);
+  if (pending2.skipped.some((k5) => invite2 === void 0 || k5.startsWith(`${invite2}/`))) throw new ClientError("a saved request to join could not be read just now. Try again in a moment", "unread");
+  if (waiting3.length === 0) throw new ClientError(`no device named ${name} is waiting to join`, "not_found");
+  if (shown3.length === 0) throw new ClientError(`the request from ${name} that was shown is not waiting any more: its invite expired or was used. Look at the waiting requests again`, "not_found");
+  throw new ClientError(
+    `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,
+    "mismatch"
+  );
 }
 async function publishRoster(session, make, then, beforePublish) {
   return withLock(session.mesh.rosterLock, async () => {
@@ -166374,6 +166437,7 @@ async function invite(ctx) {
   try {
     const joins = [];
     let otherSaid = false;
+    let unreadSaid = false;
     let wake;
     s3.on("join", (body2) => {
       joins.push(body2);
@@ -166416,9 +166480,14 @@ async function invite(ctx) {
     const tellOthers = async () => {
       if (otherSaid) return;
       await s3.joinsKept();
-      const kept = await new PendingJoins(s3.mesh, ctx.fsEnv).list(s3.roster, new Invites(s3.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
-      otherSaid = kept.some((p4) => p4.invite !== made.inviteId);
+      const kept = new PendingJoins(s3.mesh, ctx.fsEnv);
+      const rows = await kept.list(s3.roster, new Invites(s3.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
+      otherSaid = rows.some((p4) => p4.invite !== made.inviteId);
       if (otherSaid) ctx.io.out("Another device waits to join with another invite. `wim devices pending` shows it.");
+      else if (!unreadSaid && kept.skipped.some((k5) => !k5.startsWith(`${made.inviteId}/`))) {
+        unreadSaid = true;
+        ctx.io.out("A saved request to join with another invite could not be read just now. Run `wim devices pending` in a moment to see it.");
+      }
     };
     await tellOthers();
     let asked = false;
@@ -166464,7 +166533,7 @@ async function invite(ctx) {
       if (decision.reason === "the person did not confirm") {
         const refused3 = body2;
         await s3.settled();
-        await new PendingJoins(s3.mesh, ctx.fsEnv).remove(refused3.invite, refused3.device.id);
+        await new PendingJoins(s3.mesh, ctx.fsEnv).remove(refused3.invite, ctx.io.now(), refused3.device.id);
         ctx.io.err("wim: if the new device showed another code, someone else used the invite: make a new one.");
         return 1;
       }
@@ -166484,7 +166553,7 @@ function trustedLine(name) {
 }
 function admittedTrust(decision) {
   const name = decision.name;
-  if (decision.unread === true) return `${name} is not trusted, because another request of this device could not be read. If it is your own: wim devices trust ${name}`;
+  if (decision.unread === true) return `${name} is not trusted, because not every waiting request could be checked. If it is your own: wim devices trust ${name}`;
   if (decision.namesake === true) return `${name} is not trusted, because another device waits to join under the same name. If it is your own: wim devices trust ${name}`;
   if (decision.withheld === true) return `${name} is not trusted, because it also asked with an invite that was not for one of your own devices. If it is your own: wim devices trust ${name}`;
   return decision.trusted === true ? trustedLine(name) : `Messages from ${name} are held for your approval. If it is your own: wim devices trust ${name}`;

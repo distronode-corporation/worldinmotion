@@ -44,7 +44,7 @@ body line with a bracket.
   was for your own device.** A request you refused no longer waits. Before, the oldest request decided, so
   an earlier invite could give trust that the later one did not. When the trust is not given, `wim` says so
   and names the command that adds it. All of those invites are then used. Nor is the trust given while
-  another device waits under the same name.
+  another device waits under the same name, or while `wim` cannot check every waiting request.
 - **`wim invite` asks only about the invite it made.** If another device waits with another invite, it
   says so once; `wim devices pending` shows it. When the invite expires, it no longer claims that nobody used it.
 - **The first `wim peers` in a large mesh shows every session's folder and branch.** The relay sends them in

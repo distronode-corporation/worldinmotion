@@ -176,7 +176,7 @@ describe("join requests kept on an admin device", () => {
       const joined = joinMesh({ home: d.home, device: d.device, code: inv.code, dialer: relay.dialer, now: Date.now, showSas: () => undefined }).catch(() => undefined);
       const decision = await decideJoin(s, await body, async () => yes, Date.now);
       await s.settled();
-      if (!yes) await pending.remove(inv.inviteId, d.device.id);
+      if (!yes) await pending.remove(inv.inviteId, Date.now(), d.device.id);
       return { decision, joined };
     };
     expect((await ask(false, false)).decision).toMatchObject({ outcome: "refused" });
@@ -217,6 +217,7 @@ describe("join requests kept on an admin device", () => {
   it("are skipped, not deleted, while one cannot be read: `pending` says so, and `wim invite` goes on", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const more = await inviteAndLeave(relay, devices[0]!, mesh);
     const early = await joining(relay, "early", await inviteAndLeave(relay, devices[0]!, mesh));
     early.done.catch(() => undefined);
     const root = devices[0]!.root;
@@ -233,16 +234,45 @@ describe("join requests kept on an admin device", () => {
     let code = "";
     a.answers.push("n", () => code);
     const inviting = run(a, "invite");
-    await until(() => said(a).includes("Waiting for the device to join"));
+    await until(() => said(a).includes("could not be read just now"));
+    // Said once, also when another request comes meanwhile.
+    (await joining(relay, "other", more)).done.catch(() => undefined);
+    await until(() => said(a).includes("Another device waits to join with another invite."));
     busy.over();
     const late = await joining(relay, "late", inviteCodeOf(a), (sas) => void (code = sas));
     expect(await inviting).toBe(0);
     await late.done;
+    expect(a.out.filter((l) => l.includes("could not be read"))).toEqual(["A saved request to join with another invite could not be read just now. Run `wim devices pending` in a moment to see it."]);
     // It was there all the time.
     const third = term(root, relay);
     expect(await run(third, "devices", "pending")).toBe(0);
     expect(said(third)).toContain("early");
   }, 30_000);
+
+  it("give an admit no false reason while one cannot be read: not that it is over, not there, or of another code", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const s = await session(devices[0]!, mesh, relay, { name: "a" });
+    const [mine, other] = [await issueInvite(s, { ttlMs: 3_600_000, auto: false, now: Date.now }), await issueInvite(s, { ttlMs: 3_600_000, auto: false, now: Date.now })];
+    const saved = (n: number) => until(async () => (await fs.readdir(s.mesh.joinsDir).catch(() => [])).filter((f) => f.endsWith(".json")).length === n);
+    const first = await joining(relay, "newbox", mine.code);
+    await saved(1);
+    await s.joinsKept();
+    const busy = unreadable(s.mesh, first.d.device.id);
+    const again = { code: "unread", message: "a saved request to join could not be read just now. Try again in a moment" };
+    // As the VS Code extension asks, and as `wim devices admit` does.
+    await expect(admitPending(s, "newbox", first.sas, Date.now, mine.inviteId)).rejects.toMatchObject(again);
+    await expect(admitPending(s, "newbox", first.sas, Date.now)).rejects.toMatchObject(again);
+    await joining(relay, "newbox", other.code);
+    await saved(2);
+    await s.joinsKept();
+    await expect(admitPending(s, "newbox", first.sas, Date.now)).rejects.toMatchObject(again);
+    // The request that was shown can be read: the code is wrong.
+    await expect(admitPending(s, "newbox", first.sas, Date.now, other.inviteId)).rejects.toMatchObject({ code: "mismatch" });
+    await expect(admitPending(s, "newbox", first.sas, Date.now, "A".repeat(22))).rejects.toMatchObject({ code: "not_found" });
+    busy.over();
+    expect(await admitPending(s, "newbox", first.sas, Date.now, mine.inviteId)).toMatchObject({ outcome: "admitted" });
+  }, 20_000);
 
   it("hold up no list when one that is over cannot be removed, but a refused one that stays is said", async () => {
     const relay = new RelayHarness();
@@ -255,7 +285,7 @@ describe("join requests kept on an admin device", () => {
     const real = fsOps.rm;
     const rm = vi.spyOn(fsOps, "rm").mockImplementation((path) => (path.startsWith(join(s.mesh.joinsDir, "/")) ? Promise.reject(Object.assign(new Error("not permitted"), { code: "EACCES" })) : real(path)));
     const invites = new Invites(s.mesh, FS, Date.now);
-    await expect(pending.remove(inv.inviteId, body.device.id)).rejects.toThrow("not permitted");
+    await expect(pending.remove(inv.inviteId, Date.now(), body.device.id)).rejects.toThrow("not permitted");
     expect(await pending.list(s.roster, invites, inv.exp, true)).toEqual([]);
     rm.mockRestore();
     expect(await pending.list(s.roster, invites, inv.exp)).toEqual([]);
@@ -315,7 +345,7 @@ describe("join requests kept on an admin device", () => {
     const second = joinMesh({ home: first.d.home, device: first.d.device, code: inviteCodeOf(a), dialer: relay.dialer, now: Date.now, showSas: () => undefined });
     second.catch(() => undefined);
     expect(await inviting).toBe(0);
-    expect(said(a)).toContain("newbox is not trusted, because another request of this device could not be read. If it is your own: wim devices trust newbox");
+    expect(said(a)).toContain("newbox is not trusted, because not every waiting request could be checked. If it is your own: wim devices trust newbox");
     expect(said(a)).not.toContain("it also asked");
     expect((await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).loadConfig()).policy[first.d.device.id]).toBeUndefined();
   }, 20_000);
@@ -473,7 +503,7 @@ describe("join requests kept on an admin device", () => {
     // A used invite takes its requests with it; remove() drops one device's or all.
     await pending.save(body("other"), inv.exp, now + 201);
     const [left, other] = await pending.list(s.roster, invites, now);
-    await pending.remove(inv.inviteId, left!.id);
+    await pending.remove(inv.inviteId, Date.now(), left!.id);
     expect((await pending.list(s.roster, invites, now)).map((r) => r.name)).toEqual(["other"]);
     await invites.markUsed(inv.inviteId);
     expect(await pending.list(s.roster, invites, now)).toEqual([]);

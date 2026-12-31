@@ -316,7 +316,10 @@ An invite code is a bearer credential: whoever reads it before it is used and be
   waits when it signs, also a request it refused under an older roster and has yet to check again, or
   could not save. One that comes while the roster is signed counts too, and so does one the relay sent before
   it took the roster. One it could not examine may be on any invite, so the device it names is not trusted as
-  the person's own either. While
+  the person's own either. A request that is dropped for newer ones while its invite is open (at most
+  16 are kept) leaves a note with its invite, device id, name and expiry, and counts like the others. When the
+  notes cannot be written or read, or there were more than the 64 it keeps, no device is trusted by its
+  admission alone. While
   another device waits under the same name, the admitted one is not trusted as the person's own: they are
   told, and can trust it with `wim devices trust`. Two admin processes share no lock for this, so a request that only
   another process has received and not yet written down can be missed.
@@ -1087,7 +1090,7 @@ The relay can always deny service. Against members and outsiders the limits are 
   dropped first) while it fetches a newer roster, and the signature is checked before a message's
   roster reference can trigger a fetch or a fork alarm;
 - 10 pongs a minute to one device and 60 in all per session (section 6.15), and at most 16 join
-  requests kept on an admin device;
+  requests kept on an admin device, with at most 64 notes of dropped ones (section 5.6);
 - short invite code boxes (section 5.6): only admin devices store them, 16 an hour per device, 64
   per mesh and 64 per source address, at most 4 KiB each, at most an hour, 10,000 per relay in
   all; fetches 30 an hour per source address, found or not, and three per box;

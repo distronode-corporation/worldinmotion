@@ -162,11 +162,11 @@ describe("admitting a device", () => {
     expect(messages()).toEqual(["worldinmotion: admitted newbox. It is not trusted, because another device waits to join under the same name. Its messages are held for your approval; Trust on it in the Mesh view if it is your own."]);
   });
 
-  it("says so when another request of the device could not be read", async () => {
+  it("says so when not every waiting request could be checked", async () => {
     const { d } = deps(mesh(), async () => ({ device: "newbox", trusted: false, unread: true }));
     fake.state.inputAnswers.push("ABCDE-FGHJK");
     await actions.admitRequest(d, { ...request, own: true });
-    expect(messages()).toEqual(["worldinmotion: admitted newbox. It is not trusted, because another request of this device could not be read. Its messages are held for your approval; Trust on it in the Mesh view if it is your own."]);
+    expect(messages()).toEqual(["worldinmotion: admitted newbox. It is not trusted, because not every waiting request could be checked. Its messages are held for your approval; Trust on it in the Mesh view if it is your own."]);
   });
 
   it("offers a request on someone else's invite, and admits it only when the person asks", async () => {

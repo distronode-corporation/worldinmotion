@@ -153,7 +153,7 @@ export type JoinPrompt = { name: string; id: string; sas: string; own: boolean }
 /**
  * `trusted` (only when true): the invite was an own-device one, so the device admitted is `deliver` here now.
  * `withheld` (only when true): one of its invites was, but not every one, or (`namesake`) another
- * device waits under its name, or (`unread`) another request of it could not be read, so it is not trusted.
+ * device waits under its name, or (`unread`) not every waiting request could be checked, so it is not trusted.
  */
 export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason?: string; name?: string; trusted?: boolean; withheld?: boolean; namesake?: boolean; unread?: boolean };
 
@@ -178,6 +178,7 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
   const pending = new PendingJoins(session.mesh, session.files.env);
   let others: Array<Pick<PendingRow, "id" | "invite" | "own">> = [];
   let namesake = false;
+  // Whether a request may be missing in the count.
   let unclear = false;
   let over: Exclude<Screened, { outcome: "ok" }> | undefined;
   const stop = (why: Exclude<Screened, { outcome: "ok" }>): Error => ((over = why), new Error(why.reason));
@@ -202,7 +203,10 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
       // One this session refused under an older roster, and has yet to look at again, counts as well.
       received = session.recheckJoins();
       await received;
-      const rows = await pending.list(current, invites, now(), true);
+      const saved = await pending.list(current, invites, now(), true);
+      // One dropped for newer ones waits like any other.
+      const dropped = await pending.dropped(current, invites, now(), saved.length);
+      const rows: Array<Pick<PendingRow, "id" | "name" | "invite" | "own" | "exp">> = [...saved, ...dropped.rows];
       // So does one it could not save: those that are over are forgotten by now (recheckJoins).
       rows.push(...session.unsavedJoins.values());
       if (received !== session.joinsKept()) throw again();
@@ -212,7 +216,7 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
       namesake = rows.some((p) => p.id !== device.id && p.name === device.name && p.exp > at);
       // One that could not be examined may be on any invite, so the trust is withheld for it as well.
       const unread = session.unreadJoins().filter((b) => b.invite !== record.id);
-      unclear = unread.some((b) => b.device.id === device.id);
+      unclear = !dropped.complete || unread.some((b) => b.device.id === device.id);
       namesake ||= unread.some((b) => b.device.id !== device.id && b.device.name === device.name);
       return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
     }, async () => {
@@ -230,7 +234,7 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
         await invites.markUsed(id);
         // Other requests on this invite (someone else's who also held the code) can never be admitted now.
         // The device is in the mesh by now: a file that cannot be removed changes nothing about that.
-        await pending.remove(id).catch(() => undefined);
+        await pending.remove(id, now()).catch(() => undefined);
       }
     }, () => {
       // A signer can take a while, and so can a connection: whoever came meanwhile counts too, in another try.
@@ -268,18 +272,19 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
  */
 export async function admitPending(session: MeshSession, name: string, typed: string, now: () => number, invite?: string): Promise<JoinDecision> {
   const invites = new Invites(session.mesh, session.files.env, now);
-  const waiting = (await new PendingJoins(session.mesh, session.files.env).list(session.roster, invites, now())).filter((p) => p.name === name);
-  if (waiting.length === 0) throw new ClientError(`no device named ${name} is waiting to join`, "not_found");
+  const pending = new PendingJoins(session.mesh, session.files.env);
+  const waiting = (await pending.list(session.roster, invites, now())).filter((p) => p.name === name);
   const shown = waiting.filter((p) => invite === undefined || p.invite === invite);
-  if (shown.length === 0) throw new ClientError(`the request from ${name} that was shown is not waiting any more: its invite expired or was used. Look at the waiting requests again`, "not_found");
   const match = shown.find((p) => sameCode(typed, sasFor(p.body.device)));
-  if (match === undefined) {
-    throw new ClientError(
-      `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,
-      "mismatch",
-    );
-  }
-  return decideJoin(session, match.body, async () => true, now);
+  if (match !== undefined) return decideJoin(session, match.body, async () => true, now);
+  // It may be the one that is meant, so nothing is said about the invite, the name or the code.
+  if (pending.skipped.some((k) => invite === undefined || k.startsWith(`${invite}/`))) throw new ClientError("a saved request to join could not be read just now. Try again in a moment", "unread");
+  if (waiting.length === 0) throw new ClientError(`no device named ${name} is waiting to join`, "not_found");
+  if (shown.length === 0) throw new ClientError(`the request from ${name} that was shown is not waiting any more: its invite expired or was used. Look at the waiting requests again`, "not_found");
+  throw new ClientError(
+    `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,
+    "mismatch",
+  );
 }
 
 /** Signs and publishes the next roster under the device's signing lock (SPEC section 4). `beforePublish` runs once it is signed and can be sent, and stops it by throwing; `then` runs before the lock is let go. */

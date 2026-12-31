@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMesh, decideJoin, Invites, issueInvite, joinMesh, promoteDevice, publishRoster, recoverMesh, revokeDevice } from "../src/admin.ts";
 import { MeshSession } from "../src/client.ts";
-import { PENDING_MAX, PendingJoins, type PendingRow } from "../src/joins.ts";
+import { DROPPED_MAX, PENDING_MAX, PendingJoins, type PendingRow } from "../src/joins.ts";
 import { MeshFiles, setDevicePolicy } from "../src/mesh.ts";
 import type { Dialer, WireSocket } from "../src/wire.ts";
 import { fsOps, withLock } from "../src/fsx.ts";
@@ -658,6 +658,129 @@ describe("invites and joining", () => {
     expect((await pending.list(t.admin.roster, invites, start + 30_000)).map((p) => p.name)).toEqual(["newbox", "last"]);
     expect(await t.decide(own.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
   });
+
+  /** `reading`, with one request saved first and then so many others that it is dropped for them. */
+  async function crowded(first: (t: Awaited<ReturnType<typeof reading>>, code: string) => JoinBody, own = false) {
+    const t = await reading();
+    const [asked, mine, crowd] = [await t.invite(own, 600_000), await t.invite(true, 600_000), await t.invite(false, 600_000)];
+    const pending = new PendingJoins(t.admin.mesh, FS);
+    const start = Date.now();
+    let n = 0;
+    const others = async (count: number): Promise<void> => {
+      for (; count > 0; count--) await pending.save(t.body(crowd.code, `d${++n}`, generateDeviceKeys()), crowd.exp, start + n);
+    };
+    await pending.save(first(t, asked.code), asked.exp, start);
+    const invites = new Invites(t.admin.mesh, FS, Date.now);
+    const names = async () => (await pending.list(t.admin.roster, invites, Date.now())).map((p) => p.name);
+    const used = async () => (await invites.get(asked.inviteId))!.used;
+    return { ...t, asked, mine, crowd, pending, invites, others, names, used, path: t.admin.mesh.joinsDroppedPath };
+  }
+  const newbox = (t: Awaited<ReturnType<typeof reading>>, code: string): JoinBody => t.body(code);
+
+  it("counts a waiting request that was dropped for newer ones, and uses its invite", async () => {
+    const t = await crowded(newbox);
+    // One ordinary request, 15 others, then the own-device request itself.
+    await t.others(PENDING_MAX - 1);
+    t.arrive(t.body(t.mine.code));
+    await t.admin.settled();
+    expect((await t.names()).filter((n) => n === "newbox")).toHaveLength(1);
+    expect(await t.decide(t.mine.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+    expect(await t.policy()).toBeUndefined();
+    expect(await t.used()).toBe(true);
+    // Its invite is over, and so is the note.
+    await expect(fs.access(t.path)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each([
+    ["on another own-device invite", newbox, true, { trusted: true }, true],
+    ["from another device of that name", (t: Awaited<ReturnType<typeof reading>>, code: string) => t.body(code, "newbox", generateDeviceKeys()), false, { withheld: true, namesake: true }, false],
+    ["from a device that has nothing to do with it", (t: Awaited<ReturnType<typeof reading>>, code: string) => t.body(code, "elsewhere", generateDeviceKeys()), false, { trusted: true }, false],
+  ])("counts a dropped request %s like any other", async (_what, first, own, want, used) => {
+    const t = await crowded(first, own);
+    await t.others(PENDING_MAX);
+    // Keys, comparison code and the proof are not in the note.
+    expect(JSON.parse(await fs.readFile(t.path, "utf8"))).toEqual({ v: 1, notes: [{ id: expect.any(String), name: expect.any(String), invite: t.asked.inviteId, exp: t.asked.exp }] });
+    expect(await t.decide(t.mine.code)).toEqual({ outcome: "admitted", name: "newbox", ...want });
+    expect(await t.used()).toBe(used);
+  });
+
+  it.each(["used", "expired", "gone", "refused", "revoked"])("does not count a dropped request that is over: %s", async (end) => {
+    const t = await crowded(newbox);
+    await t.others(PENDING_MAX);
+    const now = end === "expired" ? t.asked.exp : Date.now();
+    const id = t.body(t.asked.code).device.id;
+    let roster = t.admin.roster;
+    if (end === "used") await t.invites.markUsed(t.asked.inviteId);
+    if (end === "gone") await t.invites.remove(t.asked.inviteId);
+    if (end === "refused") await t.pending.remove(t.asked.inviteId, Date.now(), id);
+    if (end === "revoked") roster = { ...roster, revoked: [...roster.revoked, id] };
+    expect(await t.pending.dropped(roster, t.invites, now, 0)).toEqual({ rows: [], complete: true });
+    // The next request that is saved clears it away.
+    if (end === "revoked" || end === "refused") return;
+    await t.pending.save(t.body(t.crowd.code, "last", generateDeviceKeys()), now + 1000, now);
+    expect(await fs.readFile(t.path, "utf8").catch(() => "")).not.toContain(id);
+  });
+
+  it("keeps the note of a refused request's neighbour", async () => {
+    const t = await crowded(newbox);
+    await t.others(PENDING_MAX);
+    await t.pending.remove(t.asked.inviteId, Date.now(), "another device");
+    await t.pending.remove(t.mine.inviteId, Date.now());
+    expect((await t.pending.dropped(t.admin.roster, t.invites, Date.now(), 0)).rows).toHaveLength(1);
+  });
+
+  it("trusts nothing by itself while a note could not be written, and keeps the request", async () => {
+    const t = await crowded(newbox, true);
+    const real = fsOps.rename;
+    vi.spyOn(fsOps, "rename").mockImplementation((from, to) => (to === t.path ? Promise.reject(Object.assign(new Error("disk full"), { code: "ENOSPC" })) : real(from, to)));
+    await t.others(PENDING_MAX);
+    expect(await t.names()).toHaveLength(PENDING_MAX + 1);
+    // Every waiting invite is an own-device one here, but nobody could be sure of that.
+    expect(await t.decide(t.mine.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true, unread: true });
+    expect(await t.policy()).toBeUndefined();
+  });
+
+  it("trusts nothing by itself while the notes cannot be read, and does not write over them", async () => {
+    const t = await crowded(newbox, true);
+    await t.others(PENDING_MAX);
+    const before = await fs.readFile(t.path, "utf8");
+    const real = fsOps.readFile;
+    const read = vi.spyOn(fsOps, "readFile").mockImplementation((path) => (path === t.path ? Promise.reject(Object.assign(new Error("too many open files"), { code: "EMFILE" })) : real(path)));
+    await t.others(1);
+    expect(await t.names()).toHaveLength(PENDING_MAX + 1);
+    expect(await t.decide(t.mine.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true, unread: true });
+    read.mockRestore();
+    expect(await fs.readFile(t.path, "utf8")).toBe(before);
+  });
+
+  it.each(["{", "null", "[]", '{"v":1,"notes":[null]}', '{"v":1,"notes":[{"id":"a","name":"b","invite":"c"}]}', '{"v":1,"notes":[],"more":"x"}'])("trusts nothing by itself after the notes were damaged (%s), for as long as an invite can live", async (text) => {
+    const t = await crowded(newbox, true);
+    await fs.writeFile(t.path, text);
+    const count = (now: number) => t.pending.dropped(t.admin.roster, t.invites, now, 0);
+    expect(await count(Date.now())).toEqual({ rows: [], complete: false });
+    const at = Date.now();
+    await t.pending.save(t.body(t.crowd.code, "next", generateDeviceKeys()), t.crowd.exp, at);
+    const week = 7 * 24 * 3600 * 1000;
+    expect((await count(at + week - 1)).complete).toBe(false);
+    expect((await count(at + week)).complete).toBe(true);
+    expect(await t.decide(t.mine.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true, unread: true });
+  });
+
+  it("trusts nothing by itself while there were more notes than are kept, until the last one's invite is over", async () => {
+    const t = await crowded(newbox, true);
+    const start = Date.now();
+    // The one that is over first has no note any more.
+    const soon = await t.invite(false, 300_000);
+    await t.pending.save(t.body(soon.code, "soon", generateDeviceKeys()), soon.exp, start);
+    await t.others(DROPPED_MAX + PENDING_MAX - 1);
+    const file = JSON.parse(await fs.readFile(t.path, "utf8")) as { notes: Array<{ name: string }>; more: number };
+    expect(file.notes).toHaveLength(DROPPED_MAX);
+    expect(file.notes.map((n) => n.name)).not.toContain("soon");
+    expect(file.more).toBe(soon.exp);
+    const complete = async (now: number) => (await t.pending.dropped(t.admin.roster, t.invites, now, 0)).complete;
+    expect([await complete(soon.exp - 1), await complete(soon.exp)]).toEqual([false, true]);
+    expect(await t.decide(t.mine.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true, unread: true });
+  }, 30_000);
 
   it("closes a request that an admission looked at before its own first look", async () => {
     const t = await reading();

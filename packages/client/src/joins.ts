@@ -7,7 +7,7 @@
 // the join requests an admin device keeps on disk until the person admits one
 // (`wim devices pending`, `wim devices admit`).
 
-import { b64u, isVectorKey, sasFor, verifyJoin, type JoinBody, type JoinDevice, type Roster } from "@worldinmotion/protocol";
+import { b64u, isVectorKey, LIMITS, sasFor, verifyJoin, type JoinBody, type JoinDevice, type Roster } from "@worldinmotion/protocol";
 import { join } from "node:path";
 import { listFiles, readJson, removeFile, tryRemove, whileBusy, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
@@ -33,6 +33,11 @@ export type InviteRecord = {
 /** Whether admitting on this invite trusts the device: made as an own-device one, never with auto-accept. */
 export function ownInvite(r: InviteRecord): boolean {
   return r.own === true && !r.auto;
+}
+
+/** Whether an invite is expired, used or gone. One that cannot be read may still be open. */
+function inviteOver(invites: Invites, id: string, now: number): Promise<boolean> {
+  return invites.get(id).then((r) => r === undefined || r.used || r.exp <= now, () => false);
 }
 
 /** The invite records of a mesh, with expired secrets deleted as they are found. */
@@ -122,8 +127,27 @@ export type PendingRow = { name: string; id: string; invite: string; at: number;
 
 type PendingFile = { v: 1; at: number; exp: number; body: JoinBody };
 
-/** At most this many join requests wait on one device; the oldest goes first. */
+/** At most this many join requests wait on one device; the oldest goes first, and leaves a note while its invite is open. */
 export const PENDING_MAX = 16;
+
+/** What stays of a request that still waited when it was dropped for newer ones: enough for the count that decides about trust. */
+export type DroppedJoin = Pick<PendingRow, "id" | "name" | "invite" | "exp">;
+
+/** `more`: until then there is a dropped request without a note, so nobody can say that all of them are known. */
+type DroppedFile = { v: 1; notes: DroppedJoin[]; more?: number };
+
+/** At most this many notes are kept. */
+export const DROPPED_MAX = 64;
+
+function isDroppedFile(x: unknown): x is DroppedFile {
+  const f = x as Partial<DroppedFile> | null;
+  return (
+    f?.v === 1 &&
+    (f.more === undefined || typeof f.more === "number") &&
+    Array.isArray(f.notes) &&
+    f.notes.every((n: Partial<DroppedJoin> | null) => typeof n?.id === "string" && typeof n.name === "string" && typeof n.invite === "string" && typeof n.exp === "number")
+  );
+}
 
 /**
  * Join requests this admin device received and screened, kept until a person admits one or its
@@ -150,15 +174,70 @@ export class PendingJoins {
     const path = this.path(body.invite, body.device.id);
     // Under a lock, so that of two sessions that save it at once only one calls it new. One for all
     // requests: a lock leaves a small file behind (`.ns`), which one for each would leave for each.
-    const fresh = await withLock(`${this.files.joinsDir}.lock`, async () => {
+    return this.locked(async () => {
       const first = (await readJson(path).catch(() => undefined)) === undefined;
       await writeJson(path, { v: 1, at: now, exp, body } satisfies PendingFile, this.env);
+      // Those whose invite has expired go first: one that still waits is never dropped for them.
+      const rows = (await this.entries()).read.sort((x, y) => Number(x.file.exp > now) - Number(y.file.exp > now) || x.file.at - y.file.at);
+      const surplus = rows.slice(0, Math.max(0, rows.length - PENDING_MAX));
+      const waits = surplus.filter((r) => r.file.exp > now);
+      // The note is there before the request goes, so an admission in another process finds one of the two.
+      // Without the note the request stays, over the limit, which `dropped` takes as a sign of its own.
+      const noted = await this.note(now, waits.map(({ file: { body: b, exp: until } }) => ({ id: b.device.id, name: b.device.name, invite: b.invite, exp: until }))).then(() => true, () => false);
+      for (const r of surplus) if (noted || !waits.includes(r)) await this.drop(r.name);
       return first;
-    }, this.env);
-    // Those whose invite has expired go first: one that still waits is never dropped for them.
-    const rows = (await this.entries()).read.sort((x, y) => Number(x.file.exp > now) - Number(y.file.exp > now) || x.file.at - y.file.at);
-    for (const { name } of rows.slice(0, Math.max(0, rows.length - PENDING_MAX))) await this.drop(name);
-    return fresh;
+    });
+  }
+
+  private locked<T>(fn: () => Promise<T>): Promise<T> {
+    return withLock(`${this.files.joinsDir}.lock`, fn, this.env);
+  }
+
+  /** The notes, or undefined when there are none. Rejects when they cannot be read, with a code when that is the system's doing. */
+  private async notes(): Promise<DroppedFile | undefined> {
+    const file = await whileBusy(() => readJson(this.files.joinsDroppedPath), this.env.platform);
+    if (file !== undefined && !isDroppedFile(file)) throw new Error(`${this.files.joinsDroppedPath}: not a list of dropped requests`);
+    return file;
+  }
+
+  /** Adds notes, and forgets those `gone` names and those whose invite is over. Under the lock. */
+  private async note(now: number, add: DroppedJoin[], gone: (n: DroppedJoin) => boolean = () => false): Promise<void> {
+    const old = await this.notes().catch((error: unknown): DroppedFile => {
+      if ((error as NodeJS.ErrnoException).code !== undefined) throw error;
+      // Damaged: what it said is lost, and no invite lives longer than this.
+      return { v: 1, notes: [], more: now + LIMITS.inviteMaxTtlMs };
+    });
+    if (old === undefined && add.length === 0) return;
+    const invites = new Invites(this.files, this.env, () => now);
+    const all = new Map<string, DroppedJoin>();
+    for (const n of [...(old?.notes ?? []), ...add]) if (!gone(n) && !(await inviteOver(invites, n.invite, now))) all.set(`${n.invite}/${n.id}`, n);
+    // Those that wait longest are kept, so that the time without a full count is short.
+    const sorted = [...all.values()].sort((x, y) => y.exp - x.exp);
+    const more = Math.max(old?.more ?? 0, sorted[DROPPED_MAX]?.exp ?? 0);
+    if (sorted.length === 0 && more <= now) await removeFile(this.files.joinsDroppedPath);
+    else await writeJson(this.files.joinsDroppedPath, { v: 1, notes: sorted.slice(0, DROPPED_MAX), ...(more > now ? { more } : {}) } satisfies DroppedFile, this.env);
+  }
+
+  /**
+   * The requests that still wait but were dropped for newer ones, for the count that decides about
+   * trust. `complete` is false when some may be missing: the notes cannot be read or were too many,
+   * or one could not be written, so that more requests than the limit are `kept`. Read after `list`:
+   * a request dropped in between is in one of the two.
+   */
+  async dropped(roster: Roster, invites: Invites, now: number, kept: number): Promise<{ rows: Array<DroppedJoin & { own: boolean }>; complete: boolean }> {
+    let file: DroppedFile | undefined;
+    try {
+      file = await this.notes();
+    } catch {
+      return { rows: [], complete: false };
+    }
+    const rows: Array<DroppedJoin & { own: boolean }> = [];
+    for (const n of file?.notes ?? []) {
+      if (n.exp <= now || roster.devices.some((d) => d.id === n.id) || roster.revoked.includes(n.id)) continue;
+      const record = await invites.get(n.invite);
+      if (record?.used === false) rows.push({ ...n, own: ownInvite(record) });
+    }
+    return { rows, complete: kept <= PENDING_MAX && (file?.more ?? 0) <= now };
   }
 
   /** Removes a file that no longer counts. One that cannot be removed is found again, and counts no more then either. */
@@ -206,8 +285,7 @@ export class PendingJoins {
     };
     for (const { name, error } of unread) {
       // Its name says which invite it came with. Once that is over, the request is too, read or not.
-      const over = await invites.get(name.split(".")[0]!).then((r) => r === undefined || r.used || r.exp <= now, () => false);
-      if (over) await this.drop(name);
+      if (await inviteOver(invites, name.split(".")[0]!, now)) await this.drop(name);
       else skip(name, error);
     }
     for (const { name, file } of read) {
@@ -227,10 +305,14 @@ export class PendingJoins {
     return rows.sort((x, y) => x.at - y.at);
   }
 
-  /** Drops every request on an invite (it was used), or one device's request on it. */
-  async remove(invite: string, device?: string): Promise<void> {
-    for (const name of await listFiles(this.files.joinsDir)) {
-      if (name.startsWith(`${invite}.${device ?? ""}`)) await tryRemove(join(this.files.joinsDir, name), this.env);
-    }
+  /** Drops every request on an invite (it was used), or one device's request on it, and the notes of them. */
+  async remove(invite: string, now: number, device?: string): Promise<void> {
+    // Under the lock, so that no session that drops the request just now writes a note of it afterwards.
+    await this.locked(async () => {
+      for (const name of await listFiles(this.files.joinsDir)) {
+        if (name.startsWith(`${invite}.${device ?? ""}`)) await tryRemove(join(this.files.joinsDir, name), this.env);
+      }
+      await this.note(now, [], (n) => n.invite === invite && (device === undefined || n.id === device));
+    });
   }
 }
