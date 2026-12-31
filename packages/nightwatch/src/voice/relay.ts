@@ -35,13 +35,17 @@ const hangup = "<Response><Hangup/></Response>";
 
 // Twilio's default form and handshake signatures. Use only our configured public URL.
 // Reject repeated keys so the signature and the fields we act on always have the same interpretation.
-function signed(key: string, url: string, signature: string, fields: URLSearchParams): boolean {
+// Twilio signs some requests with the default port in the URL, as its own SDK validators allow for,
+// so each of our origins is tried both ways.
+function signed(key: string, origins: string[], path: string, signature: string, fields: URLSearchParams): boolean {
   const keys = [...fields.keys()].sort();
   if (new Set(keys).size !== keys.length) return false;
-  const data = url + keys.map((k) => k + fields.get(k)).join("");
-  const expected = createHmac("sha1", key).update(data).digest("base64");
+  const data = path + keys.map((k) => k + fields.get(k)).join("");
   const actual = Buffer.from(signature);
-  return actual.length === expected.length && timingSafeEqual(Buffer.from(expected), actual);
+  return origins.flatMap((origin) => [origin, origin + ":443"]).some((origin) => {
+    const expected = createHmac("sha1", key).update(origin + data).digest("base64");
+    return actual.length === expected.length && timingSafeEqual(Buffer.from(expected), actual);
+  });
 }
 
 /** One deployment per workspace. The socket capability is random and single-use.
@@ -62,7 +66,7 @@ export class Relay {
   webhook(signature: string, body: string): string | undefined {
     const { account, origin, authToken, reserve, now, number } = this.options;
     const fields = new URLSearchParams(body);
-    if (!signed(authToken, origin + "/voice", signature, fields) || fields.get("AccountSid") !== account) return;
+    if (!signed(authToken, [origin], "/voice", signature, fields) || fields.get("AccountSid") !== account) return;
     const parsed = sid.safeParse(fields.get("CallSid"));
     if (!parsed.success) return;
     const call = parsed.data;
@@ -76,7 +80,9 @@ export class Relay {
     if (!route) return hangup;
     const path = "/relay/" + randomUUID();
     const url = origin.replace("https:", "wss:") + path;
-    const xml = `<Response><Connect><ConversationRelay url="${url}" language="en-US" interruptible="any" preemptible="true" dtmfDetection="true" reportInputDuringAgentSpeech="any"/></Connect><Hangup/></Response>`;
+    // The microphone can pick up our own voice: echoPromptFiltering keeps it from coming back as the
+    // caller's words. partialPromptOnHangup, on by default, would send a sentence nobody finished.
+    const xml = `<Response><Connect><ConversationRelay url="${url}" language="en-US" interruptible="any" preemptible="true" dtmfDetection="true" reportInputDuringAgentSpeech="any" echoPromptFiltering="true" partialPromptOnHangup="false"/></Connect><Hangup/></Response>`;
     this.pending.set(call, { call, route, path, expires: now() + 30_000, xml });
     return xml;
   }
@@ -87,7 +93,7 @@ export class Relay {
     if (!ticket) return;
     const { origin, authToken } = this.options;
     // The edge may sign the HTTPS upgrade URL or the original WSS URL.
-    if (![origin, origin.replace("https:", "wss:")].some((base) => signed(authToken, base + path, signature, new URLSearchParams()))) return;
+    if (!signed(authToken, [origin, origin.replace("https:", "wss:")], path, signature, new URLSearchParams())) return;
     this.pending.delete(ticket.call);
     return ticket;
   }
