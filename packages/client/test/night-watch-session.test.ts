@@ -8,10 +8,10 @@ import { dirname, join } from "node:path";
 import { plaintextSchema } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MeshSession } from "../src/client.ts";
-import type { MeshConfig } from "../src/mesh.ts";
+import { setDevicePolicy, type MeshConfig } from "../src/mesh.ts";
 import { mayStartTurn, type SpoolItem } from "../src/spool.ts";
 import { wakeKind } from "../src/wake.ts";
-import { BY_HAND, makeMesh, openSession, pass, RelayHarness } from "./helpers.ts";
+import { BY_HAND, makeMesh, openSession, pass, RelayHarness, until } from "./helpers.ts";
 
 // The session side of night watch's local turn-start (SPEC section 6a): a drop the grant verifies
 // is spooled as a `watch` item that may start a turn; one that fails a check is spooled quiet.
@@ -122,6 +122,58 @@ describe("a session takes night watch drops", () => {
     expect(item!.rendered).toContain("(Held quiet: ");
   });
 
+  /** Fails the first save of the state that follows an item's write to the spool, as a full disk would. */
+  function failSave(s: MeshSession): void {
+    const inner = s as unknown as { save: (x: object) => Promise<void> };
+    const save = inner.save.bind(s);
+    let failed = false;
+    inner.save = async (x) => {
+      if (failed || (await s.spool.unread()).length === 0) return save(x);
+      failed = true;
+      throw new Error("disk full");
+    };
+  }
+
+  it("leaves an alert to the call when its delivery fails after the write", async () => {
+    const { s, dir } = await setup();
+    await enable(dir, "oncall", Date.now());
+    const pushed: string[] = [];
+    s.push = async (item) => void pushed.push(item.id);
+    failSave(s);
+    expect(await dropAndPass(s, dir)).toBe("none");
+    expect(await s.spool.unread()).toHaveLength(1);
+    expect(pushed).toEqual([]);
+  });
+
+  it("pushes a check-in whose push never came before the next message, which would take it unseen", async () => {
+    const policy = "[every 15]";
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const s = await openSession(devices[0]!, mesh, relay, { name: "oncall", ...BY_HAND });
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer", ...BY_HAND });
+    open.push(s, peer);
+    await setDevicePolicy(s.mesh, devices[1]!.device.id, "deliver");
+    s.config = await s.mesh.loadConfig();
+    const dir = watchDir(devices[0]!.home.meshDir(mesh), "oncall");
+    await enable(dir, "oncall", Date.now(), undefined, { policy, perHour: 5, perDay: 5 });
+    const pushed: string[] = [];
+    s.push = async (item) => void pushed.push(item.kind);
+    const counts = { policy, sid: s.files.sid, ci: 1, failed: 0, alerts: 0, other: 0, held: 0 };
+    expect(await dropAndPass(s, dir, undefined, { event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: counts })).toBe("turn");
+    expect(pushed).toEqual(["watch"]);
+    failSave(s);
+    expect(await dropAndPass(s, dir, undefined, { event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: counts })).toBe("turn");
+    expect(pushed).toEqual(["watch"]);
+    await peer.send("oncall@one", "first");
+    await until(() => pushed.length > 1);
+    await s.settled();
+    expect(pushed).toEqual(["watch", "watch", "msg"]);
+    await peer.send("oncall@one", "second");
+    await until(() => pushed.length > 3);
+    expect(pushed).toEqual(["watch", "watch", "msg", "msg"]);
+    expect(await s.spool.unread()).toEqual([]);
+  });
+
   it("counts a check-in as delivered once it is in the spool, whatever fails after that, and not before", async () => {
     const policy = "[every 15]";
     const checkin = (s: MeshSession): WatchDraft => ({ event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: { policy, sid: s.files.sid, ci: 1, failed: 0, alerts: 0, other: 0, held: 0 } });
@@ -139,19 +191,11 @@ describe("a session takes night watch drops", () => {
     expect(outcome(dir)).toBeUndefined();
     write.mockRestore();
     // In the spool, and then the session's state cannot be saved.
-    const inner = s as unknown as { save: (x: object) => Promise<void> };
-    const save = inner.save.bind(s);
-    let failed = false;
-    inner.save = async (x) => {
-      if (failed || (await s.spool.unread()).length === 0) return save(x);
-      failed = true;
-      throw new Error("disk full");
-    };
+    failSave(s);
     expect(await dropAndPass(s, dir, undefined, checkin(s))).toBe("turn");
-    expect(failed).toBe(true);
     expect(outcome(dir)).toBe("turn");
     expect(await s.spool.unread()).toHaveLength(1);
-    expect(logs).toContain("wim: night watch: a drop is in the inbox, but what follows failed: disk full");
+    expect(logs).toContain("wim: night watch: a check-in is in the inbox, but what follows failed: disk full");
   });
 
   it("never shows a drop whose grant was withdrawn: it is removed, and no receipt leaves it to the call", async () => {

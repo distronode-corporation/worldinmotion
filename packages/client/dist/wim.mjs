@@ -100808,7 +100808,7 @@ var WebhookSchema = external_exports.looseObject({
   alerts: external_exports.array(AlertSchema).min(1).max(MAX_ALERTS)
 });
 var SHOWN_LABELS = ["cluster", "namespace", "service", "job", "instance"];
-var LABEL_START = new RegExp(` (${SHOWN_LABELS.join("|")})=`, "g");
+var LABEL_START = new RegExp(`(^| )(${SHOWN_LABELS.join("|")})=`, "g");
 function ended(endsAt) {
   if (endsAt === void 0 || endsAt.startsWith("0001-")) return void 0;
   return endsAt;
@@ -100816,7 +100816,7 @@ function ended(endsAt) {
 function block(a5) {
   const name = a5.labels["alertname"] ?? "(no alertname)";
   const sev = a5.labels["severity"];
-  const named2 = oneLine(name).replace(LABEL_START, " $1 =");
+  const named2 = oneLine(name).replace(LABEL_START, "$1$2 =");
   const shown3 = SHOWN_LABELS.filter((k5) => a5.labels[k5] !== void 0).map((k5) => `${k5}=${oneLine(a5.labels[k5])}`);
   const lines = [`- ${a5.status.toUpperCase()} ${named2}${sev !== void 0 ? ` (${oneLine(sev)})` : a5.labels["alertname"] !== void 0 && named2.endsWith(")") ? " (no severity)" : ""}${shown3.length === 0 ? "" : ` ${shown3.join(" ")}`}`];
   const summary = a5.annotations["summary"];
@@ -103140,7 +103140,7 @@ async function takeLocked(dir, name, now, spool, random, all, sid) {
 `);
     }
     try {
-      await spool({ id: body2.id, rendered, quiet: quiet2, ...quiet2 ? { why } : {} });
+      await spool({ id: body2.id, rendered, quiet: quiet2, ...quiet2 ? { why } : {}, ...check5 === void 0 ? {} : { checkin: true } });
     } catch (error64) {
       if (check5 !== void 0) await remove(join3(dir, CHECKIN_FILE));
       throw error64;
@@ -111631,6 +111631,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
       this.emit("message", { ...entry, cursor: written2.cursor, ...frame === void 0 ? {} : { frame } });
     }
     if (this.push !== void 0 && mayStartTurn(written2)) {
+      for (const earlier of await this.spool.unread()) {
+        if (earlier.cursor >= written2.cursor) break;
+        if (earlier.kind === "watch" && mayStartTurn(earlier)) await this.push(earlier);
+      }
       await this.push(written2);
       await this.take(written2.cursor);
     }
@@ -111934,8 +111938,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
       let written2 = false;
       const item = { kind: "watch", from: "night-watch", device: "", id: ulid3(this.now()), at: this.now(), rendered: t2.rendered, informs: true, ...t2.quiet ? { quiet: true } : {} };
       await this.deliver(item, void 0, async () => void (written2 = true)).catch((error64) => {
-        if (!written2) throw error64;
-        this.log(`wim: night watch: a drop is in the inbox, but what follows failed: ${error64.message}`);
+        if (!written2 || t2.checkin !== true) throw error64;
+        this.log(`wim: night watch: a check-in is in the inbox, but what follows failed: ${error64.message}`);
       });
     };
     const dir = watchDir(this.o.mesh.dir, name);

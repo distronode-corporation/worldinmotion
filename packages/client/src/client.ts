@@ -2506,6 +2506,11 @@ export class MeshSession extends EventEmitter {
     // A relayed item must not start a turn, so it waits in the inbox instead of being pushed; a
     // notice for the person is not the model's either, and a quiet one never starts a turn.
     if (this.push !== undefined && mayStartTurn(written)) {
+      // Taking this item takes every one before it: a watch item whose own push never came goes first.
+      for (const earlier of await this.spool.unread()) {
+        if (earlier.cursor >= written.cursor) break;
+        if (earlier.kind === "watch" && mayStartTurn(earlier)) await this.push(earlier);
+      }
       await this.push(written);
       await this.take(written.cursor);
     }
@@ -2870,9 +2875,10 @@ export class MeshSession extends EventEmitter {
       let written = false;
       const item = { kind: "watch" as const, from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true as const, ...(t.quiet ? { quiet: true as const } : {}) };
       await this.deliver(item, undefined, async () => void (written = true)).catch((error: unknown) => {
-        // Once it is in the spool it is delivered: sent again, it could start a second turn.
-        if (!written) throw error;
-        this.log(`wim: night watch: a drop is in the inbox, but what follows failed: ${(error as Error).message}`);
+        // A check-in in the spool is delivered: sent again, it could start a second turn. An alert is
+        // not, until its turn was asked for: night watch then phones the person.
+        if (!written || t.checkin !== true) throw error;
+        this.log(`wim: night watch: a check-in is in the inbox, but what follows failed: ${(error as Error).message}`);
       });
     };
     const dir = watchDir(this.o.mesh.dir, name);

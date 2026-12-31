@@ -48,7 +48,7 @@ type Alert = Webhook["alerts"][number];
 /** Labels shown on an alert's first line, when present, after its name and severity. */
 const SHOWN_LABELS = ["cluster", "namespace", "service", "job", "instance"];
 
-const LABEL_START = new RegExp(` (${SHOWN_LABELS.join("|")})=`, "g");
+const LABEL_START = new RegExp(`(^| )(${SHOWN_LABELS.join("|")})=`, "g");
 
 /** Alertmanager's and Grafana's "not ended yet": the zero time, or no time at all. */
 function ended(endsAt: string | undefined): string | undefined {
@@ -61,7 +61,7 @@ function block(a: Alert): { lines: string[]; raw: string[] } {
   const name = a.labels["alertname"] ?? "(no alertname)";
   const sev = a.labels["severity"];
   // The brackets after the name are the severity's place, and the labels follow it: a name must look like neither.
-  const named = oneLine(name).replace(LABEL_START, " $1 =");
+  const named = oneLine(name).replace(LABEL_START, "$1$2 =");
   const shown = SHOWN_LABELS.filter((k) => a.labels[k] !== undefined).map((k) => `${k}=${oneLine(a.labels[k]!)}`);
   const lines = [`- ${a.status.toUpperCase()} ${named}${sev !== undefined ? ` (${oneLine(sev)})` : a.labels["alertname"] !== undefined && named.endsWith(")") ? " (no severity)" : ""}${shown.length === 0 ? "" : ` ${shown.join(" ")}`}`];
   const summary = a.annotations["summary"];

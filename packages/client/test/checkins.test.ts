@@ -48,6 +48,7 @@ describe("what a relayed item is", () => {
     expect(one({ alertname: "Database (critical)" })).toBeUndefined();
     expect(one({ alertname: "Database (critical)", service: "db" })).toBeUndefined();
     expect(one({ alertname: "Database (critical) " })).toBeUndefined();
+    expect(one({ alertname: "job=backup stalled", severity: "critical" })).toBe("critical");
     for (const label of ["cluster", "namespace", "service", "job", "instance"]) {
       expect(one({ alertname: `Disk (critical) ${label}=backup`, severity: "warning" })).toBe("warning");
       expect(one({ alertname: `Disk (critical)\n${label}=backup` })).toBeUndefined();

@@ -218,7 +218,7 @@ export async function settleCheckin(dir: string, id: string, pid = process.pid, 
 }
 
 /** A drop the session read, and whether it may start a turn. */
-export type Taken = { id: string; rendered: string; quiet: boolean; why?: string };
+export type Taken = { id: string; rendered: string; quiet: boolean; why?: string; checkin?: true };
 
 const fold = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
 
@@ -453,7 +453,7 @@ async function takeLocked(dir: string, name: string, now: number, spool: (t: Tak
       await writeAtomic(join(dir, file), `${JSON.stringify(turns)}\n`);
     }
     try {
-      await spool({ id: body.id, rendered, quiet, ...(quiet ? { why: why! } : {}) });
+      await spool({ id: body.id, rendered, quiet, ...(quiet ? { why: why! } : {}), ...(check === undefined ? {} : { checkin: true as const }) });
     } catch (error) {
       // Not in the spool, so no turn starts: the watcher may send it again.
       if (check !== undefined) await remove(join(dir, CHECKIN_FILE));
