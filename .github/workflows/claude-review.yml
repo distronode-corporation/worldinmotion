@@ -47,8 +47,10 @@ jobs:
     permissions:
       contents: read # the checkout
       pull-requests: write # the review comments
+      actions: read # which commits earlier runs of this workflow reviewed
     env:
-      # Keeps the sign-in token out of the environment of the commands Claude runs.
+      # Keeps the sign-in token out of the environment of the commands Claude runs, and runs
+      # them in their own process namespace. Claude does not start without bubblewrap then.
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -57,8 +59,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0 # the diff since the previous push
+          fetch-depth: 0 # the diff since the last reviewed commit
           persist-credentials: false
+
+      # The newest commit of this branch whose review finished. A run succeeds only after its
+      # summary is posted, so a cancelled or failed review does not count and its changes are
+      # read by the next one. A commit that a force push dropped does not count either. Empty
+      # means that nothing was reviewed yet, or that GitHub did not answer: review it all.
+      - name: Find the last reviewed commit
+        id: reviewed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          last=
+          for sha in $(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/claude-review.yml/runs" \
+            -f event=pull_request -f branch="$HEAD_REF" -f status=success -f per_page=50 \
+            --jq '.workflow_runs[].head_sha'); do
+            if git merge-base --is-ancestor "$sha" "$HEAD_SHA" 2>/dev/null; then
+              last=$sha
+              break
+            fi
+          done
+          echo "last reviewed commit: ${last:-none}"
+          echo "sha=$last" >> "$GITHUB_OUTPUT"
+
+      # Ubuntu 24.04 keeps bubblewrap from making a namespace until the setting is changed.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - id: review
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
@@ -69,12 +101,13 @@ jobs:
             Review pull request ${{ github.event.pull_request.number }} of ${{ github.repository }}.
 
             Head commit: ${{ github.event.pull_request.head.sha }}
-            Head before this push (empty when the pull request was just opened): ${{ github.event.before }}
+            Last reviewed commit (empty when none was): ${{ steps.reviewed.outputs.sha }}
 
             Read REVIEW.md first and follow it. Then read the change with `gh pr diff`. When
-            there is a head before this push, an earlier run has reviewed up to it: report
-            only problems in what `git diff <before> <head>` adds, leave out what came in from
-            the base branch, and do not repeat an earlier finding.
+            there is a last reviewed commit, an earlier run has reviewed up to it: report only
+            problems in what `git diff <last reviewed> <head>` adds, leave out what came in
+            from the base branch, and do not repeat an earlier finding. When there is none,
+            review the whole pull request.
 
             When a finding depends on how a library, API or tool behaves, look that up with
             the context7 tools before you report it. Send them only the library's name and a
