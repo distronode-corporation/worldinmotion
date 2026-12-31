@@ -697,7 +697,8 @@ jobs:
           set -euo pipefail
           environment="repos/$GITHUB_REPOSITORY/environments/npm-publish"
           if ! gh api "$environment" | jq -e '.deployment_branch_policy == {custom_branch_policies: true, protected_branches: false}' ||
-            ! gh api "$environment/deployment-branch-policies" | jq -e '[.branch_policies[] | {type, name}] == [{type: "tag", name: "v*.*.*"}]'; then
+            ! gh api "$environment/deployment-branch-policies" | jq -e '.total_count == 1 and
+              ([.branch_policies[] | {type, name}] == [{type: "tag", name: "v*.*.*"}])'; then
             echo "::error::The npm-publish environment must admit the tags v*.*.* and nothing else before anything is published."
             exit 1
           fi
@@ -875,7 +876,8 @@ jobs:
           set -euo pipefail
           environment="repos/$GITHUB_REPOSITORY/environments/marketplace"
           if ! gh api "$environment" | jq -e '.deployment_branch_policy == {custom_branch_policies: true, protected_branches: false}' ||
-            ! gh api "$environment/deployment-branch-policies" | jq -e '[.branch_policies[] | {type, name}] == [{type: "tag", name: "v*.*.*"}]'; then
+            ! gh api "$environment/deployment-branch-policies" | jq -e '.total_count == 1 and
+              ([.branch_policies[] | {type, name}] == [{type: "tag", name: "v*.*.*"}])'; then
             echo "::error::The marketplace environment must admit the tags v*.*.* and nothing else before anything is published."
             exit 1
           fi
@@ -964,7 +966,8 @@ jobs:
           set -euo pipefail
           environment="repos/$GITHUB_REPOSITORY/environments/openvsx"
           if ! gh api "$environment" | jq -e '.deployment_branch_policy == {custom_branch_policies: true, protected_branches: false}' ||
-            ! gh api "$environment/deployment-branch-policies" | jq -e '[.branch_policies[] | {type, name}] == [{type: "tag", name: "v*.*.*"}]'; then
+            ! gh api "$environment/deployment-branch-policies" | jq -e '.total_count == 1 and
+              ([.branch_policies[] | {type, name}] == [{type: "tag", name: "v*.*.*"}])'; then
             echo "::error::The openvsx environment must admit the tags v*.*.* and nothing else before anything is published."
             exit 1
           fi

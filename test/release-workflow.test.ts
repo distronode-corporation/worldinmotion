@@ -194,11 +194,11 @@ describe("release.yml", () => {
   describe.runIf(process.platform === "linux")("the environment check", () => {
     const dir = mkdtempSync(join(process.env["WIM_TEST_TMP"] ?? tmpdir(), "wim-release-env-"));
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
-    writeFileSync(join(dir, "gh"), '#!/bin/sh\n[ "$1" = api ] || exit 2\ncase "$2" in\n  repos/o/r/environments/"$ENVIRONMENT") f=environment ;;\n  repos/o/r/environments/"$ENVIRONMENT"/deployment-branch-policies) f=policies ;;\n  *) exit 2 ;;\nesac\n[ -f "$ANSWERS/$f" ] && exec cat "$ANSWERS/$f"\necho \'{"message":"Not Found","status":"404"}\'\nexit 1\n', { mode: 0o755 });
+    writeFileSync(join(dir, "gh"), '#!/bin/sh\n[ "$1" = api ] || exit 2\ncase "$2" in\n  repos/o/r/environments/"$ENVIRONMENT") f=environment ;;\n  repos/o/r/environments/"$ENVIRONMENT"/deployment-branch-policies) f=policies ;;\n  *) exit 2 ;;\nesac\nif [ -f "$ANSWERS/$f" ]; then\n  cat "$ANSWERS/$f"\n  if [ -f "$ANSWERS/$f.failed" ]; then exit 1; fi\n  exit 0\nfi\necho \'{"message":"Not Found","status":"404"}\'\nexit 1\n', { mode: 0o755 });
 
     const custom = { deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } };
     const tag = { id: 1, node_id: "x", name: "v*.*.*", type: "tag" };
-    const cases: [string, unknown, unknown, boolean][] = [
+    const cases: [string, unknown, unknown, boolean, failed?: "environment" | "policies"][] = [
       ["only the release tags", custom, { total_count: 1, branch_policies: [tag] }, true],
       ["no such environment", undefined, undefined, false],
       ["an environment without a rule, as GitHub creates one", { deployment_branch_policy: null }, { total_count: 0, branch_policies: [] }, false],
@@ -207,12 +207,15 @@ describe("release.yml", () => {
       ["the release tags and a branch", custom, { total_count: 2, branch_policies: [tag, { ...tag, name: "main", type: "branch" }] }, false],
       ["every tag", custom, { total_count: 1, branch_policies: [{ ...tag, name: "*" }] }, false],
       ["a rule list it cannot read", custom, undefined, false],
+      ["the right answers, but the request for the environment failed", custom, { total_count: 1, branch_policies: [tag] }, false, "environment"],
+      ["the right answers, but the request for the rules failed", custom, { total_count: 1, branch_policies: [tag] }, false, "policies"],
     ];
     const environments = [["npm", "npm-publish"], ["marketplace", "marketplace"], ["openvsx", "openvsx"]] as const;
-    it.each(environments.flatMap(([id, environment]) => cases.map(([what, env, policies, ok]) => ({ id, environment, what, env, policies, ok }))))("$id: $what", ({ id, environment, env, policies, ok }) => {
+    it.each(environments.flatMap(([id, environment]) => cases.map(([what, env, policies, ok, failed]) => ({ id, environment, what, env, policies, ok, failed }))))("$id: $what", ({ id, environment, env, policies, ok, failed }) => {
       const answers = mkdtempSync(join(dir, "answers-"));
       if (env !== undefined) writeFileSync(join(answers, "environment"), JSON.stringify(env));
       if (policies !== undefined) writeFileSync(join(answers, "policies"), JSON.stringify(policies));
+      if (failed !== undefined) writeFileSync(join(answers, `${failed}.failed`), "");
       const lines = release.get(id)!.split("\n");
       const from = lines.indexOf("        run: |", lines.indexOf(`      - name: The ${environment} environment admits only release tags`)) + 1;
       const end = lines.findIndex((l, i) => i > from && !l.startsWith("          "));
