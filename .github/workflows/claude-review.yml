@@ -108,11 +108,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -o pipefail
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR/comments?per_page=100" |
             jq -r '[.[][] | select(.user.login == "github-actions[bot]")]
-              | "count=\(length)",
+              | "count=\(map(select(.original_commit_id == env.HEAD_SHA)) | length)",
                 "list=\(.[-40:] | reverse | map("\(.path[0:160]):\(.line // .original_line): \(.body | split("\n")[0][0:300])") | tojson)"' \
             >> "$GITHUB_OUTPUT"
 
@@ -175,7 +176,8 @@ jobs:
             --json-schema '{"type":"object","properties":{"summary":{"type":"string"},"findings":{"type":"integer","minimum":0}},"required":["summary","findings"],"additionalProperties":false}'
 
       # A finding without its comment would be lost, so the run fails then, and the next one
-      # reads these changes again.
+      # reads these changes again. Only comments on this commit count: a re-run of another one
+      # may be posting too.
       - name: Post the summary and count the comments
         env:
           GH_TOKEN: ${{ github.token }}
@@ -183,12 +185,13 @@ jobs:
           SUMMARY: ${{ fromJSON(steps.review.outputs.structured_output || '{}').summary }}
           FINDINGS: ${{ fromJSON(steps.review.outputs.structured_output || '{}').findings }}
           BEFORE: ${{ steps.posted.outputs.count }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -o pipefail
           test -n "$SUMMARY"
           printf '%s\n' "$SUMMARY" | gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file -
           after=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/comments?per_page=100" \
-            --jq '.[] | select(.user.login == "github-actions[bot]") | .id' | wc -l)
+            --jq '.[] | select(.user.login == "github-actions[bot]" and .original_commit_id == env.HEAD_SHA) | .id' | wc -l)
           echo "findings: $FINDINGS, new comments: $((after - BEFORE))"
           test "$((after - BEFORE))" -ge "$FINDINGS" || {
             echo "::error::Not every finding was posted on its line; see the summary"
