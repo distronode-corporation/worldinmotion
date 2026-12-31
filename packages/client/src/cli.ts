@@ -1340,8 +1340,9 @@ export function trustedLine(name: string): string {
 }
 
 /** What an admit did to the new device's policy: trusted by an own-device invite, or held. */
-function admittedTrust(decision: { name?: string; trusted?: boolean; withheld?: boolean; namesake?: boolean }): string {
+function admittedTrust(decision: { name?: string; trusted?: boolean; withheld?: boolean; namesake?: boolean; unread?: boolean }): string {
   const name = decision.name!;
+  if (decision.unread === true) return `${name} is not trusted, because another request of this device could not be read. If it is your own: wim devices trust ${name}`;
   if (decision.namesake === true) return `${name} is not trusted, because another device waits to join under the same name. If it is your own: wim devices trust ${name}`;
   if (decision.withheld === true) return `${name} is not trusted, because it also asked with an invite that was not for one of your own devices. If it is your own: wim devices trust ${name}`;
   return decision.trusted === true ? trustedLine(name) : `Messages from ${name} are held for your approval. If it is your own: wim devices trust ${name}`;

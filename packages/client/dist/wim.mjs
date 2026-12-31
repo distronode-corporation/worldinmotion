@@ -111543,12 +111543,17 @@ var MeshSession = class _MeshSession extends EventEmitter {
     open5.unread = kept === void 0;
     if (kept === true || kept === false && open5.last) this.openJoins.delete(body2);
   }
-  /** Forgets the requests that could not be saved whose invite is expired, used or gone, or whose device is in the mesh. */
+  /** Forgets the requests that could not be saved whose invite is expired, used or gone, or whose device is in the mesh or was revoked. */
   async forgetUnsaved() {
     const invites = new Invites(this.o.mesh, this.o.env, this.now);
     for (const [key3, row2] of [...this.unsavedJoins]) {
+      const known = this.roster.devices.some((d6) => d6.id === row2.id) || this.roster.revoked.includes(row2.id);
+      if (known || row2.exp <= this.now()) {
+        this.unsavedJoins.delete(key3);
+        continue;
+      }
       const used = await invites.get(row2.invite).then((r6) => r6 === void 0 || r6.used, () => false);
-      if (used || row2.exp <= this.now() || this.roster.devices.some((d6) => d6.id === row2.id)) this.unsavedJoins.delete(key3);
+      if (used || row2.exp <= this.now()) this.unsavedJoins.delete(key3);
     }
   }
   /**
@@ -144481,10 +144486,7 @@ async function decideJoin(session, body2, confirm, now) {
         const unread = session.unreadJoins().filter((b6) => b6.invite !== record2.id);
         unclear = unread.some((b6) => b6.device.id === device.id);
         namesake ||= unread.some((b6) => b6.device.id !== device.id && b6.device.name === device.name);
-        const next = await nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
-        await session.ready();
-        if (record2.exp <= now()) throw stop(EXPIRED);
-        return next;
+        return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
       }
       throw new Error("Join requests changed during admission. Try again.");
     }, async () => {
@@ -144492,12 +144494,15 @@ async function decideJoin(session, body2, confirm, now) {
         await invites.markUsed(id3);
         await pending2.remove(id3);
       }
+    }, () => {
+      if (record2.exp <= now()) throw stop(EXPIRED);
     });
   } catch (error64) {
     if (over !== void 0) return over;
     throw error64;
   }
-  if (!own2 || unclear || !others.every((p4) => p4.own)) return { outcome: "admitted", name: device.name, ...own2 || others.some((p4) => p4.own) ? { withheld: true } : {} };
+  if (!own2 || !others.every((p4) => p4.own)) return { outcome: "admitted", name: device.name, ...own2 || others.some((p4) => p4.own) ? { withheld: true } : {} };
+  if (unclear) return { outcome: "admitted", name: device.name, withheld: true, unread: true };
   if (namesake) return { outcome: "admitted", name: device.name, withheld: true, namesake };
   await setDevicePolicy(session.mesh, device.id, "deliver");
   session.config = await session.mesh.loadConfig();
@@ -144518,12 +144523,13 @@ async function admitPending(session, name, typed, now, invite2) {
   }
   return decideJoin(session, match2.body, async () => true, now);
 }
-async function publishRoster(session, make, then) {
+async function publishRoster(session, make, then, beforePublish) {
   return withLock(session.mesh.rosterLock, async () => {
     await session.book.reload();
     const next = await make(session.roster);
     const h6 = hash2(next);
     const link3 = await session.ready();
+    beforePublish?.();
     const answer = await link3.request(
       { t: "roster.publish", roster: next },
       (f7) => f7.t === "roster" && f7.chain.some((r6) => hash2(r6) === h6) || errorFor("roster.publish")(f7),
@@ -146228,7 +146234,7 @@ async function runEvents(d6) {
         if (decision.outcome !== "admitted") throw new RequestError("refused", `could not admit ${sanitizeForDisplay(i6.device)}: ${decision.reason}`);
         await joinsPass();
         devices2 = diff("device", await deviceRows2(), (r6) => r6["id"], devices2, deviceGone);
-        return { device: i6.device, trusted: decision.trusted === true, ...decision.namesake === true ? { namesake: true } : {} };
+        return { device: i6.device, trusted: decision.trusted === true, ...decision.namesake === true ? { namesake: true } : {}, ...decision.unread === true ? { unread: true } : {} };
       }
     }
   }
@@ -166414,6 +166420,7 @@ function trustedLine(name) {
 }
 function admittedTrust(decision) {
   const name = decision.name;
+  if (decision.unread === true) return `${name} is not trusted, because another request of this device could not be read. If it is your own: wim devices trust ${name}`;
   if (decision.namesake === true) return `${name} is not trusted, because another device waits to join under the same name. If it is your own: wim devices trust ${name}`;
   if (decision.withheld === true) return `${name} is not trusted, because it also asked with an invite that was not for one of your own devices. If it is your own: wim devices trust ${name}`;
   return decision.trusted === true ? trustedLine(name) : `Messages from ${name} are held for your approval. If it is your own: wim devices trust ${name}`;

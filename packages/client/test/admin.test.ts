@@ -528,7 +528,7 @@ describe("invites and joining", () => {
       const waiting = t.body(ordinary.code);
       t.inner.openJoins.set(waiting, { unread: false, last: false });
       t.fail((id) => id === ordinary.inviteId);
-      expect(await t.decide(own.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+      expect(await t.decide(own.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true, unread: true });
       expect(await t.policy()).toBeUndefined();
       expect(t.inner.openJoins.get(waiting)).toEqual({ unread: true, last: false });
     } finally {
@@ -627,6 +627,53 @@ describe("invites and joining", () => {
     expect(signed).toBe(1);
     expect(relay.sentByClients.filter((x) => x.includes('"t":"roster.publish"'))).toEqual([]);
     expect(admin.roster.devices.map((d) => d.name)).not.toContain("newbox");
+  });
+
+  it("checks the clock after the publication connection is ready", async () => {
+    const t = await reading();
+    try {
+      const [first, second] = [await t.invite(false), await t.invite(false)];
+      const ready = t.admin.ready.bind(t.admin);
+      let expireAt = Infinity;
+      const connection = vi.spyOn(t.admin, "ready").mockImplementation(async (timeout) => {
+        const link = await ready(timeout);
+        if (connection.mock.calls.length === expireAt) t.clock.ahead = 60_000;
+        return link;
+      });
+      expect(await decideJoin(t.admin, t.body(first.code, "other", generateDeviceKeys()), async () => true, Date.now)).toMatchObject({ outcome: "admitted" });
+      // The last wait for the connection is the one before the roster is published: the invite expires in it.
+      expireAt = connection.mock.calls.length;
+      connection.mockClear();
+      expect(await t.decide(second.code)).toEqual({ outcome: "refused", reason: "the invite has expired" });
+      expect(connection).toHaveBeenCalledTimes(1);
+      expect(t.admin.roster.devices.map((d) => d.name)).not.toContain("newbox");
+    } finally {
+      t.done();
+    }
+  });
+
+  it("drops finished unsaved requests without reading their invite files", async () => {
+    const t = await reading();
+    try {
+      const expired = await t.invite(false, 30_000);
+      const revoked = await t.invite(false, 600_000);
+      const body = t.body(revoked.code, "former", generateDeviceKeys());
+      vi.spyOn(PendingJoins.prototype, "save").mockRejectedValue(new Error("disk full"));
+      t.inner.takeJoin(t.body(expired.code));
+      t.inner.takeJoin(body);
+      await t.admin.settled();
+      expect(t.admin.unsavedJoins.size).toBe(2);
+      const roster = t.admin.roster;
+      vi.spyOn(t.admin, "roster", "get").mockReturnValue({ ...roster, revoked: [...roster.revoked, body.device.id] });
+      t.clock.ahead = 30_000;
+      const get = vi.mocked(Invites.prototype.get);
+      get.mockClear();
+      await t.admin.recheckJoins();
+      expect(t.admin.unsavedJoins.size).toBe(0);
+      expect(get).not.toHaveBeenCalled();
+    } finally {
+      t.done();
+    }
   });
 
   it("does not count a request as unsaved once it was saved after all, or whose invite was used", async () => {

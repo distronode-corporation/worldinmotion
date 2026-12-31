@@ -1698,13 +1698,18 @@ export class MeshSession extends EventEmitter {
     if (kept === true || (kept === false && open.last)) this.openJoins.delete(body);
   }
 
-  /** Forgets the requests that could not be saved whose invite is expired, used or gone, or whose device is in the mesh. */
+  /** Forgets the requests that could not be saved whose invite is expired, used or gone, or whose device is in the mesh or was revoked. */
   private async forgetUnsaved(): Promise<void> {
     const invites = new Invites(this.o.mesh, this.o.env, this.now);
     for (const [key, row] of [...this.unsavedJoins]) {
+      const known = this.roster.devices.some((d) => d.id === row.id) || this.roster.revoked.includes(row.id);
+      if (known || row.exp <= this.now()) {
+        this.unsavedJoins.delete(key);
+        continue;
+      }
       // An invite that cannot be read may still be open: the request stays.
       const used = await invites.get(row.invite).then((r) => r === undefined || r.used, () => false);
-      if (used || row.exp <= this.now() || this.roster.devices.some((d) => d.id === row.id)) this.unsavedJoins.delete(key);
+      if (used || row.exp <= this.now()) this.unsavedJoins.delete(key);
     }
   }
 

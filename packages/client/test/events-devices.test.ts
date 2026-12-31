@@ -8,11 +8,12 @@
 import { parseInvite } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { joinMesh } from "../src/admin.ts";
 import { MeshSession } from "../src/client.ts";
 import { runEvents, runSetupEvents } from "../src/events.ts";
 import { Home } from "../src/home.ts";
+import { Invites } from "../src/joins.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { FS, makeMesh, newDevice, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice, OFFLINE } from "./helpers.ts";
 
@@ -111,6 +112,31 @@ describe("adding a device through wim events", () => {
     await joined;
     expect(e.of("join").at(-1)).toMatchObject({ op: "remove", request: { name: "newbox" } });
     await until(() => e.of("device").some((d) => d["name"] === "newbox"));
+  }, 20_000);
+
+  it("says in the answer to an admit that another request of the device could not be read", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const e = await start(devices[0]!, mesh, relay);
+    const made = async (own: boolean) => (await e.request("invite", { own }))["result"] as { code: string; invite: string };
+    const [ordinary, mine] = [await made(false), await made(true)];
+    const get = Invites.prototype.get;
+    const read = vi.spyOn(Invites.prototype, "get").mockImplementation(async function (this: Invites, id) {
+      if (id === ordinary.invite) throw new Error("too many open files");
+      return get.call(this, id);
+    });
+    try {
+      const d = await newDevice("newbox");
+      let sas = "";
+      const ask = (code: string) => void joinMesh({ home: d.home, device: d.device, code, dialer: relay.dialer, now: Date.now, showSas: (s) => (sas = s) }).catch(() => undefined);
+      ask(ordinary.code);
+      await until(() => read.mock.calls.some(([id]) => id === ordinary.invite));
+      ask(mine.code);
+      await until(() => e.of("join").some((j) => j["op"] === "add"));
+      expect(await e.request("admit", { device: "newbox", code: sas, invite: mine.invite })).toMatchObject({ ok: true, result: { device: "newbox", trusted: false, unread: true } });
+    } finally {
+      read.mockRestore();
+    }
   }, 20_000);
 
   it("refuses an admit the client refuses, and keeps going when the join requests do not read", async () => {

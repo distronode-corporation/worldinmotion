@@ -745,10 +745,12 @@ export async function admitRequest(d: Deps, row: JoinRow): Promise<void> {
   if (code === undefined) return;
   let trusted: boolean;
   let namesake: boolean;
+  let unread: boolean;
   try {
-    const answer = (await d.client.request("admit", { device: row.name, code: code.trim(), invite: row.invite })) as { trusted?: unknown; namesake?: unknown };
+    const answer = (await d.client.request("admit", { device: row.name, code: code.trim(), invite: row.invite })) as { trusted?: unknown; namesake?: unknown; unread?: unknown };
     trusted = answer.trusted === true;
     namesake = answer.namesake === true;
+    unread = answer.unread === true;
   } catch (e) {
     if (e instanceof RequestError && e.code === "mismatch") {
       void vscode.window.showErrorMessage(notice(`worldinmotion: that is not the comparison code of ${name}'s request. Check it on the new device; if it shows another code, do not admit it.`));
@@ -758,7 +760,7 @@ export async function admitRequest(d: Deps, row: JoinRow): Promise<void> {
   d.invited.delete(row.invite);
   // An own-device invite trusted it on admit; any other stays held. Nothing more is asked here.
   // The answer says whether it was, whatever this row said before: it may have asked with another invite too.
-  const cause = namesake ? "another device waits to join under the same name" : "it also asked with an invite that was not for one of your own devices";
+  const cause = namesake ? "another device waits to join under the same name" : unread ? "another request of this device could not be read" : "it also asked with an invite that was not for one of your own devices";
   const why = row.own === true ? `It is not trusted, because ${cause}. ` : "";
   void vscode.window.showInformationMessage(
     notice(trusted ? `worldinmotion: admitted ${name}. ${trustedLine(name)}` : `worldinmotion: admitted ${name}. ${why}Its messages are held for your approval; Trust on it in the Mesh view if it is your own.`),

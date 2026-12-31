@@ -153,9 +153,9 @@ export type JoinPrompt = { name: string; id: string; sas: string; own: boolean }
 /**
  * `trusted` (only when true): the invite was an own-device one, so the device admitted is `deliver` here now.
  * `withheld` (only when true): one of its invites was, but not every one, or (`namesake`) another
- * device waits under its name, so it is not trusted.
+ * device waits under its name, or (`unread`) another request of it could not be read, so it is not trusted.
  */
-export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason?: string; name?: string; trusted?: boolean; withheld?: boolean; namesake?: boolean };
+export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason?: string; name?: string; trusted?: boolean; withheld?: boolean; namesake?: boolean; unread?: boolean };
 
 /**
  * The admin's side of a join (SPEC section 5): only an invite this device issued, unused and
@@ -205,11 +205,7 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
         const unread = session.unreadJoins().filter((b) => b.invite !== record.id);
         unclear = unread.some((b) => b.device.id === device.id);
         namesake ||= unread.some((b) => b.device.id !== device.id && b.device.name === device.name);
-        const next = await nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
-        // A signer can take a while, and so can a connection: one look more, right before it is published.
-        await session.ready();
-        if (record.exp <= now()) throw stop(EXPIRED);
-        return next;
+        return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
       }
       throw new Error("Join requests changed during admission. Try again.");
     }, async () => {
@@ -218,12 +214,16 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
         // Other requests on this invite (someone else's who also held the code) can never be admitted now.
         await pending.remove(id);
       }
+    }, () => {
+      // A signer can take a while, and so can a connection.
+      if (record.exp <= now()) throw stop(EXPIRED);
     });
   } catch (error) {
     if (over !== undefined) return over;
     throw error;
   }
-  if (!own || unclear || !others.every((p) => p.own)) return { outcome: "admitted", name: device.name, ...(own || others.some((p) => p.own) ? { withheld: true } : {}) };
+  if (!own || !others.every((p) => p.own)) return { outcome: "admitted", name: device.name, ...(own || others.some((p) => p.own) ? { withheld: true } : {}) };
+  if (unclear) return { outcome: "admitted", name: device.name, withheld: true, unread: true };
   if (namesake) return { outcome: "admitted", name: device.name, withheld: true, namesake };
   await setDevicePolicy(session.mesh, device.id, "deliver");
   session.config = await session.mesh.loadConfig();
@@ -253,13 +253,14 @@ export async function admitPending(session: MeshSession, name: string, typed: st
   return decideJoin(session, match.body, async () => true, now);
 }
 
-/** Signs and publishes the next roster under the device's signing lock (SPEC section 4); `then` runs before the lock is let go. */
-export async function publishRoster(session: MeshSession, make: (current: Roster) => Roster | Promise<Roster>, then?: () => Promise<void>): Promise<Roster> {
+/** Signs and publishes the next roster under the device's signing lock (SPEC section 4). `beforePublish` runs once it is signed and can be sent, and stops it by throwing; `then` runs before the lock is let go. */
+export async function publishRoster(session: MeshSession, make: (current: Roster) => Roster | Promise<Roster>, then?: () => Promise<void>, beforePublish?: () => void): Promise<Roster> {
   return withLock(session.mesh.rosterLock, async () => {
     await session.book.reload();
     const next = await make(session.roster);
     const h = hash(next);
     const link = await session.ready();
+    beforePublish?.();
     const answer = (await link.request(
       { t: "roster.publish", roster: next },
       (f) => (f.t === "roster" && f.chain.some((r) => hash(r) === h)) || errorFor("roster.publish")(f),

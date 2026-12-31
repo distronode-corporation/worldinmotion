@@ -10,7 +10,7 @@
 import { b64u, canonBytes, createJoin, generateDeviceKeys, parseInvite, sasFor, type JoinBody } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { admitPending, decideJoin, issueInvite, joinMesh, promoteDevice } from "../src/admin.ts";
 import { ClientError, MeshSession } from "../src/client.ts";
 import { Invites, PENDING_MAX, PendingJoins, sameCode } from "../src/joins.ts";
@@ -47,6 +47,7 @@ async function inviteExpiring(t: ReturnType<typeof term>, clock: ReturnType<type
 const open: MeshSession[] = [];
 const later: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const s of open.splice(0)) await s.stop({ ended: true }).catch(() => undefined);
   for (const f of later.splice(0)) await f().catch(() => undefined);
 });
@@ -210,6 +211,29 @@ describe("join requests kept on an admin device", () => {
     expect((await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).loadConfig()).policy[first.d.device.id]).toBeUndefined();
     await second;
     first.done.catch(() => undefined);
+  }, 20_000);
+
+  it("leave a device untrusted when another request of it could not be read, and say so", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const ordinary = await inviteAndLeave(relay, devices[0]!, mesh);
+    const first = await joining(relay, "newbox", ordinary);
+    first.done.catch(() => undefined);
+    const get = Invites.prototype.get;
+    vi.spyOn(Invites.prototype, "get").mockImplementation(async function (this: Invites, id) {
+      if (id === parseInvite(ordinary).inviteId) throw new Error("too many open files");
+      return get.call(this, id);
+    });
+    const a = term(devices[0]!.root, relay);
+    a.answers.push("y", () => first.sas);
+    const inviting = run(a, "invite");
+    await until(() => said(a).includes("Waiting for the device to join"));
+    const second = joinMesh({ home: first.d.home, device: first.d.device, code: inviteCodeOf(a), dialer: relay.dialer, now: Date.now, showSas: () => undefined });
+    second.catch(() => undefined);
+    expect(await inviting).toBe(0);
+    expect(said(a)).toContain("newbox is not trusted, because another request of this device could not be read. If it is your own: wim devices trust newbox");
+    expect(said(a)).not.toContain("it also asked");
+    expect((await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).loadConfig()).policy[first.d.device.id]).toBeUndefined();
   }, 20_000);
 
   it("leave a device untrusted while another one waits under its name, and say why", async () => {
