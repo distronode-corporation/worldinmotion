@@ -7,7 +7,8 @@
 
 import type { Peer } from "@worldinmotion/protocol";
 import { PassThrough } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import type { MeshSession } from "../src/client.ts";
 import { sameCard } from "../src/cards.ts";
 import { runEvents } from "../src/events.ts";
 import { WimMcp } from "../src/mcp.ts";
@@ -15,6 +16,11 @@ import { probeReport, probeRows, probeTargets } from "../src/ping.ts";
 import { isStalePeer, peerLine } from "../src/render.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, sessionOpts, term, until } from "./helpers.ts";
+
+const cleanup: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const f of cleanup.splice(0).reverse()) await f().catch(() => undefined);
+});
 
 const CLIENT = { name: "cli", version: "2.4.0" };
 const row = (over: Partial<Peer> = {}): Peer => ({ address: "a@one", sid: "01K700000000000000000005F1", kind: "cli", status: "idle", since: 1, rooms: [], ...over }) as Peer;
@@ -106,5 +112,95 @@ describe("a peer's client", () => {
     await until(async () => (await peers()).some((p) => p["client"] !== undefined), 5000, "the plugin's list");
     expect((await peers()).find((p) => p["address"] === "told@two")!["client"]).toEqual({ name: "vs code", version: "2.4<U+202E>" });
     await server.close();
+  });
+
+  /** What the session keeps of peers' cards, by device id and sid. */
+  const kept = (s: MeshSession) => (["cards", "polls", "clients"] as const).map((m) => [...(s as unknown as Record<string, Map<string, unknown>>)[m]!.keys()]);
+
+  it("keeps nothing of a session that ended, and keeps a session at the same address apart by its sid", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const me = await openSession(devices[0]!, mesh, relay, { name: "me" });
+    cleanup.push(() => me.stop());
+    await cardsSent(me);
+    const full = { name: "short", cwd: devices[1]!.root, poll: { every: 15_000 }, client: CLIENT };
+    const first = await openSession(devices[1]!, mesh, relay, full);
+    const key = (s: MeshSession): string => `${devices[1]!.device.id}/${s.sid}`;
+    await until(() => kept(me).every((k) => k.includes(key(first))), 5000, "all three of the first");
+    const old = key(first);
+    await first.stop({ ended: true });
+    await until(() => kept(me).every((k) => !k.includes(old)), 5000, "nothing of the ended session");
+
+    const second = await openSession(devices[1]!, mesh, relay, { ...full, client: { name: "cli", version: "2.5.0" } });
+    cleanup.push(() => second.stop());
+    expect(second.address).toBe("short@two");
+    expect(key(second)).not.toBe(old);
+    await until(() => kept(me).every((k) => k.includes(key(second))), 5000, "all three of the second");
+    // A list with other sessions in it takes nothing from those it names.
+    const third = await openSession(devices[1]!, mesh, relay, { name: "third" });
+    cleanup.push(() => third.stop());
+    await me.listPeers();
+    expect(kept(me).every((k) => k.includes(key(second)) && !k.includes(old))).toBe(true);
+    expect(me.knownPeers().find((p) => p.address === "short@two")?.client).toEqual({ name: "cli", version: "2.5.0" });
+  });
+
+  it("drops what a card says that is still being opened when its session ends", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const me = await openSession(devices[0]!, mesh, relay, { name: "me" });
+    cleanup.push(() => me.stop());
+    await cardsSent(me);
+    const proto = me as unknown as { openFresh: (...a: unknown[]) => Promise<unknown> };
+    const open = proto.openFresh.bind(me);
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    let opening = 0;
+    let opened = 0;
+    proto.openFresh = async (...a) => {
+      opening++;
+      await gate;
+      return open(...a).finally(() => opened++);
+    };
+    const short = await openSession(devices[1]!, mesh, relay, { name: "short", client: CLIENT });
+    await until(() => opening === 1, 5000, "its card on the way");
+    await short.stop({ ended: true });
+    await until(() => !me.knownPeers().some((p) => p.address === "short@two"), 5000, "its row gone");
+    go();
+    await me.listPeers();
+    expect(opened).toBe(1);
+    expect(kept(me).flat().filter((k) => k.startsWith(devices[1]!.device.id))).toEqual([]);
+  });
+
+  it("is in the first listing although its page of cards comes after the list, and a page that never comes only delays it", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const early = await openSession(devices[0]!, mesh, relay, { name: "early" });
+    await cardsSent(early);
+    const told = [await openSession(devices[1]!, mesh, relay, { name: "a", client: CLIENT }), await openSession(devices[1]!, mesh, relay, { name: "b", client: CLIENT })];
+    await cardsSent(...told);
+    cleanup.push(() => early.stop(), ...told.map((s) => () => s.stop()));
+    for (const comes of [true, false]) {
+      let rest: string | undefined;
+      let listed = 0;
+      let pages = 0;
+      relay.toClient = (text) => {
+        if (text.startsWith('{"t":"peers"')) listed++;
+        if (!text.startsWith('{"t":"cards"')) return text;
+        // The first page holds one card; the relay's answer to the ask for the next is held back.
+        if (++pages === 1) return JSON.stringify({ t: "cards", cards: (JSON.parse(text) as { cards: unknown[] }).cards.slice(0, 1), more: true });
+        rest = text;
+        return undefined;
+      };
+      const me = await openSession(devices[0]!, mesh, relay, { name: "me", answerMs: comes ? 4000 : 30 });
+      cleanup.push(() => me.stop());
+      const before = listed;
+      const listing = me.listPeers();
+      await until(() => listed > before && rest !== undefined, 5000, "the list");
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+      relay.toClient = undefined;
+      if (comes) relay.inject(mesh, rest!);
+      const clients = (await listing).filter((p) => p.address === "a@two" || p.address === "b@two").map((p) => p.client);
+      expect(clients.filter((c) => c !== undefined).length === 2).toBe(comes);
+    }
   });
 });

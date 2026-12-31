@@ -353,7 +353,7 @@ export class MeshView extends View {
         ? `${s.check_in.state === "busy" ? "Status: busy" : "Standby"}, checks every ${Math.round(s.check_in.every / 1000)} s, last check ${stamp(s.check_in.last)}`
         : s.status === "offline" ? `Offline, last seen ${stamp(s.since)}` : `Status: ${s.status} since ${stamp(s.since)}`,
       s.rooms.length > 0 ? `Rooms: ${s.rooms.map(visible).join(", ")}` : undefined,
-      s.client === undefined ? undefined : `Client: ${visible(`${s.client.name} ${s.client.version}`)}`,
+      s.client === undefined ? undefined : `Client: ${oneLine(`${s.client.name} ${s.client.version}`, 1000)}`,
       s.card?.title === undefined ? undefined : `Title: ${visible(s.card.title)}`,
       s.card?.cwd === undefined ? undefined : `Directory: ${visible(s.card.cwd)}`,
       s.card?.branch === undefined ? undefined : `Branch: ${visible(s.card.branch)}`,

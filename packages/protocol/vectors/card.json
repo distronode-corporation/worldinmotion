@@ -1,5 +1,5 @@
 {
-  "description": "Peer cards (SPEC section 17), with the roster and prekeys of prekey.json. writer@alice's cards, each sealed to both devices' prekeys and opened by bob as history: `every_field` holds each field, and `unknown_fields` holds fields this version does not define, in the card and in its `client`. `plaintext` is what the box holds, whose canonical bytes a reader checks whole; `read` is the card a reader takes from it, without what it does not know. Each `invalid_plaintexts` entry MUST be refused (reason `plaintext_malformed` when it arrives sealed). `older_card_fields` are the fields a client up to 2.3 knows: its schema refuses a card with any other, so it MUST refuse both, and lists the session without labels.",
+  "description": "Peer cards (SPEC section 17), with the roster and prekeys of prekey.json. writer@alice's cards, each sealed to both devices' prekeys and opened by bob as history: `every_field` holds each field, and `unknown_fields` holds fields this version does not define, in the card and in its `client`. `longest_client` holds a name and a version of the most code points allowed, each two UTF-16 code units. `plaintext` is what the box holds, whose canonical bytes a reader checks whole; `read` is the card a reader takes from it, without what it does not know. Each `invalid_plaintexts` entry MUST be refused (reason `plaintext_malformed` when it arrives sealed). `older_card_fields` are the fields a client up to 2.3 knows: its schema refuses a card with any other, so it MUST refuse all three, and lists the session without labels.",
   "roster": {
     "mesh": "8yvT1IZgynsBt7R7maZTCw",
     "seq": 2,
@@ -209,6 +209,87 @@
       "client": {
         "name": "cli",
         "version": "9.0.0"
+      }
+    }
+  },
+  "longest_client": {
+    "receiver": {
+      "device": "bob",
+      "address": "reviewer@bob",
+      "sid": "01K700000000000000000005F2"
+    },
+    "now": 1760000000140,
+    "frame": {
+      "t": "send",
+      "mesh": "8yvT1IZgynsBt7R7maZTCw",
+      "id": "01K700000000000000000006S3",
+      "from": {
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "session": "writer",
+        "sid": "01K700000000000000000005F1"
+      },
+      "to": [
+        "*"
+      ],
+      "seq": 0,
+      "at": 1760000000120,
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "pk": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "id": "QShAMsIibsspvJk-sGiNUO",
+        "pub": "RDWiK6uKquDEN10mqlQGz8MHo34c-ckFSEP9CxG7A2U",
+        "at": 1759996400000,
+        "until": 1760169200000,
+        "sig": "1nwP3JHjFHuCrvtjCoy1-bzqVL36GRLWVP_nMHzT1T9TuIvVNiF_IFzLnGKNEGYZKRwXVqQM18qo0hm-bX7gCA"
+      },
+      "boxes": {
+        "zv5yUNkED9tj8Qn03xCtIg": {
+          "s": 2,
+          "p": "QShAMsIibsspvJk-sGiNUO",
+          "e": "TI0W-c2CcjadoFbBbecfyQoZOvd7bkJoYFBmi2Ky0Gg",
+          "c": "uX34WVhxWtnRD7j0hsiCraaSpe9SuQQXB11YJZjif0s_C4gSKNE0TcQOsbvc8L4ojy3jTp26w2pHydSB9sb3Viiytlyawd5hfImyl7zfPquAV25yNfbnHnoAw4eiNVapYgcvOZM26c2H3gNVEJeLwyt2tirbdoBFaRZgZKJBZ0kMgZ453x1nv0mZUtB0tqwZ-9FlGkW-EF33TSmmSuThIr2J3Iu39aLIclhZLV3fINxTzwOD_sP0AaLCTcMr_6ciOsNLfvwYKejm1YvxxO6g-4hM4ViPd-UfsO2oxeOpBlqvhx2Iq7swcCVQRz50qoqe1FkIMQ3h0mRdPcwOOFS88BHa6a-jcfwgLD3f9W0S3HZ8nF2fJ0TmmaXunkHdtkpzYA2MSM6rnnsDT68ZDiA-AEhsCXv_RW8jq0uFRyqm1nHmb9bBOrn7yzJIGCW_KJBeVzeoVvKvNFYdIXpGo5QRLRajaCXewQBRrpN8b3BiksBV1Aq8Ba97CH2SAhplX1_-4tENnHRKgRUsWff_XFqFCAT02B0JYXUFnWsvwzjXjrJYtPLutyomqHFS0y91-KCVuC3JppJYnR4pfmlFspva68RvXlxOPk6DW-HXDO8dc7XzYEZFVpgFBesghYZxI3gaX0lzvAgtRw1IERuC9ggoUpeVMNHBXTCbBccoKYu396X_XCNUjj2l7WZGYcLe2Ihhl5bMH1AHsbB6Gsyp-df4ybeuFUefY-dqxHFkhLHbRFwBk-UhOxEwNnvSODnzvh5ovQcnotNLTMC2P5A-uEg_WoexZw4UTqECx52uzoBnwP796vc9HfiVkH_t-dBAzD8M3tZ7jMSWZ6gWpAaOuIeeaYJPV7xL3zcb-wGWQOT2GFHDpCg-xV9gTcGueJbDCTQxdu_v4hXwq5KPNuYuEvHQrRxBX6qlpYiEZg"
+        },
+        "MktQIySOj-wiwSsggq4YCL": {
+          "s": 2,
+          "p": "CH0jPGmpY8ZrU6R5Donoxb",
+          "e": "NB0IykSRhQHl7-FNcPnw0gQ3TDeWARSRviDD6xjZggQ",
+          "c": "cMb6UV0U_ezLzePNkeZdf1AcDkhTIxZWZ0HjXja2g-ZQcbYp48tqLHOaw2Ma6xQFChAGmCB-CqBC8f-gjX24lI1w7NuYzIjT373cl554n9S8G3gzlKXaigqGi9_Qyp7OQn0FLuESwTBAsbW7Iav4zZn_lqK_ELhPXKhQ0nqesUlXfTsDpV2xf64WhkuhdEci_88uO2K8ONHb0er78yOO5zAEZGdQ1kEN8l0V5JZeDOhWrsHBCPBO8sFrxKcZrROm2Dj7CGUunFXrLvMOWTP9zR7fk63K0hyNX88FSoi_MKkytpcqsld1JiQxxurZgBKVBIIYoxdW6zINB1-tZR62si8hZuIfkZsJ863f5bQ-zE09HJ1L5jmgq5cauOqvwyBVtr9hbySqmQ8zXa5KgkxRFTJk063qiD_DRS9oNJXxiy3ekhxrAjs7fEN5AmpFHIZuhOoY_lfMEr_8le16VWsIDvkYdtKnWo8dolqoug_RUqgFDDYIfvLU_CA1bd_l2hoo_WNJzzWVL6XhKDf5TtpjYMiN_il1yp4vMxIyQOfLAhsqgjTq-na_729an3Kwf0oDO_DZsj0oDQFQ2YNCZEE31Zh4SopOfJ0FLE49YipawqVmfTXehcll36MsNFJagoUnD3WBD08AjyG-rlx4f2d7-3wihvwZBKhiwHH0Ex9ClaGu_HNTe06PoYtQITA5OEnjsZm2neMv1j0Sgt3q5GHIm0jl3jI10atV1xD3BJQgkxGALhiq_-3dLz9RBk_T5hq6Jy4kVNACVKoBEVhHy056uUJW6REZbkMkEcfYPB92lejFMC1QbKkFbFK9qeZCI6LXGTUoT8BHHE5lXYbCSiHZxYUQTxOeilXktAZnttpA04ajIPUZWPl_wCbynso6icXVpaCSdU44cAGM9fBj1rz_SQq1PWwcO7EWZQ"
+        }
+      },
+      "sig": "7KHVnf8xP6aQRO9FLGBHSochhJIYf4tS5ntmFyKZCZ-h4NZ3h9N2FMtOL9cgXBPw9-0bTjjh62gQt1pBerQhBA"
+    },
+    "plaintext": {
+      "v": 1,
+      "from": {
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "session": "writer",
+        "sid": "01K700000000000000000005F1"
+      },
+      "to": [
+        "*"
+      ],
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "kind": "card",
+      "id": "01K700000000000000000006S3",
+      "at": 1760000000120,
+      "card": {
+        "client": {
+          "name": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+          "version": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+        }
+      }
+    },
+    "read": {
+      "client": {
+        "name": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+        "version": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
       }
     }
   },
@@ -484,6 +565,33 @@
         "card": {
           "client": {
             "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "version": "1"
+          }
+        }
+      }
+    },
+    {
+      "why": "a client name of 33 characters outside the Basic Multilingual Plane",
+      "plaintext": {
+        "v": 1,
+        "from": {
+          "device": "zv5yUNkED9tj8Qn03xCtIg",
+          "session": "writer",
+          "sid": "01K700000000000000000005F1"
+        },
+        "to": [
+          "*"
+        ],
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "card",
+        "id": "01K700000000000000000006S1",
+        "at": 1760000000040,
+        "card": {
+          "client": {
+            "name": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
             "version": "1"
           }
         }
