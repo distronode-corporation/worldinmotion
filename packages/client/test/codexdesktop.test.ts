@@ -422,6 +422,17 @@ describe("one check of the desktop wake", () => {
     expect(await checkDesktop(o)).toEqual({ why: UNREAD });
   });
 
+  it("does not take up the old wait again once the clock has passed it", async () => {
+    const o = await desk();
+    await item(o.w);
+    await checkDesktop(o);
+    o.clock.now -= 20 * 60_000;
+    expect(await checkDesktop(o)).toEqual(NOTHING_NEW);
+    o.clock.now += 21 * 60_000;
+    await item(o.w);
+    expect(await checkDesktop(o)).toMatchObject({ woke: expect.stringContaining("(2 messages") });
+  });
+
   it("does not wait for a time that a clock set back put far ahead", async () => {
     const o = await desk();
     await item(o.w);

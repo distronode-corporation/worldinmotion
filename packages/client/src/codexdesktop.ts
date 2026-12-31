@@ -225,9 +225,10 @@ async function nextNotice(o: DesktopWakeOptions, files: SessionFiles): Promise<O
   if (last !== undefined) {
     // The cursor says what was read. What may wake (waitingIn) changes when a device is paused.
     const unread = (await new Spool(files.spoolDir, o.fsEnv, 0).cursor()) < last.newest;
-    // Nothing waits for a time ahead of the clock, which was set back since.
+    // Nothing waits for a time ahead of the clock, which was set back since, nor once it gets there.
     const elapsed = o.now() - last.at;
     if (unread && elapsed >= 0 && elapsed < TURN_MS) return { why: UNREAD };
+    if (unread && elapsed < 0) await writeJson(noticePath(files), { ...last, at: 0 } satisfies LastNotice, o.fsEnv);
     if (!unread) await afterReading(o, files, last);
   }
   const waiting = await waitingIn(o.mesh, files, o.fsEnv, o.now());

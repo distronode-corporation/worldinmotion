@@ -1046,7 +1046,7 @@ the waker with `--as codex`. This works for a terminal session (`wim inbox --as 
 | wim stops between the notice and the link | The next check opens the link, and queues no second notice. |
 | wim stops just before it queues the notice | That notice is lost. The mail stays unread, and newer mail wakes the chat. |
 | You start a second waker for the same session | It stops at once and names the one that runs. To change the chat, stop the waker first. |
-| You stop the waker and start it with another chat | wim opens no link for the old chat, and the log says so. The new chat gets one notice for what is still unread. A notice the old chat already has stays there, and runs when the app loads that chat. |
+| You stop the waker and start it with another chat | wim opens no link for the old chat, and the log says so. The new chat gets one notice for unread mail it has not already been told about. A notice the old chat already has stays there, and runs when the app loads that chat. |
 | The mail stays unread for seven days | It can be announced again, or sooner once 64 newer sessions or chats were woken. |
 | Codex gives no answer within a minute | wim ends it, opens the link once and does not queue again, so that notice can be lost. The mail stays unread, and newer mail wakes the chat. |
 | The app is older than 26.1218 | No wake. The log names both versions. |

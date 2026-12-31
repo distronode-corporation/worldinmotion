@@ -156237,6 +156237,7 @@ async function nextNotice(o3, files) {
     const unread = await new Spool(files.spoolDir, o3.fsEnv, 0).cursor() < last.newest;
     const elapsed = o3.now() - last.at;
     if (unread && elapsed >= 0 && elapsed < TURN_MS) return { why: UNREAD };
+    if (unread && elapsed < 0) await writeJson(noticePath(files), { ...last, at: 0 }, o3.fsEnv);
     if (!unread) await afterReading(o3, files, last);
   }
   const waiting3 = await waitingIn(o3.mesh, files, o3.fsEnv, o3.now());
