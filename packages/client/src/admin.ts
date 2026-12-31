@@ -178,6 +178,7 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
   const pending = new PendingJoins(session.mesh, session.files.env);
   let others: Awaited<ReturnType<typeof pending.list>> = [];
   let namesake = false;
+  let unclear = false;
   let over: Exclude<Screened, { outcome: "ok" }> | undefined;
   const stop = (why: Exclude<Screened, { outcome: "ok" }>): Error => ((over = why), new Error(why.reason));
   try {
@@ -192,15 +193,23 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
         const received = session.recheckJoins();
         await received;
         const rows = await pending.list(current, invites, now());
-        // So does one it could not save, unless its invite is used by now.
-        for (const row of session.unsavedJoins.values()) if ((await invites.get(row.invite))?.used === false) rows.push(row);
+        // So does one it could not save: those that are over are forgotten by now (recheckJoins).
+        rows.push(...session.unsavedJoins.values());
         if (received !== session.joinsKept()) continue;
         // Nothing is awaited between this look at the clock and the new roster.
         const at = now();
         if (record.exp <= at) throw stop(EXPIRED);
         others = rows.filter((p) => p.id === device.id && p.invite !== record.id && p.exp > at);
         namesake = rows.some((p) => p.id !== device.id && p.name === device.name && p.exp > at);
-        return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
+        // One that could not be examined may be on any invite, so it takes the trust as well.
+        const unread = session.unreadJoins().filter((b) => b.invite !== record.id);
+        unclear = unread.some((b) => b.device.id === device.id);
+        namesake ||= unread.some((b) => b.device.id !== device.id && b.device.name === device.name);
+        const next = await nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
+        // A signer can take a while, and so can a connection: one look more, right before it is published.
+        await session.ready();
+        if (record.exp <= now()) throw stop(EXPIRED);
+        return next;
       }
       throw new Error("Join requests changed during admission. Try again.");
     }, async () => {
@@ -214,7 +223,7 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
     if (over !== undefined) return over;
     throw error;
   }
-  if (!own || !others.every((p) => p.own)) return { outcome: "admitted", name: device.name, ...(own || others.some((p) => p.own) ? { withheld: true } : {}) };
+  if (!own || unclear || !others.every((p) => p.own)) return { outcome: "admitted", name: device.name, ...(own || others.some((p) => p.own) ? { withheld: true } : {}) };
   if (namesake) return { outcome: "admitted", name: device.name, withheld: true, namesake };
   await setDevicePolicy(session.mesh, device.id, "deliver");
   session.config = await session.mesh.loadConfig();

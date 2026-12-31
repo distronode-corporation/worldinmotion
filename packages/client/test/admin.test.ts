@@ -33,6 +33,7 @@ import { BY_HAND, FS, makeMesh, newDevice, openSession, RELAY, RelayHarness, unt
 
 const open: MeshSession[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const s of open.splice(0)) await s.stop({ ended: true }).catch(() => undefined);
 });
 
@@ -421,7 +422,7 @@ describe("invites and joining", () => {
     const admin = await session(devices[0]!, mesh, relay, { name: "inviter", log: (l) => logs.push(l) });
     const inv = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
     const { t: _t, ...body } = createJoin(parseInvite(inv.code), "newbox", generateDeviceKeys(), b64u.encode(new Uint8Array(32).fill(4)));
-    const refused = (admin as unknown as { refusedJoins: Set<JoinBody> }).refusedJoins.add(body);
+    const refused = (admin as unknown as { openJoins: Map<JoinBody, { unread: boolean; last: boolean }> }).openJoins.set(body, { unread: false, last: false });
     const save = vi.spyOn(PendingJoins.prototype, "save").mockRejectedValueOnce(new Error("disk full"));
     try {
       await admin.recheckJoins();
@@ -462,6 +463,172 @@ describe("invites and joining", () => {
     expect((await invites.get(ordinary.inviteId))!.used).toBe(true);
   });
 
+  /** An admin session, a joiner that asks with codes, and the read of one invite's record that `fail` says fails. */
+  async function reading() {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const logs: string[] = [];
+    const clock = { ahead: 0 };
+    const now = (): number => Date.now() + clock.ahead;
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter", log: (l) => logs.push(l), now });
+    const keys = generateDeviceKeys();
+    const invite = (own: boolean, ttlMs = 60_000) => issueInvite(admin, { ttlMs, auto: false, own, now: Date.now });
+    const body = (code: string, name = "newbox", k = keys): JoinBody => {
+      const { t: _t, ...b } = createJoin(parseInvite(code), name, k, b64u.encode(new Uint8Array(32).fill(4)));
+      return b;
+    };
+    const inner = admin as unknown as { takeJoin: (b: JoinBody) => void; openJoins: Map<JoinBody, { unread: boolean; last: boolean }> };
+    const get = Invites.prototype.get;
+    let fail: (id: string) => boolean = () => false;
+    vi.spyOn(Invites.prototype, "get").mockImplementation(async function (this: Invites, id) {
+      if (fail(id)) throw new Error("too many open files");
+      return get.call(this, id);
+    });
+    const decide = (code: string) => decideJoin(admin, body(code), async () => true, now);
+    const policy = async () => (await admin.mesh.loadConfig()).policy[body((await invite(false)).code).device.id];
+    return { admin, logs, clock, invite, body, inner, decide, policy, fail: (f: typeof fail) => void (fail = f), done: () => vi.restoreAllMocks() };
+  }
+
+  it("looks again at a request whose invite could not be read at the first look, and counts it", async () => {
+    const t = await reading();
+    try {
+      const [ordinary, own] = [await t.invite(false), await t.invite(true)];
+      let once = true;
+      t.fail((id) => id === ordinary.inviteId && once && !(once = false));
+      t.inner.takeJoin(t.body(ordinary.code));
+      await t.admin.settled();
+      expect(t.logs).toContain("wim: join request not kept: too many open files");
+      expect(await t.decide(own.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+      expect(await t.policy()).toBeUndefined();
+      expect((await new Invites(t.admin.mesh, FS, Date.now).get(ordinary.inviteId))!.used).toBe(true);
+      expect(t.inner.openJoins.size).toBe(0);
+    } finally {
+      t.done();
+    }
+  });
+
+  it("closes a request that an admission looked at before its own first look", async () => {
+    const t = await reading();
+    const ordinary = await t.invite(false);
+    const looked = t.admin.recheckJoins();
+    t.inner.takeJoin(t.body(ordinary.code));
+    await looked;
+    expect(t.inner.openJoins.size).toBe(0);
+    const save = vi.spyOn(PendingJoins.prototype, "save");
+    await t.admin.settled();
+    expect(save).not.toHaveBeenCalled();
+    expect((await new PendingJoins(t.admin.mesh, FS).list(t.admin.roster, new Invites(t.admin.mesh, FS, Date.now), Date.now())).map((p) => p.invite)).toEqual([ordinary.inviteId]);
+  });
+
+  it("gives no own-device trust while a request that was refused at once cannot be read at the second look", async () => {
+    const t = await reading();
+    try {
+      const [ordinary, own] = [await t.invite(false), await t.invite(true)];
+      // Refused at once, as under an older roster, and waiting for its second look.
+      const waiting = t.body(ordinary.code);
+      t.inner.openJoins.set(waiting, { unread: false, last: false });
+      t.fail((id) => id === ordinary.inviteId);
+      expect(await t.decide(own.code)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+      expect(await t.policy()).toBeUndefined();
+      expect(t.inner.openJoins.get(waiting)).toEqual({ unread: true, last: false });
+    } finally {
+      t.done();
+    }
+  });
+
+  it.each([
+    ["from another device of that name", { withheld: true, namesake: true }, (t: Awaited<ReturnType<typeof reading>>, code: string) => t.body(code, "newbox", generateDeviceKeys())],
+    ["from a device that has nothing to do with it", { trusted: true }, (t: Awaited<ReturnType<typeof reading>>, code: string) => t.body(code, "elsewhere", generateDeviceKeys())],
+  ])("counts a request that cannot be read %s by its name", async (_what, want, from) => {
+    const t = await reading();
+    try {
+      const [ordinary, own] = [await t.invite(false), await t.invite(true)];
+      t.fail((id) => id === ordinary.inviteId);
+      t.inner.takeJoin(from(t, ordinary.code));
+      await t.admin.settled();
+      expect(await t.decide(own.code)).toEqual({ outcome: "admitted", name: "newbox", ...want });
+    } finally {
+      t.done();
+    }
+  });
+
+  it("lets a request that could not be read go once its invite is over: used, expired or gone", async () => {
+    for (const end of ["used", "expired", "gone"]) {
+      const t = await reading();
+      try {
+        const [ordinary, own] = [await t.invite(false, 60_000), await t.invite(true, 600_000)];
+        t.fail((id) => id === ordinary.inviteId);
+        t.inner.takeJoin(t.body(ordinary.code));
+        await t.admin.settled();
+        expect([...t.inner.openJoins.values()]).toEqual([{ unread: true, last: true }]);
+        t.fail(() => false);
+        const invites = new Invites(t.admin.mesh, FS, Date.now);
+        if (end === "used") await invites.markUsed(ordinary.inviteId);
+        else if (end === "gone") await invites.remove(ordinary.inviteId);
+        else t.clock.ahead = 60_000;
+        expect(await t.decide(own.code), end).toEqual({ outcome: "admitted", name: "newbox", trusted: true });
+        expect(t.inner.openJoins.size).toBe(0);
+      } finally {
+        t.done();
+      }
+    }
+  });
+
+  it("forgets a request it could not save once its invite is over or its device is in the mesh, and not before", async () => {
+    const t = await reading();
+    try {
+      const [used, expired, gone, joined, waits, unread] = await Promise.all([t.invite(false), t.invite(false, 30_000), t.invite(false), t.invite(false), t.invite(false), t.invite(false)]);
+      const save = vi.spyOn(PendingJoins.prototype, "save").mockRejectedValue(new Error("disk full"));
+      const member = generateDeviceKeys();
+      const asked = [used, expired, gone, waits, unread].map((i, n) => t.body(i.code, `d${n}`, generateDeviceKeys())).concat(t.body(joined.code, "joined", member));
+      for (const b of asked) t.inner.takeJoin(b);
+      await t.admin.settled();
+      expect(t.admin.unsavedJoins.size).toBe(6);
+      const invites = new Invites(t.admin.mesh, FS, Date.now);
+      await invites.markUsed(used.inviteId);
+      await invites.remove(gone.inviteId);
+      expect(await decideJoin(t.admin, t.body(joined.code, "joined", member), async () => true, Date.now)).toMatchObject({ outcome: "admitted" });
+      t.clock.ahead = 30_000;
+      t.fail((id) => id === unread.inviteId);
+      // The next request that comes in is enough.
+      save.mockRestore();
+      t.inner.takeJoin(t.body((await t.invite(false)).code, "next", generateDeviceKeys()));
+      await t.admin.settled();
+      expect([...t.admin.unsavedJoins.values()].map((r) => r.invite).sort()).toEqual([waits.inviteId, unread.inviteId].sort());
+    } finally {
+      t.done();
+    }
+  });
+
+  it("publishes nothing when the invite expires while a slow signer signs", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter" });
+    const inv = await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now });
+    const { t: _t, ...body } = createJoin(parseInvite(inv.code), "newbox", generateDeviceKeys(), b64u.encode(new Uint8Array(32).fill(4)));
+    let at = Date.now();
+    const ring = admin.device.keyring;
+    let signed = 0;
+    const slow = new Proxy(ring, {
+      get: (o, k) => {
+        const v = Reflect.get(o, k) as unknown;
+        if (typeof v !== "function") return v;
+        return k !== "sign" ? v.bind(o) : async (...a: unknown[]) => {
+          const out = await (v as (...x: unknown[]) => Promise<unknown>).apply(o, a);
+          if (a[0] !== "roster") return out;
+          signed++;
+          at = inv.exp;
+          return out;
+        };
+      },
+    });
+    (admin as unknown as { device: object }).device = { ...admin.device, keyring: slow };
+    expect(await decideJoin(admin, body, async () => true, () => at)).toEqual({ outcome: "refused", reason: "the invite has expired" });
+    expect(signed).toBe(1);
+    expect(relay.sentByClients.filter((x) => x.includes('"t":"roster.publish"'))).toEqual([]);
+    expect(admin.roster.devices.map((d) => d.name)).not.toContain("newbox");
+  });
+
   it("does not count a request as unsaved once it was saved after all, or whose invite was used", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);
@@ -474,9 +641,9 @@ describe("invites and joining", () => {
     };
     const [a, b, mine] = [await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now }), await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now }), await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now })];
     const save = vi.spyOn(PendingJoins.prototype, "save").mockRejectedValueOnce(new Error("disk full")).mockRejectedValueOnce(new Error("disk full"));
-    await expect(inner.keepJoin(body(a.code))).rejects.toThrow("disk full");
+    expect(await inner.keepJoin(body(a.code))).toBe(true);
     // Another device of that name, on an invite that is used by now.
-    await expect(inner.keepJoin(body(b.code, "newbox", generateDeviceKeys()))).rejects.toThrow("disk full");
+    expect(await inner.keepJoin(body(b.code, "newbox", generateDeviceKeys()))).toBe(true);
     save.mockRestore();
     await new Invites(admin.mesh, FS, Date.now).markUsed(b.inviteId);
     expect(admin.unsavedJoins.size).toBe(2);

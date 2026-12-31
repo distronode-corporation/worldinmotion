@@ -110660,8 +110660,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
   inbound = Promise.resolve();
   /** The join requests received so far, being kept: beside the inbound queue, whose file downloads can take minutes. */
   joins = Promise.resolve();
-  /** Those refused at once that wait for a second look (takeJoin). */
-  refusedJoins = /* @__PURE__ */ new Set();
+  /**
+   * Those with no clear answer yet (takeJoin). `unread`: the last look could not examine it. `last`: the
+   * frames that came before it are handled, so a refusal is for good.
+   */
+  openJoins = /* @__PURE__ */ new Map();
   /** Those that passed but could not be saved, by invite and device: an admission counts them as if they were (decideJoin). */
   unsavedJoins = /* @__PURE__ */ new Map();
   /** The person's notifications about them. */
@@ -111516,31 +111519,58 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /**
    * Keeps a join request at once, beside the frames that came before it. One that is refused is checked
    * again after them: a roster among them can have freed its name. `settled` and `stop` wait for both.
-   * An admission meanwhile checks it too (recheckJoins).
+   * An admission meanwhile checks it too (recheckJoins). One that could not be examined stays open.
    */
   takeJoin(body2) {
-    const failed = (e6) => this.log(`wim: join request not kept: ${e6.message}`);
-    this.joins = this.joins.then(() => this.keepJoin(body2)).then((kept) => void (kept || this.refusedJoins.add(body2)), failed);
+    this.openJoins.set(body2, { unread: false, last: false });
+    this.joins = this.joins.then(() => this.forgetUnsaved()).then(() => this.lookAtJoin(body2));
     const early = this.joins;
-    this.inbound = this.inbound.then(() => early).then(() => this.refusedJoins.has(body2) ? this.recheckJoins().then(() => void this.refusedJoins.delete(body2)) : void 0);
+    this.inbound = this.inbound.then(() => early).then(() => {
+      const open5 = this.openJoins.get(body2);
+      if (open5 === void 0) return void 0;
+      open5.last = true;
+      return this.recheckJoins();
+    });
+  }
+  /** One look at an open request: only a clear answer, kept or refused for good, closes it. */
+  async lookAtJoin(body2) {
+    const open5 = this.openJoins.get(body2);
+    if (open5 === void 0) return;
+    const kept = await this.keepJoin(body2).catch((e6) => {
+      this.log(`wim: join request not kept: ${e6.message}`);
+      return void 0;
+    });
+    open5.unread = kept === void 0;
+    if (kept === true || kept === false && open5.last) this.openJoins.delete(body2);
+  }
+  /** Forgets the requests that could not be saved whose invite is expired, used or gone, or whose device is in the mesh. */
+  async forgetUnsaved() {
+    const invites = new Invites(this.o.mesh, this.o.env, this.now);
+    for (const [key3, row2] of [...this.unsavedJoins]) {
+      const used = await invites.get(row2.invite).then((r6) => r6 === void 0 || r6.used, () => false);
+      if (used || row2.exp <= this.now() || this.roster.devices.some((d6) => d6.id === row2.id)) this.unsavedJoins.delete(key3);
+    }
   }
   /**
-   * Checks the join requests that were refused at once and still wait for their second look, against the
-   * roster this session has by now, and keeps those that pass. Resolves as joinsKept, which it is part of.
+   * Looks again at the join requests with no clear answer yet, against the roster this session has by
+   * now, and keeps those that pass. Resolves as joinsKept, which it is part of.
    */
   recheckJoins() {
     this.joins = this.joins.then(async () => {
-      for (const body2 of [...this.refusedJoins]) {
-        const kept = await this.keepJoin(body2).catch((e6) => this.log(`wim: join request not kept: ${e6.message}`));
-        if (kept !== false) this.refusedJoins.delete(body2);
-      }
+      await this.forgetUnsaved();
+      for (const body2 of [...this.openJoins.keys()]) await this.lookAtJoin(body2);
     });
     return this.joins;
+  }
+  /** The join requests that could not be examined at the last look: nobody knows yet what their invites say. */
+  unreadJoins() {
+    return [...this.openJoins].filter(([, open5]) => open5.unread).map(([body2]) => body2);
   }
   /**
    * Keeps a join request for the person (SPEC section 5): only one for an invite this device
    * issued that passes every check a person is not needed for. Its comparison code is not kept:
-   * the person types it from the new device's screen. Resolves once it is saved, or false when it was refused.
+   * the person types it from the new device's screen. Resolves once it is saved, or in `unsavedJoins` when it
+   * could not be, or false when it was refused. Rejects when it could not be examined.
    */
   keepJoin(body2) {
     return screenJoin(new Invites(this.o.mesh, this.o.env, this.now), this.roster, body2, this.now()).then((screened) => {
@@ -111555,7 +111585,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
         },
         (e6) => {
           this.unsavedJoins.set(key3, { name: device.name, id: device.id, invite: record2.id, at: this.now(), exp: record2.exp, own: ownInvite(record2), body: body2 });
-          throw e6;
+          this.log(`wim: join request not kept: ${e6.message}`);
+          return true;
         }
       );
     });
@@ -144429,6 +144460,7 @@ async function decideJoin(session, body2, confirm, now) {
   const pending2 = new PendingJoins(session.mesh, session.files.env);
   let others = [];
   let namesake = false;
+  let unclear = false;
   let over;
   const stop = (why) => (over = why, new Error(why.reason));
   try {
@@ -144440,13 +144472,19 @@ async function decideJoin(session, body2, confirm, now) {
         const received = session.recheckJoins();
         await received;
         const rows = await pending2.list(current, invites, now());
-        for (const row2 of session.unsavedJoins.values()) if ((await invites.get(row2.invite))?.used === false) rows.push(row2);
+        rows.push(...session.unsavedJoins.values());
         if (received !== session.joinsKept()) continue;
         const at = now();
         if (record2.exp <= at) throw stop(EXPIRED);
         others = rows.filter((p4) => p4.id === device.id && p4.invite !== record2.id && p4.exp > at);
         namesake = rows.some((p4) => p4.id !== device.id && p4.name === device.name && p4.exp > at);
-        return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
+        const unread = session.unreadJoins().filter((b6) => b6.invite !== record2.id);
+        unclear = unread.some((b6) => b6.device.id === device.id);
+        namesake ||= unread.some((b6) => b6.device.id !== device.id && b6.device.name === device.name);
+        const next = await nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
+        await session.ready();
+        if (record2.exp <= now()) throw stop(EXPIRED);
+        return next;
       }
       throw new Error("Join requests changed during admission. Try again.");
     }, async () => {
@@ -144459,7 +144497,7 @@ async function decideJoin(session, body2, confirm, now) {
     if (over !== void 0) return over;
     throw error64;
   }
-  if (!own2 || !others.every((p4) => p4.own)) return { outcome: "admitted", name: device.name, ...own2 || others.some((p4) => p4.own) ? { withheld: true } : {} };
+  if (!own2 || unclear || !others.every((p4) => p4.own)) return { outcome: "admitted", name: device.name, ...own2 || others.some((p4) => p4.own) ? { withheld: true } : {} };
   if (namesake) return { outcome: "admitted", name: device.name, withheld: true, namesake };
   await setDevicePolicy(session.mesh, device.id, "deliver");
   session.config = await session.mesh.loadConfig();

@@ -688,8 +688,11 @@ export class MeshSession extends EventEmitter {
   private inbound: Promise<void> = Promise.resolve();
   /** The join requests received so far, being kept: beside the inbound queue, whose file downloads can take minutes. */
   private joins: Promise<void> = Promise.resolve();
-  /** Those refused at once that wait for a second look (takeJoin). */
-  private readonly refusedJoins = new Set<JoinBody>();
+  /**
+   * Those with no clear answer yet (takeJoin). `unread`: the last look could not examine it. `last`: the
+   * frames that came before it are handled, so a refusal is for good.
+   */
+  private readonly openJoins = new Map<JoinBody, { unread: boolean; last: boolean }>();
   /** Those that passed but could not be saved, by invite and device: an admission counts them as if they were (decideJoin). */
   readonly unsavedJoins = new Map<string, PendingRow & { body: JoinBody }>();
   /** The person's notifications about them. */
@@ -1669,33 +1672,64 @@ export class MeshSession extends EventEmitter {
   /**
    * Keeps a join request at once, beside the frames that came before it. One that is refused is checked
    * again after them: a roster among them can have freed its name. `settled` and `stop` wait for both.
-   * An admission meanwhile checks it too (recheckJoins).
+   * An admission meanwhile checks it too (recheckJoins). One that could not be examined stays open.
    */
   private takeJoin(body: JoinBody): void {
-    const failed = (e: unknown): void => this.log(`wim: join request not kept: ${(e as Error).message}`);
-    this.joins = this.joins.then(() => this.keepJoin(body)).then((kept) => void (kept || this.refusedJoins.add(body)), failed);
+    this.openJoins.set(body, { unread: false, last: false });
+    this.joins = this.joins.then(() => this.forgetUnsaved()).then(() => this.lookAtJoin(body));
     const early = this.joins;
-    this.inbound = this.inbound.then(() => early).then(() => (this.refusedJoins.has(body) ? this.recheckJoins().then(() => void this.refusedJoins.delete(body)) : undefined));
+    this.inbound = this.inbound.then(() => early).then(() => {
+      const open = this.openJoins.get(body);
+      if (open === undefined) return undefined;
+      open.last = true;
+      return this.recheckJoins();
+    });
+  }
+
+  /** One look at an open request: only a clear answer, kept or refused for good, closes it. */
+  private async lookAtJoin(body: JoinBody): Promise<void> {
+    const open = this.openJoins.get(body);
+    if (open === undefined) return;
+    const kept = await this.keepJoin(body).catch((e: unknown) => {
+      this.log(`wim: join request not kept: ${(e as Error).message}`);
+      return undefined;
+    });
+    open.unread = kept === undefined;
+    if (kept === true || (kept === false && open.last)) this.openJoins.delete(body);
+  }
+
+  /** Forgets the requests that could not be saved whose invite is expired, used or gone, or whose device is in the mesh. */
+  private async forgetUnsaved(): Promise<void> {
+    const invites = new Invites(this.o.mesh, this.o.env, this.now);
+    for (const [key, row] of [...this.unsavedJoins]) {
+      // An invite that cannot be read may still be open: the request stays.
+      const used = await invites.get(row.invite).then((r) => r === undefined || r.used, () => false);
+      if (used || row.exp <= this.now() || this.roster.devices.some((d) => d.id === row.id)) this.unsavedJoins.delete(key);
+    }
   }
 
   /**
-   * Checks the join requests that were refused at once and still wait for their second look, against the
-   * roster this session has by now, and keeps those that pass. Resolves as joinsKept, which it is part of.
+   * Looks again at the join requests with no clear answer yet, against the roster this session has by
+   * now, and keeps those that pass. Resolves as joinsKept, which it is part of.
    */
   recheckJoins(): Promise<void> {
     this.joins = this.joins.then(async () => {
-      for (const body of [...this.refusedJoins]) {
-        const kept = await this.keepJoin(body).catch((e: unknown) => this.log(`wim: join request not kept: ${(e as Error).message}`));
-        if (kept !== false) this.refusedJoins.delete(body);
-      }
+      await this.forgetUnsaved();
+      for (const body of [...this.openJoins.keys()]) await this.lookAtJoin(body);
     });
     return this.joins;
+  }
+
+  /** The join requests that could not be examined at the last look: nobody knows yet what their invites say. */
+  unreadJoins(): JoinBody[] {
+    return [...this.openJoins].filter(([, open]) => open.unread).map(([body]) => body);
   }
 
   /**
    * Keeps a join request for the person (SPEC section 5): only one for an invite this device
    * issued that passes every check a person is not needed for. Its comparison code is not kept:
-   * the person types it from the new device's screen. Resolves once it is saved, or false when it was refused.
+   * the person types it from the new device's screen. Resolves once it is saved, or in `unsavedJoins` when it
+   * could not be, or false when it was refused. Rejects when it could not be examined.
    */
   private keepJoin(body: JoinBody): Promise<boolean> {
     // Chained rather than awaited, so each decision sits in a plain function (see publishCard).
@@ -1711,7 +1745,8 @@ export class MeshSession extends EventEmitter {
         },
         (e: unknown) => {
           this.unsavedJoins.set(key, { name: device.name, id: device.id, invite: record.id, at: this.now(), exp: record.exp, own: ownInvite(record), body });
-          throw e;
+          this.log(`wim: join request not kept: ${(e as Error).message}`);
+          return true;
         },
       );
     });
