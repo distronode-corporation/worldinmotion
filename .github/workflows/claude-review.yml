@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 name: Claude review
+# Names the pull request, so that a run can find the earlier ones of the same one.
+run-name: "Claude review of #${{ github.event.pull_request.number }}"
 
 # Claude reads every push to a pull request and comments on what it finds. The review
 # rules are in REVIEW.md. It can look up library documentation through Context7.
@@ -62,7 +64,7 @@ jobs:
           fetch-depth: 0 # the diff since the last reviewed commit
           persist-credentials: false
 
-      # The newest commit of this branch whose review finished. A run succeeds only after its
+      # The newest commit of this pull request whose review finished. A run succeeds only after its
       # summary is posted, so a cancelled or failed review does not count and its changes are
       # read by the next one. A commit that a force push dropped does not count either. Empty
       # means that nothing was reviewed yet, or that GitHub did not answer: review it all.
@@ -72,11 +74,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TITLE: "Claude review of #${{ github.event.pull_request.number }}"
         run: |
           last=
           for sha in $(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/claude-review.yml/runs" \
             -f event=pull_request -f branch="$HEAD_REF" -f status=success -f per_page=50 \
-            --jq '.workflow_runs[].head_sha'); do
+            --jq '.workflow_runs[] | select(.display_title == env.TITLE) | .head_sha'); do
             if git merge-base --is-ancestor "$sha" "$HEAD_SHA" 2>/dev/null; then
               last=$sha
               break
