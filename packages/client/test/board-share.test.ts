@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { Peer, WorkInfo } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { BOARD_FILE, busyText, groups, readBoardSettings, shareTerms } from "../src/board.ts";
+import { BOARD_FILE, busyText, groups, otherRows, readBoardSettings, shareTerms } from "../src/board.ts";
 import type { MeshSession, SessionOptions } from "../src/client.ts";
 import { runEvents } from "../src/events.ts";
 import { MeshFiles, type Policy } from "../src/mesh.ts";
@@ -99,6 +99,17 @@ describe("a card's work", () => {
 
 describe("the groups", () => {
   const row = (address: string, state: Shown["state"], over: Partial<Shown> = {}) => ({ address, sid: address, kind: "k", work: { state, needs_person: false, ...over } });
+
+  it("take a peer row's folder and branch, and leave out this device's, stale and forgotten ones", () => {
+    const work: Shown = { state: "idle", needs_person: false };
+    const peer = (address: string, over: object = {}) => ({ address, sid: `sid-${address}`, kind: "k", status: "idle" as const, since: NOW, rooms: [], work, ...over });
+    const { work: _work, ...own } = peer("own@desk");
+    const rows = [peer("a@x", { card: { cwd: "app", branch: "main" } }), peer("b@x"), own, peer("old@x", { status: "offline", since: 0 }), peer("gone@x", { status: "offline" })];
+    expect(otherRows(rows as never, [{ address: "gone@x", since: NOW, at: NOW }], NOW)).toEqual([
+      { address: "a@x", sid: "sid-a@x", kind: "k", work, folder: "app", branch: "main" },
+      { address: "b@x", sid: "sid-b@x", kind: "k", work },
+    ]);
+  });
 
   it("put this device first, count what is busy of the slots or of what runs, and say nothing of a device where nothing does", () => {
     const rows = [row("a@server", "offline"), row("b@laptop", "working"), row("c@laptop", "no_news", { since: 1, needs_person: true }), row("d@laptop", "needs_you", { since: 2, needs_person: true }), row("e@desk", "idle"), row("f@alpha", "standby")];

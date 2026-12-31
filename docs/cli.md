@@ -62,7 +62,7 @@ wim peers [--all] [--probe [--timeout 5s] [--json]] | wim peers forget <name@dev
 ### `wim board`
 
 ```text
-wim board [--watch] [--json] | wim board on [--language <language>] | wim board off
+wim board [--watch] [--json] | wim board on [--language <language>] | wim board off | wim board share on|off | wim board slots <device> <n>
 ```
 
 ### `wim send`
@@ -305,7 +305,7 @@ wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor
 | `--full` | invite, test | invite: print the long invite code instead of the short one; test: add the signer and a CI notice to the run |
 | `--help` | every command | print the command's usage lines |
 | `--hold` | ci | ci allow: hold every notice the rule matches for you instead of delivering it |
-| `--json` | board, events, night-watch, peers, test, wait-idle | one JSON object per line, for scripts (peers `--probe`: one object, `{v, from, timeout_ms, rows}`; board: one object, `{v, at, scope, sessions}`); night-watch status: the state file as JSON; night-watch service status: the service as JSON |
+| `--json` | board, events, night-watch, peers, test, wait-idle | one JSON object per line, for scripts (peers `--probe`: one object, `{v, from, timeout_ms, rows}`; board: one object, `{v, at, scope, devices, sessions}`); night-watch status: the state file as JSON; night-watch service status: the service as JSON |
 | `--key-env` | init, mesh, setup, test | the variable holding the relay's operator key (`WIM_CREATE_KEY`), for a relay that needs one to create a mesh |
 | `--keyring` | agent, signer | signer: keep the passphrase in the macOS keychain or libsecret (read SECURITY-MODEL.md section 5.8 first) |
 | `--kind` | mcp | mcp: the label other peers see for this session (never `claude-code`) |

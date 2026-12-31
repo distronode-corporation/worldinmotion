@@ -10,7 +10,7 @@ SESSIONS  2 need you
   web@desktop    Working                 Fixing the login test (3 min ago)
   docs@desktop   Idle, 25 min            Wrote the upgrade guide (25 min ago)
 
-This computer only.
+This computer only: no other device is in the mesh.
 ```
 
 Sessions that need you come first, the longest wait at the top. In VS Code the same list is the
@@ -21,8 +21,9 @@ life.
 - `wim board --watch` keeps the table current until you press Ctrl-C.
 - `wim board --json` prints the same as one JSON object for scripts (with `--watch`, one line for each
   change).
-- It reads files on this computer only. It needs no connection to the relay and no model, and
-  nothing in it leaves the computer.
+- For this computer it reads files here only: it needs no connection to the relay and no model. When
+  your mesh has other devices it asks the relay for those too, and says so when it cannot reach it.
+- Nothing about your sessions leaves the computer until you turn sharing on (below).
 
 ## What the states mean
 
@@ -35,6 +36,7 @@ life.
 | Stopped | the last turn ended in an error, at a usage limit, with a refusal, or because you interrupted it |
 | No news | a turn runs, but nothing was heard for 10 minutes, or for 30 while a command runs |
 | Offline | the session is not running; it stays on the list for a day |
+| Standby | another device's session that connects for a moment at a regular interval |
 | Unknown | this agent does not report enough to say |
 
 Waiting for you, Stopped and No news count as needing you. A session you interrupted yourself does not.
@@ -69,6 +71,47 @@ The state comes from the agent's own hooks. What they do not report is Unknown, 
 
 `wim setup` adds the hook entries ([what it writes](peers.md#what-wim-setup-writes)).
 
+## Your other devices
+
+To see the sessions of all your devices in one list, turn sharing on once on each device whose
+sessions you want to see:
+
+```sh
+wim board share on
+```
+
+In VS Code, click **Share with your other devices...** at the end of the Board group. Either way a terminal shows
+what is shared and with whom, and asks first. `wim board share off` turns it off. Then the board groups by
+device:
+
+```
+SESSIONS  2 need you
+laptop  2 of 2 busy
+  web@laptop      Working                 Fixing the login test (3 min ago)
+  docs@laptop     Working                 Writing the upgrade guide (1 min ago)
+desktop  1 of 4 busy
+! api@desktop     Waiting for you, 6 min  asks to run a command
+! tests@desktop   No news for 14 min      Running the slow tests (31 min ago)
+server
+  build@server    Offline, 2 h            Building the installer (2 h ago)
+```
+
+- **Who sees it.** Only devices you trust from there with the policy `deliver` (`wim devices trust`). A
+  device trusted with `--relayed` is not among them. The other devices of the mesh see less than
+  before: not even the folder and branch.
+- **How fast.** A change shows on your other devices within about a minute, and at once on the same one. While
+  a session works, its last sign of life is sent every 5 minutes at most.
+- **Older versions.** A device with wim 2.3 or older lists such a session with no folder, branch or line.
+  Everything else works.
+- **Not shared.** A session that shares nothing with this device is listed with its presence and "not shared".
+- **If `share_cards` is `false`** in `mesh.json`, sharing stays off, and the command says so.
+- **Slots.** `wim board slots desktop 4` makes the heading count of 4 instead of the sessions that run; `0` goes
+  back. It limits nothing, and only the device where you set it knows it.
+
+The states, and the kind of activity, are the other device's own word: they are shown and decide nothing.
+The relay cannot read them. It sees when a card changes and which devices it is for
+([PRIVACY.md](../PRIVACY.md)).
+
 ## A line from the agent
 
 By default agents are asked for nothing, and the board shows the coarse activity ("editing files").
@@ -101,3 +144,6 @@ of activity and times in one, the agent's line and its time in the other. They n
 path, a prompt or any part of the conversation. The line goes through the same check for passwords
 and keys as a message, and one that fails is refused with no way around it. That check cannot
 recognise every private detail, a customer's name for example.
+
+With sharing on, the same facts are also in the session's peer card, encrypted for the devices you trust.
+The relay keeps a session's newest card for as long as it lists the session, about a day after it went.

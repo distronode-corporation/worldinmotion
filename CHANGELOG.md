@@ -20,6 +20,10 @@ body line with a bracket.
   of the Mesh view in VS Code, with the number that need you on the view and in the status bar.
   `--watch` keeps it current and `--json` is for scripts. `wim board on` also asks agents for one short line
   about their work. Nothing of it leaves the computer ([docs/board.md](docs/board.md)).
+- **The board can show the sessions of your other devices too.** Run `wim board share on` once on each
+  device, or click Share in the Board group in VS Code. It is off until you do. What your sessions do is
+  then encrypted for the devices you trust, and the other devices of the mesh no longer see these
+  sessions' folder and branch. `wim board slots` sets how many sessions a device's heading counts of.
 - **`wim codex desktop-wake` wakes a chat in the ChatGPT desktop app, on macOS and Linux
   (experimental).** You choose one chat by its id. When a message from a device you trust waits, wim
   queues one fixed notice for that chat with the app's own `codex queue` and opens its wake link. The

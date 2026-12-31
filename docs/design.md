@@ -500,7 +500,7 @@ that turns them into what is shown, so every view says the same.
 - **No guess.** An agent with a turn-end hook only (Antigravity), or one whose turn-start entry is not
   installed, is `unknown` after a turn end too: nothing would say that the next turn began.
 - **Asking for the line** is one setting of the person's, `board.json` in the state directory
-  (`{ v: 1, lines, language? }`, `wim board on` and `off`, refused in an agent's shell). `wim mcp` reads it
+  (`{ v: 1, lines, language?, share?, slots? }`, locked writes; `wim board on` and `off`, refused in an agent's shell). `wim mcp` reads it
   once, as it starts, and offers `board` only then. A file it cannot read counts as off. The
   reminder after 5 minutes of a turn is a fixed text the plugin adds to a tool's result (`tool.call`
   `context`): it reaches the model inside that turn or not at all, and can start none.
@@ -509,6 +509,21 @@ that turns them into what is shown, so every view says the same.
   the version. `classic.Stop` says what is still due after a turn, and `classic.StopFailure` that a
   limit ended it; both are in 2.1.321. `tool.run`, which says that an approved call begins, is not:
   so a prompt about a helper agent's call shows as open until that call ends.
+
+**Other devices.** `board.json` also holds `share` (`wim board share on|off`, the person's, asked first) and
+`slots` by device id. A session reads `share` before each card (`SessionOptions.sharesWork`): with it on,
+and `share_cards` not `false`, `cardWork` puts the line in the card's `title` and the state in `work` (SPEC section 17),
+and the card gets boxes for this device and those whose policy is `deliver` alone. `deliver-relayed` is not among
+them: such a device passes on text from bots and CI, and the requirement names `deliver`.
+A card is compared without its last sign of life and activity; those alone send it again every 5 minutes of a
+turn. The reader (`theirWork`) goes by the relay's presence first, and `MeshSession` drops what an older
+card said when a newer one, verified, cannot be opened. An awaited session's address is not put in the
+card. A line's `earlier` is known to a reader only while a turn runs, since the card has no field for
+when the latest turn began.
+
+`wim board` opens a session for that only when the mesh has another device, waits at most 5 seconds for the
+relay, and ends the session for good afterwards. An agent that runs it sees the cards of trusted
+devices only, as with the `peers` tool.
 
 ## What peers see of a session
 

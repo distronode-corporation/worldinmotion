@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { byNeed, stateText as clientState, STATE_LABEL, wordsText as clientWords, WORK_DOINGS, WORK_WHYS, type Shown } from "../../client/src/work.ts";
 import { boardRows, STATE, stateText, wordsText } from "../src/board.ts";
-import { BOARD_STATES, sessionRow, type Work } from "../src/protocol.ts";
+import { BOARD_STATES, parseLine, sessionRow, type Work } from "../src/protocol.ts";
 import { statusText } from "../src/status.ts";
 import { Store } from "../src/state.ts";
 import { MeshView, Nodes, type Node } from "../src/tree.ts";
@@ -124,5 +124,54 @@ describe("the Board group", () => {
     expect(item(v, nodes.boardRow("web@laptop"))).toMatchObject({ description: "gone", collapsibleState: TreeItemCollapsibleState.None });
     expect(v.getChildren(nodes.boardRow("web@laptop"))).toEqual([]);
     expect(item(v, lines[0]!).label).toBe("");
+  });
+
+  it("groups by device when there is more than one, this one first, each with how many are busy", () => {
+    const { store, v, nodes } = board();
+    const add = (address: string, w: Partial<Work>) => store.apply({ type: "peer", at: NOW, session: session(address, { work: work(w) }) });
+    add("web@laptop", {});
+    expect(v.getParent(nodes.boardRow("web@laptop"))).toBe(nodes.board());
+    add("api@buildbox", { state: "needs_you", why: "question", needs_person: true });
+    add("tests@buildbox", { state: "no_news", needs_person: true });
+    add("old@attic", { state: "offline" });
+    expect(v.getChildren(nodes.board())).toEqual([nodes.boardDevice("laptop"), nodes.boardDevice("attic"), nodes.boardDevice("buildbox")]);
+    const [laptop, attic, buildbox] = v.getChildren(nodes.board()).map((n) => item(v, n));
+    expect(laptop).toMatchObject({ label: "laptop", description: "1 of 1 busy", collapsibleState: TreeItemCollapsibleState.Expanded });
+    expect(attic).toMatchObject({ description: "", accessibilityInformation: { label: "attic, nothing runs" } });
+    expect(buildbox).toMatchObject({ description: "1 of 2 busy, 2 need you", accessibilityInformation: { label: "buildbox, 1 of 2 busy, 2 need you" } });
+    expect(v.getChildren(nodes.boardDevice("buildbox"))).toHaveLength(2);
+    expect(v.getParent(nodes.boardRow("api@buildbox"))).toBe(nodes.boardDevice("buildbox"));
+    expect(v.getParent(nodes.boardDevice("buildbox"))).toBe(nodes.board());
+    store.apply({ type: "board", at: NOW, board: { share: false, slots: { buildbox: 5 } } });
+    expect(item(v, nodes.boardDevice("buildbox")).description).toBe("1 of 5 busy, 2 need you");
+  });
+
+  it("offers sharing where another device could see it, and says why it cannot be turned on", () => {
+    const { store, v, nodes } = board();
+    store.apply({ type: "peer", at: NOW, session: session("web@laptop", { work: work() }) });
+    const last = () => v.getChildren(nodes.board()).at(-1)!;
+    // A client that knows no sharing.
+    expect(last().kind).toBe("boardRow");
+    store.apply({ type: "board", at: NOW, board: { share: false, slots: {} } });
+    expect(last()).toBe(nodes.boardShare());
+    expect(v.getParent(nodes.boardShare())).toBe(nodes.board());
+    expect(item(v, last())).toMatchObject({ description: "off", command: { command: "worldinmotion.boardShare", title: "Share" } });
+    store.apply({ type: "board", at: NOW, board: { share: true, slots: {} } });
+    expect(item(v, last())).toMatchObject({ label: "Shared with your trusted devices", description: "on", command: { title: "Stop Sharing" } });
+    store.apply({ type: "board", at: NOW, board: { share: false, off: "share_cards", slots: {} } });
+    expect(item(v, last()).description).toContain("share_cards is false");
+    expect(item(v, last()).command).toBeUndefined();
+    store.devices.delete("buildbox");
+    expect(last().kind).toBe("boardRow");
+    store.reset();
+    expect(item(v, nodes.boardShare()).description).toBe("off");
+    expect(item(v, nodes.boardDevice("laptop")).description).toBe("");
+  });
+
+  it("parses the board's settings, and refuses slots that are no numbers", () => {
+    const line = (o: object) => parseLine(JSON.stringify({ v: 1, type: "board", at: 5, ...o }));
+    expect(line({ share: true, slots: { a: 3 }, more: 1 })).toEqual({ kind: "event", event: { type: "board", at: 5, board: { share: true, slots: { a: 3 } } } });
+    expect(line({ share: false, off: "share_cards", slots: {} })).toMatchObject({ event: { board: { share: false, off: "share_cards" } } });
+    for (const bad of [{ share: true }, { share: "yes", slots: {} }, { share: true, slots: { a: "3" } }]) expect(line(bad).kind).toBe("invalid");
   });
 });

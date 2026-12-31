@@ -117,6 +117,8 @@ describe("the words", () => {
     expect(whyText(s({ why: "session", waits_for: "web\u202e@laptop" }))).toBe("for web<U+202E>@laptop");
     expect(whyText(s({ why: "session", waits_for: "web@laptop\n! fake" }))).toBe("for web@laptop ! fake");
     expect(saidText(s({ said: { text: "a\nb\tc", at: NOW } }), NOW)).toBe("a b c (under 1 min ago)");
+    expect(whyText(s({ why: "session" }))).toBe("for another session");
+    expect(whyText(s({ why: "not_shared" }))).toBe("not shared");
     expect(whyText(s({}))).toBe("");
   });
 
