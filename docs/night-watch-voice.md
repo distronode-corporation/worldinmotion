@@ -173,3 +173,5 @@ Ctrl-C stops the listener and removes the disposable mesh, incident and caller
 rows. Restart between judges, using the same spending directory. Never reset
 between the first call and callback. Remove the number's routing and proxy
 when retiring the demo. No number or public service is provisioned by this code.
+
+See the [rehearsal guide](night-watch-rehearsal.md) for the architecture, data flow, timing results, troubleshooting and handset checklist.
