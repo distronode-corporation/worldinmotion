@@ -19,6 +19,7 @@ import { runSelfTest } from "./selftest.ts";
 import { spawn as nodeSpawn } from "node:child_process";
 import { historyRows, type AdmittedOther, type DeviceRef, type JoinedDevice, type MessageRow } from "./protocol.ts";
 import { Store, toNotify } from "./state.ts";
+import { boardRows, needText } from "./board.ts";
 import { signerState, StatusItem } from "./status.ts";
 import { parseThreadUri, SCHEME, showThread, ThreadProvider, type Requester } from "./thread.ts";
 import { CiRulesView, HeldView, HIDE_OFFLINE_AFTER_DAYS, LeasesView, MeshView, Nodes, RoomsView } from "./tree.ts";
@@ -147,6 +148,8 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     const n = store.held.size;
     heldTree.badge = n === 0 ? undefined : { value: n, tooltip: `${n} held for you` };
     heldTree.message = n === 0 ? "Nothing is held for you." : undefined;
+    const need = boardRows(store.sessions.values()).filter((r) => r.work.needs_person).length;
+    meshTree.badge = need === 0 ? undefined : { value: need, tooltip: needText(need) };
     const { state, detail } = store.connection;
     const setup = detail?.includes("not set up") === true ? ` ${SETUP_HINT}` : "";
     const now: ViewState = store.setup !== undefined ? "setup" : state === "open" || store.sessions.size > 0 ? "mesh" : "closed";

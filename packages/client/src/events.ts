@@ -26,6 +26,8 @@ import { resolveInvite, type BoxFetcher } from "./shortcode.ts";
 import { ASSIGNMENT_WHERE, decideHeld, listAllHeld, needsItsSession, resumeEverywhere, type HeldRow } from "./offline.ts";
 import { allRules, checkRule, honouredRules, isCiRuleId, loadCiRules, readCiRulesFile, ruleLine, type CiRule } from "./cirules.ts";
 import { addRule, allowBase, allowLines, countedRules, keptLine, publicIds, recipient, relayTakesPatterns, removeRule, roomFor, ruleOf, rulesNow, type SignedChange } from "./cicli.ts";
+import { localWork } from "./board.ts";
+import type { Shown } from "./work.ts";
 import type { Verdict } from "./held.ts";
 import { CI_NEEDS_SIGNER, CODE_RE, decisionCode, decisionFor, decisionsFor, NEEDS_SIGNER, type CiChangeRequest, type DecideRequest, type Decision, type DecisionVerdict, type SignedRules } from "./decisions.ts";
 import { pinsIds, setFields, setKey } from "./heldsets.ts";
@@ -236,6 +238,25 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         return { name: dev.name, id: dev.id, role: dev.role, policy: policyLevel(s.config, dev.id), self: dev.id === myDevice, ...(by === undefined ? {} : { added_by: by.name, added_by_id: by.id }) };
       });
   }
+  /** What the agent sessions of this computer do (board.ts), by session id, as the last pass read it. */
+  let works = new Map<string, Shown>();
+  /**
+   * A row's `work`: this computer's sessions only. The relay's `offline` goes before the files, and the
+   * last sign of life is told to the minute, so that a session that works is no event every 10 seconds.
+   */
+  const workOf = (p: PeerRow): { work?: Shown } => {
+    // A row from an older relay names no sid, and is then no session this can match.
+    const w = works.get(p.sid ?? "");
+    if (w === undefined || !p.address.endsWith(`@${d.device.name}`)) return {};
+    const seen = w.seen === undefined ? {} : { seen: Math.floor(w.seen / 60_000) * 60_000 };
+    if (p.status === "offline" && p.checkIn === undefined && w.state !== "offline") return { work: { ...(w.said === undefined ? {} : { said: w.said }), ...seen, state: "offline", since: p.since, needs_person: false } };
+    return { work: { ...w, ...seen } };
+  };
+  /** Reads them again; a change comes as a `peer` event once a snapshot went out. */
+  async function workPass(): Promise<void> {
+    works = await localWork(d.mesh, d.device.name, d.env, d.now());
+    if (synced) peers = diff("peer", shownRows(s.knownPeers()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
+  }
   const sessionRow = (p: PeerRow): Row => ({
     address: p.address,
     sid: p.sid,
@@ -247,6 +268,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     ...(p.client === undefined ? {} : { client: p.client }),
     // Beside `status`, which stays the relay's: withdrawn once the session is overdue (overduePass).
     ...(p.checkIn === undefined ? {} : { check_in: p.checkIn }),
+    ...workOf(p),
     local: p.address.endsWith(`@${d.device.name}`),
   });
   const roomsOf = (rows: PeerRow[]): Row[] => {
@@ -648,6 +670,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     // waits for the histories, which a directory that cannot be read would stop.
     await forgottenPass();
     overduePass();
+    await workPass();
     await follow(false);
     await heldPass();
     await joinsPass();
@@ -955,6 +978,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   forgotten = await hideList.read();
   forgottenJson = JSON.stringify(forgotten);
   held = await heldNow();
+  await workPass();
   joins = remember(await joinsNow(), joinKey);
   // Devices are part of the first snapshot, not changes before it: the baseline carries who added
   // each, so the first poll does not report every device as changed.

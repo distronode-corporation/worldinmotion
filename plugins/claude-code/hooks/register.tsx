@@ -53,6 +53,7 @@ import {
   toolText,
 } from './parse'
 import { isPermitHook, type AskedCall } from './permit'
+import { ASKING, dueOf, saidAt, WorkTracker } from './work'
 
 const SERVER = 'worldinmotion'
 const TOOL_PREFIX = 'mcp__plugin_worldinmotion_worldinmotion__'
@@ -62,7 +63,7 @@ const INTERNAL = '_internal'
 const PLUGIN_CALL = 'toolu_plugin_'
 const PANE = 'wim'
 /**
- * The two files this mod writes that the `wim` client acts on, both in the session directory the
+ * The two files this mod writes that the `wim` client acts on (`work.json` beside them is only shown), both in the session directory the
  * client named at the handshake: `<state dir>/meshes/<mesh>/sessions/<sid>/presence` (busy,
  * busy-mesh or idle: whether a message may wake this session, and whether what it sends is
  * derived) and `<state dir>/meshes/<mesh>/sessions/<sid>/spool/cursor` (how far delivery got: the
@@ -72,6 +73,9 @@ const PANE = 'wim'
  */
 const PRESENCE_FILE = 'presence'
 const CURSOR_FILE = 'cursor'
+/** What this session does, for the person's board (work.ts), and the client's file with the agent's own line. */
+const WORK_FILE = 'work.json'
+const SAID_FILE = 'said.json'
 const RECENT_MAX = 20
 // Only file reads per tick, so a short period costs little and keeps delivery prompt.
 const POLL_MS = 250
@@ -162,6 +166,13 @@ let isPresenceStalled = false
 // nothing, so the client hears it from `tellDecided`. A reload forgets them, and the request there
 // then ends by its time limit.
 const asked = new Map<string, Omit<AskedCall, 'cwd'>>()
+
+// What this session does, for the board. A reload starts a new one, which goes on from the file.
+const work = new WorkTracker()
+// The person entered a prompt whose turn has not started yet.
+let isPersonNext = false
+// Writes of it, one after the other, so an older one never lands last.
+let workWritten: Promise<unknown> = Promise.resolve()
 
 // The calls whose PermissionRequest hooks run now, as the engine gave them to those hooks: only one
 // of these may be put to the person's other device (isPermitHook).
@@ -267,6 +278,43 @@ async function callInternal(
 }
 
 /**
+ * Applies one change to what the board shows of this session and writes the file when it is due: a
+ * change of state at once, a sign of life at most every 10 seconds. It is only shown, so a failed
+ * write is dropped: the next one carries the same.
+ */
+async function board($: EngineInterface, change: (now: number) => boolean): Promise<void> {
+  const now = await $.clock.now()
+  const text = work.pending(now, change(now))
+  const linked = await read($, link)
+  if (text === undefined || linked === null) return
+  workWritten = workWritten.then(() => $.fs.write(`${sessionDir(linked.spool)}/${WORK_FILE}`, text)).catch(() => undefined)
+  await workWritten
+}
+
+/** Where a prompt of the person's comes from: this terminal, their other Claude app, or a program that runs Claude Code for them. */
+const PERSON_ORIGINS: readonly string[] = ['composer', 'bridge', 'sdk']
+
+/** One file of the session's directory, or undefined. */
+async function sessionFile($: EngineInterface, name: string): Promise<string | undefined> {
+  const linked = await read($, link)
+  const text = linked === null ? undefined : await $.fs.read(`${sessionDir(linked.spool)}/${name}`).catch(() => undefined)
+  return typeof text === 'string' ? text : undefined
+}
+
+/**
+ * The reminder for a turn that has run long with no line on the board, or undefined. It goes out
+ * only as context of a tool's result, so the running turn reads it: it starts none.
+ */
+async function lineReminder($: EngineInterface): Promise<string | undefined> {
+  const now = await $.clock.now()
+  if ((await read($, link))?.isAskedForLines !== true || !work.mayRemind(now)) return undefined
+  return work.remind(saidAt(await sessionFile($, SAID_FILE)), now)
+}
+
+/** The key of a prompt about one call: the call itself, since the engine gives a prompt no id. */
+const promptKey = (tool: string, input: string): string => `${tool}\n${input}`
+
+/**
  * A tool call the person was asked about was decided: it runs, or it is over. Any request for it at
  * their other device is closed. Not awaited by the hooks that call it, so the tool waits for nothing.
  */
@@ -274,6 +322,7 @@ async function tellDecided($: EngineInterface, id: string | undefined): Promise<
   const call = id === undefined ? undefined : asked.get(id)
   if (call === undefined) return
   asked.delete(id!)
+  await board($, now => work.promptClosed(promptKey(call.tool, call.input), now)).catch(() => undefined)
   await callInternal($, 'permit-done', call).catch(() => undefined)
 }
 
@@ -601,6 +650,9 @@ async function adoptLink($: EngineInterface, answered: WimLink): Promise<boolean
   await update($, problem, () => '')
   await linkedStatus($)
   await writePresenceNow($)
+  const before = await sessionFile($, WORK_FILE)
+  const isBusy = await read($, busy)
+  await board($, now => work.resume(before, isBusy, now))
   return true
 }
 
@@ -1242,6 +1294,8 @@ export const register: Register = on => {
     // spool, the held count): an MCP call from a timer would prompt the person.
     $.clock.every(POLL_MS, () => void tick($))
     $.clock.every(STATUS_MS, () => void linkedStatus($).catch(() => undefined))
+    // The last sign of life of a burst, which came too soon after the one before to be written then.
+    $.clock.every(STATUS_MS, () => void board($, () => false).catch(() => undefined))
     $.clock.every(5000, () => void paneTick($).catch(() => undefined))
     return started
   })
@@ -1259,6 +1313,7 @@ export const register: Register = on => {
     if (next.origin.plugin !== 'engine') return next(e)
     const call = { tool: e.tool_name, input: JSON.stringify(e.tool_input), cwd: e.cwd }
     prompts.add(call)
+    await board($, now => work.promptOpened(promptKey(call.tool, call.input), call.tool, now)).catch(() => undefined)
     try {
       return await next(e)
     } finally {
@@ -1315,11 +1370,19 @@ export const register: Register = on => {
   // the result of the task it sent.
   on('tool.call', async ($, e, next) => {
     if (!e.tool.startsWith(TOOL_PREFIX)) {
+      const id = (e as { tool_use_id?: string }).tool_use_id
+      const key = id ?? ''
+      // A question or a plan is put to the person by the call itself.
+      const isQuestion = e.agentId === undefined && Object.hasOwn(ASKING, e.tool)
+      await board($, now => (isQuestion ? work.promptOpened(key, e.tool, now) : work.callStarted(key, e.tool, now))).catch(() => undefined)
       try {
-        return await next(e)
+        const ran = await next(e)
+        const line = e.agentId === undefined && ran.deny === undefined ? await lineReminder($).catch(() => undefined) : undefined
+        return line === undefined ? ran : ({ ...ran, context: [...(ran.context ?? []), line] } as typeof ran)
       } finally {
         // Over, and perhaps without having run: refused here, or stopped (tellDecided).
-        void tellDecided($, (e as { tool_use_id?: string }).tool_use_id)
+        void tellDecided($, id)
+        await board($, now => (isQuestion ? work.promptClosed(key, now) : work.callEnded(key, now))).catch(() => undefined)
       }
     }
     if (e.agentId === undefined) return next(e)
@@ -1354,6 +1417,9 @@ export const register: Register = on => {
         $.ui.log(`worldinmotion: could not mark this session ${isMesh ? 'busy-mesh' : 'busy'} (its presence file) for the turn now starting`)
       }
       await noteTeammates($)
+      const isPerson = isPersonNext && !isMesh
+      isPersonNext = false
+      await board($, now => work.turnStarted(isPerson, now)).catch(() => undefined)
     }
     return next(e)
   })
@@ -1362,6 +1428,7 @@ export const register: Register = on => {
   // list restarts at each request's start.
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) await update($, late, () => [])
+    await board($, now => (e.agentId === undefined ? work.stepped(now) : work.beat(now))).catch(() => undefined)
     return yield* next(e)
   })
 
@@ -1373,11 +1440,29 @@ export const register: Register = on => {
     await update($, idleSince, () => endedAt)
     // Idle, unless a submit is pending: its turn starts next, so presence stays busy-mesh.
     await writePresenceNow($)
+    await board($, now => work.turnEnded(e.reason, now)).catch(() => undefined)
     // Not awaited: the submitted turn starts only after this one has ended.
     // Kept items go with the late line, as the mods API docs say to retry a dropped submit.
     void handOverKept($).catch(error => $.ui.log(`worldinmotion: ${String(error)}`))
     return next(e)
   })
+
+  // Whose prompt the next turn is: a scheduled wake or a background job's report is not the person's.
+  on('prompt.submit', ($, e, next) => {
+    if (PERSON_ORIGINS.includes(e.origin.kind)) isPersonNext = true
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // What is still due after a turn, and that a limit ended one: `turn.complete` says neither. The main
+  // loop's alone: a subagent's end is SubagentStop. Only the board reads them.
+  on('classic.Stop', async ($, e, next) => {
+    await board($, now => work.stopSaid(dueOf(e), now))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+  on('classic.StopFailure', async ($, e, next) => {
+    await board($, now => work.failed(e.error, now))
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   // The model's SendMessage: the tool refuses name@device before any
   // session.send hook runs, so the bridge takes the call here.

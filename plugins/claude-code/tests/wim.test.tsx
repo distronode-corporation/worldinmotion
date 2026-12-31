@@ -920,7 +920,7 @@ test('a call that waits for its person keeps the question at their other device 
 test('the mod names only events that the oldest Claude Code it supports has', () => {
   // Claude Code does not load a mod at all that names an event it lacks. Before adding one here, run
   // this suite with that release (README, 2.1.321): `tool.run`, for one, came with 2.1.326.
-  const known = ['classic.PermissionRequest', 'command.run', 'session.send', 'session.start', 'state.set', 'tool.call', 'tool.check', 'tool.describe', 'turn.complete', 'turn.start', 'turn.step', 'ui.render']
+  const known = ['classic.PermissionRequest', 'classic.Stop', 'classic.StopFailure', 'command.run', 'prompt.submit', 'session.send', 'session.start', 'state.set', 'tool.call', 'tool.check', 'tool.describe', 'turn.complete', 'turn.start', 'turn.step', 'ui.render']
   const named = new Set<string>()
   const on = (name: string) => (named.add(name), { catch: () => undefined })
   register(on as unknown as On, undefined as never)

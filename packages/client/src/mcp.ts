@@ -25,6 +25,7 @@ import { presenceOf, standbyNote } from "./standby.ts";
 import { POINTER_LEVELS, type Ancestor } from "./ancestry.ts";
 import { ensureDir, tryRemove, writeAtomic, writeJson } from "./fsx.ts";
 import { removePointer, writePointer } from "./hook.ts";
+import { say, SAY_MAX, sayRefusal, sessionOpened } from "./work.ts";
 import { PermitAsker, type PermitCall } from "./permitask.ts";
 import { SessionFiles, SessionKeys } from "./session.ts";
 import { mayStartTurn, type SpoolItem } from "./spool.ts";
@@ -109,6 +110,24 @@ const PUBLIC = {
   },
 } as const;
 
+const Say = z.object({
+  action: z.enum(["say"]),
+  text: z.string().describe(`one line, at most ${SAY_MAX} characters`),
+  needs_you: z.boolean().optional().describe("true when you cannot go on without the person; ends when they start the next turn"),
+});
+
+/**
+ * The `board` tool, offered only while the person has turned it on (`wim board on`), so it costs no
+ * tokens otherwise. `language`: the one the person chose for the line (board.ts isLanguage).
+ */
+export function boardTool(language?: string): Tool {
+  return {
+    name: "board",
+    description: `Tell the person what you are working on, for their overview of all sessions. action say: one line in plain words, at most ${SAY_MAX} characters, in ${language ?? "the language the person uses in this session"}. Call it when you start a piece of work and when the work changes, not for each step. Name the work ("Fixing the login test"), with no jargon and no ids, and never a customer's name or other private data. needs_you: true when you cannot go on without the person.`,
+    inputSchema: jsonSchema(Say),
+  };
+}
+
 export const PUBLIC_TOOLS: Tool[] = Object.entries(PUBLIC).map(([name, t]) => ({ name, description: t.description, inputSchema: jsonSchema(t.input) }));
 
 /**
@@ -189,6 +208,7 @@ const PUBLIC_INPUTS = Object.fromEntries(Object.entries(PUBLIC).map(([name, t]) 
 /** Every input: public tools by name, internal ops as `_op`. */
 const Inputs = {
   ...PUBLIC_INPUTS,
+  board: Say,
   // `mode`: the permission mode of the Claude Code session, as its settings spell it.
   _hello: z.object({ claudeSessionId: z.string().min(1).max(256), mode: z.string().max(64).optional(), token: z.string().optional() }),
   _mode: z.object({ mode: z.string().max(64), token: z.string() }),
@@ -200,7 +220,7 @@ const Inputs = {
   _status: z.object({ token: z.string().optional() }),
   _permit: z.object({ tool: z.string().max(200), input: z.string(), cwd: z.string() }),
   "_permit-done": z.object({ tool: z.string().max(200), input: z.string(), token: z.string() }),
-} satisfies Record<keyof typeof PUBLIC | `_${(typeof INTERNAL_OPS)[number]}`, z.ZodType>;
+} satisfies Record<keyof typeof PUBLIC | "board" | `_${(typeof INTERNAL_OPS)[number]}`, z.ZodType>;
 
 type ToolName = keyof typeof Inputs;
 type In<K extends keyof typeof PUBLIC> = z.infer<(typeof PUBLIC)[K]["input"]>;
@@ -314,6 +334,8 @@ export type McpOptions = {
   channel: boolean;
   /** Whether the `_internal` tool is offered (the Claude Code plugin sets `WIM_KIND=claude-code`). */
   internalTools: boolean;
+  /** The person asked for a line about each session's work (`wim board on`): the `board` tool is offered. */
+  board?: { language?: string };
   /** A hosted session's server (`WIM_HOSTED=1`): only HOSTED_TOOLS are offered. */
   hosted?: boolean;
   version: string;
@@ -377,7 +399,8 @@ export class WimMcp {
         instructions: o.channel ? CHANNEL_INSTRUCTIONS : INSTRUCTIONS,
       },
     );
-    const offered = o.hosted === true ? PUBLIC_TOOLS.filter((t) => HOSTED_TOOLS.includes(t.name)) : [...PUBLIC_TOOLS, ...(o.internalTools ? INTERNAL_TOOLS : [])];
+    const board = o.board === undefined ? [] : [boardTool(o.board.language)];
+    const offered = o.hosted === true ? PUBLIC_TOOLS.filter((t) => HOSTED_TOOLS.includes(t.name)) : [...PUBLIC_TOOLS, ...board, ...(o.internalTools ? INTERNAL_TOOLS : [])];
     this.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: offered }));
     this.server.setRequestHandler(CallToolRequestSchema, (req, extra) =>
       req.params.name === "_internal" && byModel(req.params._meta)
@@ -481,6 +504,8 @@ export class WimMcp {
     void this.asker.stop();
     s.start();
     this.session = s;
+    // The board lists it from now on, as `unknown` until a hook reports; one that cannot be written only means no row.
+    await sessionOpened(s.files, Date.now(), s.files.env).catch(() => undefined);
     await this.point(s);
     // As MeshSession.deliver does: only an item that may start a turn (mayStartTurn) is pushed.
     // Taken once pushed; one that cannot be pushed stops this, and it and the rest wait for inbox.
@@ -586,6 +611,8 @@ export class WimMcp {
       dismiss: s.files.dismissDir,
       read: s.files.readDir,
       ...(s.signed ? { decide: "signer" } : {}),
+      // The plugin may then remind a long turn that wrote no line.
+      ...(this.o.board === undefined ? {} : { board: true }),
     };
   }
 
@@ -658,6 +685,7 @@ export class WimMcp {
   }
 
   private async callTool(name: string, args: unknown, progressToken: string | number | undefined, notify: (n: never) => Promise<void>, internal: boolean, signal: AbortSignal): Promise<CallToolResult> {
+    if (name === "board" && this.o.board === undefined) return fail("worldinmotion: board is off: the person turns it on with wim board on, in their own terminal");
     // An internal op is reachable only through `_internal`, never by its old tool name.
     if (!Object.hasOwn(Inputs, name) || name.startsWith("_") !== internal) return fail(`unknown tool ${name}`);
     const parsed = Inputs[name as ToolName].safeParse(args);
@@ -710,6 +738,13 @@ export class WimMcp {
         if (i.all === true) return text(own(rows.map((p) => (isForgotten(p, forgotten) ? `${peerLine(p)}  forgotten` : peerLine(p))).join("\n")));
         const shown = rows.filter((p) => !isStalePeer(p, Date.now()) && !isForgotten(p, forgotten)).map(peerLine);
         return text(own(shown.length === 0 && rows.length > 0 ? "No other sessions but long-offline or forgotten ones (all: true lists them)." : shown.join("\n")));
+      }
+      case "board": {
+        const i = a as z.infer<typeof Say>;
+        const why = sayRefusal(i.text);
+        if (why !== undefined) return fail(`worldinmotion: ${why}`);
+        await say(s.files, i.text, i.needs_you === true, Date.now(), s.files.env);
+        return text("On the board.");
       }
       case "send": {
         const i = a as In<"send">;

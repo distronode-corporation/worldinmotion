@@ -482,7 +482,8 @@ export type Delivered = {
 };
 
 type TaskRecord = { from: string; at: number };
-type SentTask = { at: number; any: boolean; addressees: string[] };
+/** `to`: the first address named, and `answered`: when a result came, both for the board (board.ts pendingTask). */
+type SentTask = { at: number; any: boolean; addressees: string[]; to?: string; answered?: number };
 
 const CARD_EVERY_MS = 60_000;
 export const PARKED_MAX = 64;
@@ -2294,6 +2295,7 @@ export class MeshSession extends EventEmitter {
       return;
     }
     const unsolicited = p.kind === "result" && !(await this.solicited(p.reply_to, p.from.device, p.from.session));
+    if (p.kind === "result" && !unsolicited) await this.taskAnswered(p.reply_to);
     // Addressed by name, not only through a room or `*`: the one kind of item a `read` receipt is for.
     const direct = p.to.includes(this.address);
     const entry: HistoryEntry = { ...entryOf(p, from), ...(unsolicited ? { unsolicited: true as const } : {}), ...(direct ? { direct: true as const } : {}) };
@@ -3618,7 +3620,7 @@ export class MeshSession extends EventEmitter {
     }
     const cutoff = this.now() - 2 * LIMITS.taskDeadlineMaxMs;
     const kept = Object.fromEntries(Object.entries(await this.sentTasks()).filter(([, t]) => t.at > cutoff));
-    await writeJson(this.files.sentTasksPath, { ...kept, [id]: { at: this.now(), any: to.includes("*"), addressees: [...addressees] } }, this.o.env);
+    await writeJson(this.files.sentTasksPath, { ...kept, [id]: { at: this.now(), any: to.includes("*"), addressees: [...addressees], to: to[0]! } }, this.o.env);
   }
 
   private pairOf(address: string): string {
@@ -3631,6 +3633,12 @@ export class MeshSession extends EventEmitter {
   private async solicited(taskId: string, device: string, session: string): Promise<boolean> {
     const task = (await this.sentTasks())[taskId];
     return task !== undefined && (task.any || task.addressees.includes(`${device}/${session}`));
+  }
+
+  /** A result came for a task this session sent: the board no longer shows the session as waiting for it. */
+  private async taskAnswered(taskId: string): Promise<void> {
+    const tasks = await this.sentTasks();
+    await writeJson(this.files.sentTasksPath, { ...tasks, [taskId]: { ...tasks[taskId]!, answered: this.now() } }, this.o.env);
   }
 
   // ---- sending ----

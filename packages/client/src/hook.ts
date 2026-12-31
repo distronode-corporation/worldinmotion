@@ -21,6 +21,7 @@ import { Home } from "./home.ts";
 import { MeshFiles } from "./mesh.ts";
 import { homeChoice, type Platform } from "./platform.ts";
 import { listSessions, SessionFiles } from "./session.ts";
+import { turnBegan, turnGoesOn, turnOver, type WorkWhy } from "./work.ts";
 import { announce, keepMeshTurn, markIdle, NOTHING_NEW, waitingIn, wakeText } from "./wake.ts";
 
 export { ANNOUNCED_FILE, wakeText } from "./wake.ts";
@@ -37,9 +38,9 @@ export const HOOK_INPUT_MS = 5000;
 /**
  * One turn end, as the hook reads it: the agent's own session key, and whether this stop already
  * follows a continuation. `ends` says why a turn end may not wake (a turn the person aborted or that
- * failed): it still ends a mesh turn.
+ * failed): it still ends a mesh turn. `how` is the same for the board, where the agent says which.
  */
-type Stop = { key: string; continued: boolean; ends?: string };
+type Stop = { key: string; continued: boolean; ends?: string; how?: WorkWhy };
 
 type Payload = Record<string, unknown>;
 
@@ -84,7 +85,7 @@ export const HOOK_AGENTS: Readonly<Record<string, AgentHook>> = {
     read: (p) => {
       const k = key(p.conversationId);
       if (k === undefined) return undefined;
-      return p.error !== undefined && p.error !== "" ? { key: k, continued: false, ends: "the turn ended with an error" } : { key: k, continued: false };
+      return p.error !== undefined && p.error !== "" ? { key: k, continued: false, ends: "the turn ended with an error", how: "error" } : { key: k, continued: false };
     },
     wake: (text) => JSON.stringify({ decision: "continue", reason: text }),
     allow: "",
@@ -103,7 +104,7 @@ export const HOOK_AGENTS: Readonly<Record<string, AgentHook>> = {
     read: (p) => {
       const k = key(p.conversation_id);
       if (k === undefined || p.hook_event_name !== "stop") return undefined;
-      return p.status === "completed" ? { key: k, continued: false } : { key: k, continued: false, ends: "the turn was aborted or failed" };
+      return p.status === "completed" ? { key: k, continued: false } : { key: k, continued: false, ends: "the turn was aborted or failed", how: p.status === "aborted" ? "interrupted" : "error" };
     },
     // `beforeSubmitPrompt` documents no default for empty output, so the hook says to go on.
     start: (p) => p.hook_event_name === "beforeSubmitPrompt" && key(p.conversation_id) !== undefined,
@@ -155,11 +156,14 @@ export async function hookAnswer(o: HookOptions): Promise<HookAnswer> {
   const stop = payload === undefined ? undefined : agent.read(payload);
   if (stop === undefined) return { out: agent.allow, why: "not a turn-end payload this agent sends" };
   if (stop.continued) return { out: agent.allow, why: await ended(o, "this stop already follows a continuation") };
-  if (stop.ends !== undefined) return { out: agent.allow, why: await ended(o, stop.ends) };
+  if (stop.ends !== undefined) return { out: agent.allow, why: await ended(o, stop.ends, stop.how) };
   const found = await waiting(o, `${o.agent}\0${stop.key}`).catch(cannotTell);
   if (typeof found === "string") return { out: agent.allow, why: found };
   return { out: agent.wake(wakeText(found.messages, found.notices)), why: `${found.messages + found.notices} waiting (messages ${found.messages}, notices ${found.notices})` };
 }
+
+/** What the board shows is never a reason to fail or hold a turn. */
+const ignore = (): undefined => undefined;
 
 const cannotTell = (error: unknown): string => `cannot tell: ${(error as Error).message}`;
 
@@ -167,9 +171,9 @@ const cannotTell = (error: unknown): string => `cannot tell: ${(error as Error).
  * A turn end that may not wake (it follows a continuation, or the turn was aborted or failed): a
  * mesh turn the hook asked for ends, so the one session reads `idle`.
  */
-async function ended(o: HookOptions, why: string): Promise<string> {
+async function ended(o: HookOptions, why: string, how?: WorkWhy): Promise<string> {
   const found = await locate(o).catch(cannotTell);
-  return typeof found === "string" ? `${why}; nothing written: ${found}` : settle(found, why, o.now());
+  return typeof found === "string" ? `${why}; nothing written: ${found}` : settle(found, why, o.now(), how);
 }
 
 /**
@@ -188,8 +192,10 @@ async function started(agent: AgentHook, o: HookOptions): Promise<HookAnswer> {
   if (typeof found === "string") return { out: go, why: `nothing written: ${found}` };
   if ((await readText(found.files.presencePath).catch(() => undefined))?.trim() === "busy-mesh") {
     await keepMeshTurn(found.files, found.env);
+    await turnBegan(found.files, o.now(), found.env, true).catch(ignore);
     return { out: go, why: "a mesh turn runs: busy-mesh kept" };
   }
+  await turnBegan(found.files, o.now(), found.env, false).catch(ignore);
   return writeAtomic(found.files.presencePath, "busy", found.env).then(
     () => ({ out: go, why: "busy" }),
     (error: unknown) => ({ out: go, why: `busy not written: ${(error as Error).message}` }),
@@ -217,7 +223,9 @@ async function waiting(o: HookOptions, sessionKey: string): Promise<{ messages: 
   const items = await waitingIn(mesh, files, env, now);
   if (items === undefined) return settle(found, "nothing waiting", now);
   const why = await announce(files, sessionKey, items.newest, now, env, true);
-  return typeof why !== "string" ? { messages: items.messages, notices: items.notices } : why === NOTHING_NEW ? settle(found, why, now) : why;
+  if (typeof why === "string") return why === NOTHING_NEW ? settle(found, why, now) : why;
+  await turnGoesOn(files, now, env).catch(ignore);
+  return { messages: items.messages, notices: items.notices };
 }
 
 type Located = { mesh: MeshFiles; files: SessionFiles; env: FsEnv };
@@ -237,7 +245,8 @@ async function locate(o: HookOptions): Promise<Located | string> {
  * `markIdle`), which ends a mesh turn the hook asked for. One that cannot be written is left as it
  * was: a session still marked `busy-mesh` only marks more of what it sends as derived.
  */
-async function settle(at: Located, why: string, now: number): Promise<string> {
+async function settle(at: Located, why: string, now: number, how?: WorkWhy): Promise<string> {
+  await turnOver(at.files, now, at.env, how).catch(ignore);
   return markIdle(at.files, now, at.env).then(
     () => why,
     (error: unknown) => `${why}; idle not written: ${(error as Error).message}`,
