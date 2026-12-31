@@ -322,7 +322,8 @@ export const LOCK_HEARTBEAT_MS = 40_000;
  * heartbeats, so two missed ones (a busy event loop, a pass that ran long) never cost a live holder
  * its lock, and a lock left by a holder that died there is free about two minutes later. A lock
  * taken with withLock never refreshes: it is held for a few file operations or one relay request
- * (15 s at most), well inside this.
+ * (15 s at most), or for one notice of `wim codex desktop-wake` (its programs are killed in time to
+ * add up to 96 s at most), all inside this.
  */
 export const FOREIGN_LOCK_STALE_MS = 3 * LOCK_HEARTBEAT_MS;
 
