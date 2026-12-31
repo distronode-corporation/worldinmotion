@@ -2198,6 +2198,16 @@ the phone ring, so:
   severity, the summary and every label value are alert text, shown JSON-quoted so none can pose
   as another field or a line of the frame. A
   schedule's prompt is the person's own config text, shown as such.
+- **A check-in tells an agent how much waits, not what.** Off unless the config has `checkin`. On its
+  schedule the watcher reads the session's spool and drops an item with counts only: CI notices (and
+  how many say they failed), alerts, other relayed items, held messages. No relayed text, name or address
+  is in it, so whoever writes a CI notice or an alert cannot put words into the turn's first line; the
+  agent reads them through `inbox`, framed as always. Items from a device that is not trusted now, or
+  that the breaker paused, are not counted. With `immediateAt`, whoever can send such an item can also
+  make a check-in come at once: a CI notice that says it failed, or an alert of that severity. That is at
+  most one in 10 minutes. The grant must allow the schedule (`enable`, the person's alone, adds it to the 6 an
+  hour and 30 a day); under an older grant no check-in goes out, so check-ins never use up the turns
+  that alerts need.
 - **Only the key press, or the alert resolving, stops a wake.** A wake always places a call: the
   config refuses `sms` and `session` as a wake's channel or quiet channel, so no text and no
   session turn stands in for the phone. A wake stops when the person presses star on the call, or

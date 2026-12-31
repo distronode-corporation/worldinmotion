@@ -23,6 +23,12 @@ body line with a bracket.
   desktop-wake unit` prints a launchd agent or a systemd user service
   ([docs/peers.md](docs/peers.md#waking-a-chat-in-the-chatgpt-app-experimental)).
 
+- **`wim night-watch` can wake a session on a schedule when CI notices or alerts wait.** Add `checkin`
+  to its config, with one interval for the day and one for your quiet hours. The agent is told how many
+  new items wait, and nothing happens when there are none. If you set `immediateAt`, a critical alert or a failed
+  pipeline does not wait for the next check-in. Run `wim night-watch enable` again to allow it
+  ([docs/night-watch.md](docs/night-watch.md#check-ins)).
+
 ### Changed
 
 - **The commands that verify a download also check the release tag.** `gh attestation verify` now
