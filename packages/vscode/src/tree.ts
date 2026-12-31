@@ -404,9 +404,9 @@ export class MeshView extends View {
         : s.status === "offline" ? `Offline, last seen ${stamp(s.since)}` : `Status: ${s.status} since ${stamp(s.since)}`,
       s.rooms.length > 0 ? `Rooms: ${s.rooms.map(visible).join(", ")}` : undefined,
       s.client === undefined ? undefined : `Client: ${oneLine(`${s.client.name} ${s.client.version}`, 1000)}`,
-      s.card?.title === undefined ? undefined : `Title: ${visible(s.card.title)}`,
-      s.card?.cwd === undefined ? undefined : `Directory: ${visible(s.card.cwd)}`,
-      s.card?.branch === undefined ? undefined : `Branch: ${visible(s.card.branch)}`,
+      s.card?.title === undefined ? undefined : `Title: ${oneLine(s.card.title, 250)}`,
+      s.card?.cwd === undefined ? undefined : `Directory: ${oneLine(s.card.cwd, 600)}`,
+      s.card?.branch === undefined ? undefined : `Branch: ${oneLine(s.card.branch, 300)}`,
       pause === undefined
         ? undefined
         : `Paused by the breaker${pause.reason === undefined ? "" : ` (${pause.reason})`} at ${stamp(pause.at)}${pause.until === undefined ? "" : `, until ${stamp(pause.until)}`}`,
