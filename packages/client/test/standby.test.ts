@@ -379,21 +379,24 @@ describe("a session that checks in, seen from another device", () => {
     expect(presenceOf((await v.listPeers()).find((p) => p.address === PANEL)!)).toBe("idle");
   });
 
-  it("takes no check-in state from the relay", async () => {
+  it("takes no check-in state, card or client from the relay", async () => {
     const { relay, mesh, two, v } = await world();
     const s = await openSession(two, mesh, relay, { name: "plain" });
     cleanup.push(() => s.stop());
     relay.toClient = (text) => {
       const f = JSON.parse(text) as { t: string; peers?: object[]; peer?: object };
-      const claim = { checkIn: { state: "made up", every: 1, last: 1 } };
+      const claim = { checkIn: { state: "made up", every: 1, last: 1 }, card: { cwd: 5, title: "made up" }, client: { name: "made up", version: "1" }, work: { state: "needs_you", needs_person: true } };
       if (f.t === "peers") f.peers = f.peers!.map((p) => ({ ...p, ...claim }));
       if (f.t === "peer") f.peer = { ...f.peer, ...claim };
       return JSON.stringify(f);
     };
     const listed = (await v.listPeers()).find((p) => p.address === "plain@two")!;
     expect(listed).toMatchObject({ status: "idle" });
-    expect(listed).not.toHaveProperty("checkIn");
-    expect(rowOf(v, "plain@two")).not.toHaveProperty("checkIn");
+    for (const row of [listed, (await v.listPeers({ forPane: true })).find((p) => p.address === "plain@two"), rowOf(v, "plain@two")]) {
+      for (const field of ["checkIn", "card", "client"]) expect(row).not.toHaveProperty(field);
+      // What this client says of a session that shares nothing, never the relay's word.
+      expect(row!.work).toMatchObject({ state: "idle", why: "not_shared", needs_person: false });
+    }
   });
 
   it("follows quick turns although the relay takes one card a minute", async () => {
