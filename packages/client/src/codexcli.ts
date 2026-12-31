@@ -6,11 +6,13 @@
 // the words, the refusals and the real sockets, files and processes the commands use.
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { dirname, join } from "node:path";
+import { promises as fs } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { Poll } from "@worldinmotion/protocol";
 import { runProgram, type Run } from "./autostart.ts";
 import { DEFAULT_CODEX, DESKTOP_NAME, desktopApp, desktopService, isThreadId, runDesktopWake } from "./codexdesktop.ts";
+import { findWim, headlessChat, HEADLESS_NAME, headlessRules, HEADLESS_UNITS, headlessUnits, same, type HeadlessUnit } from "./codexheadless.ts";
 import { Backoff, Turns, connectCodex, controlSocket, DEFAULT_NAME, newestCodex, openSocket, panelBridge, panelUnits, runPanelWake, type Child, type CodexConnection, type WakerOptions } from "./codexwake.ts";
 import { SetupError } from "./errors.ts";
 import type { FsEnv } from "./fsx.ts";
@@ -19,11 +21,12 @@ import { agentEnv } from "./secretout.ts";
 import type { SessionFiles } from "./session.ts";
 
 export const CODEX_USAGE = `wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental)
+  wim codex panel-wake --mode headless --codex-home <dir> --cwd <dir> [--as <name>] [--once] | wim codex panel-wake units --launchd [config|rules|server|wake] --mode headless --codex-home <dir> --cwd <dir> [--as <name>] [--codex <path>] (experimental: answers with no panel open)
   wim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)
   wim codex desktop-wake --thread <chat id> [--as <name>] [--codex <path>] [--once] | wim codex desktop-wake unit --launchd|--systemd --thread <chat id> [--as <name>] [--codex <path>] (experimental)`;
 
 /** The session a `wim codex` command reads as, unless `--as` or WIM_NAME says otherwise. */
-export const codexName = (action: string | undefined): string => (action === "desktop-wake" ? DESKTOP_NAME : DEFAULT_NAME);
+export const codexName = (action: string | undefined, mode?: string | true): string => (action === "desktop-wake" ? DESKTOP_NAME : mode === undefined ? DEFAULT_NAME : HEADLESS_NAME);
 
 export type CodexDeps = {
   env: Record<string, string | undefined>;
@@ -39,6 +42,8 @@ export type CodexDeps = {
   mesh: () => Promise<MeshFiles>;
   /** Opens the CLI session `name`, lets the relay hand over its queue, and closes it. */
   drain: (name: string, poll?: Poll, turnEnded?: boolean, polled?: () => void) => Promise<SessionFiles>;
+  /** Answers the messages and tasks with these ids as the CLI session `name`. */
+  tell: (name: string, ids: readonly string[], text: string) => Promise<void>;
   fsEnv: FsEnv;
   /** What runs this wim: the launchd agents run it. */
   wim: readonly string[];
@@ -65,17 +70,51 @@ const usage = (): never => {
 /** `$CODEX_HOME`, else `~/.codex`. */
 const codexHome = (d: CodexDeps): string => d.env["CODEX_HOME"] || join(d.homedir, ".codex");
 
+/** The flags of the headless chat. */
+const HEADLESS_FLAGS = ["mode", "codex-home", "cwd"];
+
+/** The directory a flag names, by its real path. */
+async function directory(d: CodexDeps, name: string, what: string): Promise<string> {
+  const dir = d.flags.get(name);
+  if (typeof dir !== "string" || !isAbsolute(dir)) throw new SetupError(`--mode headless needs --${name} <dir>, the full path of ${what}`);
+  const real = await fs.realpath(dir).catch(() => undefined);
+  if (real === undefined || !(await fs.stat(real)).isDirectory()) throw new SetupError(`--${name} ${dir} is not a directory`);
+  return real;
+}
+
+type HeadlessSetup = { home: string; cwd: string; theirs: string[]; wim: string; mesh: MeshFiles; rules: string };
+
+/** What the headless chat runs with, from the flags, checked. */
+async function headlessSetup(d: CodexDeps): Promise<HeadlessSetup> {
+  if (d.flags.get("mode") !== "headless") throw new SetupError("--mode takes headless (leave it out to wake the Codex panel); --codex-home and --cwd go with it");
+  const home = await directory(d, "codex-home", "a Codex home made for this chat only");
+  // Its rules let commands run with nobody there, and its chats are wim's: neither may touch the person's.
+  const theirs = [...new Set([join(d.homedir, ".codex"), codexHome(d)])];
+  for (const own of theirs) if (await same(home, own)) throw new SetupError(`--codex-home ${home} is your own Codex home: the headless chat needs another one (docs/peers.md, answering with no panel open)`);
+  const cwd = await directory(d, "cwd", "the directory Codex works in");
+  const wim = await findWim(d.env["PATH"]);
+  if (wim === undefined) throw new SetupError("there is no wim on the PATH: Codex runs it by that name, and its rules name the file");
+  const mesh = await d.mesh();
+  return { home, cwd, theirs, wim, mesh, rules: headlessRules(wim, d.name(), basename(mesh.dir)) };
+}
+
 /** Runs `wim codex ...`. */
 export async function codexCommand(d: CodexDeps): Promise<number> {
   const [action, ...rest] = d.positional;
+  const headless = HEADLESS_FLAGS.some((f) => d.flags.has(f));
+  if (headless && action !== "panel-wake") return usage();
   if (action === "desktop-wake") return desktopWake(d, rest);
   if ((action !== "panel-wake" && action !== "panel-bridge") || d.flags.has("thread") || d.flags.has("systemd")) return usage();
   if (action === "panel-bridge") return bridge(d, rest);
   notAnAgent(d, "the panel wake", "a launchd agent (wim codex panel-wake units --launchd)");
-  if (rest[0] === "units") return units(d, rest.slice(1));
+  if (rest[0] === "units") return (headless ? unattendedUnits : units)(d, rest.slice(1));
   if (rest.length > 0 || d.flags.has("launchd") || d.flags.has("codex")) return usage();
-  const sock = d.sock ?? controlSocket(codexHome(d));
-  return runPanelWake({ ...(await waker(d)), turns: new Turns(), sock, connect: d.connect ?? ((s) => connectCodex(s, d.version)) });
+  const setup = headless ? await headlessSetup(d) : undefined;
+  const home = setup?.home ?? codexHome(d);
+  const sock = d.sock ?? controlSocket(home);
+  const w = await waker(d, home, setup?.mesh);
+  const chat = setup === undefined ? {} : { headless: headlessChat({ ...setup, session: `${basename(w.mesh.dir)}/${w.name}`, owner: join(w.mesh.dir, `codex-headless-${w.name}.json`), env: d.fsEnv, now: d.now }, (ids, text) => d.tell(w.name, ids, text)) };
+  return runPanelWake({ ...w, ...chat, turns: new Turns(), sock, connect: d.connect ?? ((s) => connectCodex(s, d.version)) });
 }
 
 /** Refuses to start or print a waker in an agent's shell: which chat a message may wake is the person's choice. */
@@ -86,16 +125,16 @@ function notAnAgent(d: CodexDeps, what: string, service: string): void {
   if (agent !== undefined) throw new SetupError(`${agent} is set: an agent's shell does not start ${what}. Run it from your own terminal or ${service}`);
 }
 
-/** What both wakers are given. */
-async function waker(d: CodexDeps): Promise<WakerOptions> {
+/** What every waker is given: `home` is the Codex home it reads. */
+async function waker(d: CodexDeps, home: string, mesh?: MeshFiles): Promise<WakerOptions> {
   const name = d.name();
   return {
     name,
     backoff: new Backoff(),
-    mesh: await d.mesh(),
+    mesh: mesh ?? (await d.mesh()),
     fsEnv: d.fsEnv,
     home: d.wimHome,
-    codexConfig: join(codexHome(d), "config.toml"),
+    codexConfig: join(home, "config.toml"),
     drain: (poll, turnEnded, polled) => d.drain(name, poll, turnEnded, polled),
     now: d.now,
     delay: (ms, until) => wait(ms, until === undefined ? d.signal : AbortSignal.any([d.signal, until])),
@@ -122,17 +161,31 @@ async function desktopWake(d: CodexDeps, rest: readonly string[]): Promise<numbe
   if (codex === undefined) throw new SetupError("desktop-wake runs on macOS and Linux only");
   if (codex === true) return usage();
   const app = desktopApp(platform, codex, d.run ?? runProgram);
-  if (!unit) return runDesktopWake({ ...(await waker(d)), thread, app });
+  if (!unit) return runDesktopWake({ ...(await waker(d, codexHome(d))), thread, app });
   const home = d.env["CODEX_HOME"];
   const mesh = d.flags.get("mesh") ?? d.env["WIM_MESH"];
   d.out(desktopService({ kind, wim: d.wim, thread, codex, name: d.name(), wimHome: d.wimHome, userHome: d.homedir, ...(home ? { codexHome: home } : {}), ...(typeof mesh === "string" && mesh !== "" ? { mesh } : {}) }));
   return 0;
 }
 
+/** The PATH of the printed agents, `first` before anything else. */
+const servicePath = (d: CodexDeps, ...first: string[]): string => [...new Set([...first, dirname(d.wim[0]!), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"])].join(":");
+
+/** `units` with `--mode headless`: the Codex home's two files and the two agents. */
+async function unattendedUnits(d: CodexDeps, rest: readonly string[]): Promise<number> {
+  const only = rest[0] as HeadlessUnit | undefined;
+  const codex = d.flags.get("codex");
+  if (d.flags.get("launchd") !== true || rest.length > 1 || (only !== undefined && !HEADLESS_UNITS.includes(only)) || d.flags.has("once") || codex === true) return usage();
+  const s = await headlessSetup(d);
+  // The wim the rules name comes first, so it is also the one Codex's shell and the waker find.
+  d.out(headlessUnits({ ...s, wim: d.wim, wimHome: d.wimHome, userHome: d.homedir, name: d.name(), mesh: basename(s.mesh.dir), path: servicePath(d, dirname(s.wim)), ...(codex === undefined ? {} : { codex }) }, only));
+  return 0;
+}
+
 function units(d: CodexDeps, rest: readonly string[]): number {
   const only = rest[0];
   if (d.flags.get("launchd") !== true || rest.length > 1 || (only !== undefined && only !== "server" && only !== "wake") || d.flags.has("once") || d.flags.has("codex")) return usage();
-  const path = [...new Set([dirname(d.wim[0]!), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"])].join(":");
+  const path = servicePath(d);
   const home = d.env["CODEX_HOME"];
   const mesh = d.flags.get("mesh");
   const meshId = typeof mesh === "string" ? mesh : d.env["WIM_MESH"];
