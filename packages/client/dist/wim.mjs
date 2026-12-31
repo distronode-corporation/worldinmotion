@@ -110655,7 +110655,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   inbound = Promise.resolve();
   /** The connection on which a delivered frame waits (for the signer, say); nothing more is taken or acked on it. */
   heldLink;
-  /** Whether this session said it must be restarted to use the signer (inboundFailed). */
+  /** Whether this session said it must be restarted to use the signer (notOpened). */
   toldRestart = false;
   /** Frames that failed for a reason of their own, by id: how many times (inboundFailed). */
   failures = /* @__PURE__ */ new Map();
@@ -111531,7 +111531,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   takeCard(frame) {
     this.learn(frame.pk);
     const link3 = this.link;
-    this.cardsOpened = this.cardsOpened.then(() => this.openFresh(frame, true)).then((opened2) => this.annotate(opened2, frame, link3)).catch((e6) => this.log(`wim: peer card not read: ${e6.message}`));
+    this.cardsOpened = this.cardsOpened.then(() => this.openFresh(frame, true)).then((opened2) => this.annotate(opened2, frame, link3)).catch((e6) => this.notOpened("peer card not read", e6));
   }
   annotate(opened2, frame, link3) {
     if (!opened2.ok || opened2.value.kind !== "card") return;
@@ -111614,15 +111614,24 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (this.failures.size > 64) this.failures.delete(this.failures.keys().next().value);
     return n3;
   }
+  /**
+   * Logs why something sealed was not opened: `what`, and the cause. That this session must be restarted
+   * to use the signer is one fact, whatever could not be opened, and every card and message
+   * of every connection would say it: it is said once, for all of them, and to the person too.
+   */
+  notOpened(what, error64) {
+    const why = error64.message;
+    if (!(error64 instanceof NeedsSigner)) return this.log(`wim: ${what}: ${why}`);
+    if (this.toldRestart) return;
+    this.toldRestart = true;
+    this.log(`wim: ${why}`);
+    this.noticeLater(this.address, why, true);
+  }
   /** `via`: the connection the frame came on, which may have dropped meanwhile: what came behind the frame came on it too. */
   inboundFailed(error64, id3, via = this.link) {
     if (error64 instanceof NeedsSigner) {
       this.heldLink = via;
-      if (!this.toldRestart) {
-        this.log(`wim: ${error64.message}`);
-        this.noticeLater(this.address, error64.message, true);
-      }
-      this.toldRestart = true;
+      this.notOpened("inbound", error64);
       return;
     }
     this.log(`wim: inbound: ${error64.message}`);
@@ -111845,7 +111854,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /** A parked message that could not be checked now: logged, and left parked ("behind") for the next retry. */
   parkedFailed(name, error64) {
-    this.log(`wim: parked message ${name} kept for the next retry: ${error64.message}`);
+    this.notOpened(`parked message ${name} kept for the next retry`, error64);
     return "behind";
   }
   // ---- CI notices (SPEC section 18) ----

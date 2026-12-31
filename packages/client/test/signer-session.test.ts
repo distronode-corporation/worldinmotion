@@ -414,13 +414,24 @@ describe("sessions through the signer", () => {
     await b.send("a@one", "and another");
     await until(() => delivered === 2, undefined, "both delivered to the session");
     await drained();
-    // And again on the next connection.
-    before.link!.close();
+    // And again on the next connection, where the peers' cards come again too, sealed the same way.
+    const cards = before as unknown as { allCardsRead(link: unknown): Promise<void> };
+    const first = before.link;
+    first!.close();
     await until(() => delivered === 4, 10_000, "both delivered again");
+    await until(() => before.link !== undefined && before.link !== first, 10_000, "the next connection");
+    await cards.allCardsRead(before.link);
+    // A message parked behind a roster is tried again at each connection: this one, by hand.
+    const sealed = relay.sentByClients.findLast((t) => t.startsWith('{"t":"send"'))!;
+    await fs.mkdir(before.files.behindDir, { recursive: true });
+    await fs.writeFile(join(before.files.behindDir, "01PARKED.json"), JSON.stringify((JSON.parse(sealed) as { msg?: unknown }).msg ?? JSON.parse(sealed)));
+    await (before as unknown as { retryParked(): Promise<void> }).retryParked();
+    expect(await fs.readdir(before.files.behindDir)).toEqual(["01PARKED.json"]);
+    await fs.rm(join(before.files.behindDir, "01PARKED.json"));
     await drained();
     relay.toClient = undefined;
-    // Refused each time, said once, and neither is acknowledged or dropped.
-    expect(logs.filter((l) => l.includes("while this session was running"))).toHaveLength(1);
+    // Refused each time, said once whatever could not be opened, and neither is acknowledged or dropped.
+    expect(logs.filter((l) => l.includes("while this session was running"))).toEqual([expect.stringMatching(/^wim: this device's keys were encrypted /)]);
     expect(acks()).toBe(acked);
     // The person is told too, once: a notice for them in the spool, beside the one message.
     await until(async () => (await before.spool.unread()).length === 2, undefined, "the restart notice");
