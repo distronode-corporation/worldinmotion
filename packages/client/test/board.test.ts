@@ -69,6 +69,8 @@ describe("the rows of this computer", () => {
     const half = await put(mesh, { name: "half", work: { state: "idle", since: NOW }, live: false });
     await fs.writeFile(join(half.dir, "said.json"), "{");
     await fs.mkdir(join(mesh.sessionsDir, ulid()));
+    // One whose state cannot be read hides no other.
+    await fs.mkdir((await put(mesh, { name: "broken", work: {} }).then(async (f) => (await fs.rm(f.statePath), f))).statePath);
     const { rows, hidden } = await localBoard(mesh, "desktop", FS, NOW);
     expect(rows.map((r) => [r.address, r.work.state])).toEqual([["api-2@desktop", "needs_you"], ["web@desktop", "working"], ["half@desktop", "offline"]]);
     expect(rows[0]).toEqual({ address: "api-2@desktop", sid: asks.sid, kind: "claude-code", work: { state: "needs_you", why: "permission", doing: "command", since: NOW - 6 * MIN, seen: NOW, needs_person: true } });
@@ -174,6 +176,14 @@ describe("wim board", () => {
     }
   });
 
+  it("--watch stops while it waits for its next look", async () => {
+    const { device, relay } = await place();
+    const stop = new AbortController();
+    const t = term(device.root, relay, { signal: stop.signal, out: (l) => { t.out.push(l); stop.abort(); } });
+    expect(await run(t, "board", "--watch")).toBe(0);
+    expect(t.out).toHaveLength(1);
+  });
+
   it("on and off are the person's: refused in an agent's shell and without a terminal", async () => {
     const { device, relay } = await place();
     const person = { isTTY: true, inputIsTTY: true };
@@ -248,6 +258,23 @@ describe("the board tool", () => {
     expect((await call("board", { action: "add", text: "x" })).error).toBe(true);
     expect(await readSaid(session.files)).toMatchObject({ text: "Which database?" });
     expect((await call("_internal", { op: "hello", args: { claudeSessionId: "c1" } })).json).toMatchObject({ board: true });
+  });
+
+  it("a session opens although its status cannot be written", async () => {
+    const { device, mesh, relay } = await place();
+    const open = async () => {
+      const s = new WimMcp({ channel: false, internalTools: false, version: "test", sessionKey: "k", session: sessionOpts(device, mesh.dir.split(/[\\/]/).at(-1)!, relay, { name: "web" }) });
+      const session = (await s.start())!;
+      return { files: session.files, close: () => s.close() };
+    };
+    const first = await open();
+    await first.close();
+    await fs.rm(join(first.files.dir, WORK_FILE));
+    await fs.mkdir(join(first.files.dir, WORK_FILE));
+    const again = await open();
+    cleanup.push(() => again.close());
+    expect(again.files.sid).toBe(first.files.sid);
+    expect(await readWork(again.files)).toBeUndefined();
   });
 
   it("is not there while the person has not turned it on, nor in a hosted session", async () => {
@@ -399,7 +426,7 @@ describe("wim run, for the board", () => {
       { from: "client", method: "session/new" },
       { from: "agent", reply: "session/new", result: { sessionId: "s1" } },
     ];
-    for (const [stopReason, want] of [["end_turn", { state: "idle" }], ["refusal", { state: "stopped", why: "refused" }], ["cancelled", { state: "stopped", why: "interrupted" }], ["max_tokens", { state: "stopped", why: "error" }], ["constructor", { state: "stopped", why: "error" }]] as const) {
+    for (const [stopReason, want] of [["end_turn", { state: "idle" }], ["refusal", { state: "stopped", why: "refused" }], ["cancelled", { state: "stopped", why: "interrupted" }], ["max_tokens", { state: "stopped", why: "error" }], ["constructor", { state: "stopped", why: "error" }], ["unwritable", undefined]] as const) {
       const root = await scratch("board-run");
       const meshDir = join(root, "meshes", "m1");
       const sid = ulid();
@@ -410,17 +437,21 @@ describe("wim run, for the board", () => {
       const mesh = new MeshFiles(meshDir, FS);
       await new SessionKeys(mesh, FS, Date.now).remember("key:run:k1", sid, "resume");
       const files = new SessionFiles(mesh, sid, FS);
+      if (want === undefined) await fs.mkdir(join(dir, WORK_FILE));
+      const debug: string[] = [];
       const fake = new FakeAgent();
       const clock = new Clock();
       const stop = new AbortController();
-      const done = runHosted({ agent: acpAgent("gemini")!, start: () => fake, mesh, meshId: "m1", home: root, wim: ["node", "wim.mjs"], fsEnv: FS, cwd: "/p", now: () => NOW, delay: clock.delay, signal: stop.signal, out: () => undefined, err: () => undefined, debug: false, version: "0", key: "k1", tag: "0a1b2c3d4e", prompt: "go" });
+      const done = runHosted({ agent: acpAgent("gemini")!, start: () => fake, mesh, meshId: "m1", home: root, wim: ["node", "wim.mjs"], fsEnv: FS, cwd: "/p", now: () => NOW, delay: clock.delay, signal: stop.signal, out: () => undefined, err: (l) => void debug.push(l), debug: true, version: "0", key: "k1", tag: "0a1b2c3d4e", prompt: "go" });
       const played = fake.play([...setup, { from: "client", method: "session/prompt" }, { from: "test", wait: "running" }, { from: "agent", reply: "session/prompt", result: { stopReason } }]);
       await fake.reached("running");
-      expect(await readWork(files)).toEqual({ v: 1, state: "working", since: NOW, seen: NOW, turn: NOW, person: NOW });
+      if (want !== undefined) expect(await readWork(files)).toEqual({ v: 1, state: "working", since: NOW, seen: NOW, turn: NOW, person: NOW });
       fake.go("running");
       await played;
       await until(async () => (await readWork(files))?.state !== "working", 5000, "the turn's end");
-      expect(await readWork(files), stopReason).toMatchObject(want);
+      if (want !== undefined) expect(await readWork(files), stopReason).toMatchObject(want);
+      // The turn went on all the same.
+      else await until(() => debug.filter((l) => l.includes("work.json not written")).length === 2, 5000, "both said");
       stop.abort();
       await done;
     }

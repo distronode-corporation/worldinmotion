@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { describe, expect, it } from "vitest";
 import { commandUsage, USAGE } from "../packages/client/src/cli.ts";
-import { HOSTED_TOOLS, PUBLIC_TOOLS } from "../packages/client/src/mcp.ts";
+import { boardTool, HOSTED_TOOLS, PUBLIC_TOOLS } from "../packages/client/src/mcp.ts";
 
 // The documentation set (docs/README.md is its index) against the code it describes, so a page
 // cannot drift from the build it ships with:
@@ -140,7 +140,7 @@ describe("docs/mcp-tools.md", () => {
   };
 
   it("holds every tool the MCP server offers, with its description and parameters", () => {
-    const want = PUBLIC_TOOLS.map((t) => {
+    const want = [...PUBLIC_TOOLS, boardTool()].map((t) => {
       const schema = t.inputSchema as { properties: Record<string, Schema>; required?: string[] };
       const params = Object.entries(schema.properties).map(([name, s]) => `| \`${name}\` | ${type(s)} | ${schema.required?.includes(name) === true ? "yes" : "no"} | ${s.description ?? ""} |`);
       return `### \`${t.name}\`\n\n${t.description}\n\n| parameter | type | required | notes |\n|---|---|---|---|\n${params.join("\n")}\n`;

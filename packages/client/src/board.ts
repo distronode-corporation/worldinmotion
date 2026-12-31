@@ -65,11 +65,14 @@ async function localRow(mesh: MeshFiles, sid: string, device: string, env: FsEnv
   return { address: state.address ?? `${state.name}@${device}`, sid, kind: state.kind, live, work: shown({ work, said, live, gone, pending }, now), ...(state.cwd === undefined ? {} : { cwd: state.cwd }) };
 }
 
+/** localRow; a session whose files cannot be read has no row, and hides no other. */
+const readRow = (...of: Parameters<typeof localRow>): ReturnType<typeof localRow> => localRow(...of).catch(() => undefined);
+
 /** What each agent session on this computer does, by session id: for the `work` object of `wim events`. */
 export async function localWork(mesh: MeshFiles, device: string, env: FsEnv, now: number): Promise<Map<string, Shown>> {
   const out = new Map<string, Shown>();
   for (const sid of await listSessions(mesh)) {
-    const row = await localRow(mesh, sid, device, env, now);
+    const row = await readRow(mesh, sid, device, env, now);
     if (row !== undefined) out.set(sid, row.work);
   }
   return out;
@@ -81,7 +84,7 @@ export async function localBoard(mesh: MeshFiles, device: string, env: FsEnv, no
   const rows: BoardRow[] = [];
   let hidden = 0;
   for (const sid of await listSessions(mesh)) {
-    const found = await localRow(mesh, sid, device, env, now);
+    const found = await readRow(mesh, sid, device, env, now);
     if (found === undefined) continue;
     const { live, cwd, ...row } = found;
     if (!live && forgotten.has(sid)) continue;

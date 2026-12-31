@@ -5,7 +5,7 @@
 // The Board group of the Mesh view: what each agent session does, those that need the person first.
 // The words are the client's own (packages/client/src/work.ts); test/board.test.ts holds the two equal.
 
-import { oneLine, stamp, visible } from "./display.ts";
+import { oneLine, stamp } from "./display.ts";
 import type { BoardState, SessionRow, Work } from "./protocol.ts";
 
 export type BoardSession = SessionRow & { work: Work };
@@ -47,7 +47,7 @@ const WHY: Readonly<Record<string, (w: Work) => string>> = {
   plan: () => "asks you to approve a plan",
   job: () => "for a background job",
   wake: () => "for a scheduled wake",
-  session: (w) => `for ${visible(w.waits_for ?? "another session")}`,
+  session: (w) => `for ${oneLine(w.waits_for ?? "another session", 250)}`,
   error: () => "ended in an error",
   limit: () => "usage limit reached",
   refused: () => "the model refused",
@@ -108,11 +108,11 @@ export function boardDetails(s: BoardSession, now: number): (string | undefined)
   const w = s.work;
   const said = saidText(w, now);
   return [
-    visible(s.address),
+    oneLine(s.address, 250),
     [stateText(w, now), whyText(w)].filter((x) => x !== "").join(", "),
     said === "" ? undefined : `Says: ${said}`,
-    s.card?.cwd === undefined ? undefined : `Folder: ${visible(s.card.cwd)}`,
-    s.card?.branch === undefined ? undefined : `Branch: ${visible(s.card.branch)}`,
+    s.card?.cwd === undefined ? undefined : `Folder: ${oneLine(s.card.cwd, 600)}`,
+    s.card?.branch === undefined ? undefined : `Branch: ${oneLine(s.card.branch, 300)}`,
     w.since === undefined ? undefined : `Since: ${stamp(w.since)}`,
     w.seen === undefined ? undefined : `Last sign of life: ${stamp(w.seen)}`,
   ];

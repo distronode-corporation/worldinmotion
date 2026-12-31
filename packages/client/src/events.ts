@@ -245,12 +245,14 @@ export async function runEvents(d: EventsDeps): Promise<void> {
    * last sign of life is told to the minute, so that a session that works is no event every 10 seconds.
    */
   const workOf = (p: PeerRow): { work?: Shown } => {
-    // A row from an older relay names no sid, and is then no session this can match.
-    const w = works.get(p.sid ?? "");
+    // A row from an older relay names no sid, and then matches none.
+    const w = works.get(p.sid!);
     if (w === undefined || !p.address.endsWith(`@${d.device.name}`)) return {};
-    const seen = w.seen === undefined ? {} : { seen: Math.floor(w.seen / 60_000) * 60_000 };
-    if (p.status === "offline" && p.checkIn === undefined && w.state !== "offline") return { work: { ...(w.said === undefined ? {} : { said: w.said }), ...seen, state: "offline", since: p.since, needs_person: false } };
-    return { work: { ...w, ...seen } };
+    // A session with a work.json always has a last sign of life.
+    const seen = Math.floor(w.seen! / 60_000) * 60_000;
+    if (p.status !== "offline") return { work: { ...w, seen } };
+    const { why: _why, doing: _doing, waits_for: _waits, ...rest } = w;
+    return { work: { ...rest, seen, state: "offline", since: p.since, needs_person: false } };
   };
   /** Reads them again; a change comes as a `peer` event once a snapshot went out. */
   async function workPass(): Promise<void> {

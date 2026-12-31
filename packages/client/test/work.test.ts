@@ -115,6 +115,8 @@ describe("the words", () => {
       "its last turn ended; this agent does not report when one starts", "a turn started; this agent gives no sign of life during one", "",
     ]);
     expect(whyText(s({ why: "session", waits_for: "web\u202e@laptop" }))).toBe("for web<U+202E>@laptop");
+    expect(whyText(s({ why: "session", waits_for: "web@laptop\n! fake" }))).toBe("for web@laptop ! fake");
+    expect(saidText(s({ said: { text: "a\nb\tc", at: NOW } }), NOW)).toBe("a b c (under 1 min ago)");
     expect(whyText(s({}))).toBe("");
   });
 

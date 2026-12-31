@@ -211,6 +211,9 @@ const DOES: Readonly<Record<WorkDoing, string>> = {
   think: "thinking",
 };
 
+/** Text that is not this client's own on one line, with what could hide or reorder it made visible. */
+const line = (text: string): string => sanitizeForDisplay(text).replace(/\s+/g, " ");
+
 /** What a state's `why` means, in words; empty when the state alone says it. */
 export function whyText(s: Shown): string {
   switch (s.why) {
@@ -225,7 +228,7 @@ export function whyText(s: Shown): string {
     case "wake":
       return "for a scheduled wake";
     case "session":
-      return `for ${sanitizeForDisplay(s.waits_for!)}`;
+      return `for ${line(s.waits_for!)}`;
     case "error":
       return "ended in an error";
     case "limit":
@@ -262,7 +265,7 @@ export function stateText(s: Shown, now: number): string {
 /** The agent's line with its age, safe to show; empty without one. */
 export function saidText(s: Shown, now: number): string {
   if (s.said === undefined) return "";
-  return `${sanitizeForDisplay(s.said.text).replace(/\s+/g, " ")} (${s.said.earlier === true ? "earlier, " : ""}${span(now - s.said.at)} ago)`;
+  return `${line(s.said.text)} (${s.said.earlier === true ? "earlier, " : ""}${span(now - s.said.at)} ago)`;
 }
 
 /**

@@ -87,6 +87,11 @@ export class Nodes {
     return this.get(`ci\n${id}`, () => ({ kind: "ciRule", id }));
   }
 
+  /** Forgets the board nodes of sessions no longer on it, so that a window open for weeks keeps none for each that ended. */
+  keepBoard(addresses: ReadonlySet<string>): void {
+    for (const [key, n] of this.byKey) if ((n.kind === "boardRow" || n.kind === "boardLine") && !addresses.has(n.address)) this.byKey.delete(key);
+  }
+
   /** `x` if it is a node this extension issued with the given kind. */
   ours<K extends Node["kind"]>(x: unknown, kind: K): Extract<Node, { kind: K }> | undefined {
     return typeof x === "object" && x !== null && this.issued.has(x) && (x as Node).kind === kind ? (x as Extract<Node, { kind: K }>) : undefined;
@@ -178,6 +183,7 @@ export class MeshView extends View {
   }
 
   getChildren(node?: Node): Node[] {
+    if (node === undefined) this.nodes.keepBoard(new Set(this.board().map((s) => s.address)));
     if (node === undefined) return [...(this.board().length === 0 ? [] : [this.nodes.board()]), ...this.store.deviceNames().map((d) => this.nodes.device(d))];
     if (node.kind === "board") return this.board().map((s) => this.nodes.boardRow(s.address));
     if (node.kind === "boardRow") return this.details(node.address).map((_, i) => this.nodes.boardLine(node.address, i));
@@ -227,7 +233,7 @@ export class MeshView extends View {
     item.description = noIcons(said);
     item.iconPath = new vscode.ThemeIcon(icon, color === undefined ? undefined : new vscode.ThemeColor(color));
     item.tooltip = lines(...boardDetails(s, this.now()));
-    item.accessibilityInformation = { label: `${visible(s.address)}, ${s.work.needs_person ? "needs you, " : ""}${said}` };
+    item.accessibilityInformation = { label: `${oneLine(s.address, 250)}, ${s.work.needs_person ? "needs you, " : ""}${said}` };
     return item;
   }
 

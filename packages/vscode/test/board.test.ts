@@ -82,6 +82,32 @@ describe("the Board group", () => {
     expect(statusText(store)).toMatchObject({ text: expect.stringContaining("$(bell-dot) 1"), tooltip: expect.stringContaining("Board: 1 needs you") });
   });
 
+  it("keeps no node of a session that left the board, and the same node while it is on it", () => {
+    const { store, v, nodes } = board();
+    const kept = (nodes as unknown as { byKey: Map<string, Node> }).byKey;
+    store.apply({ type: "peer", at: NOW, session: session("web@laptop", { work: work() }) });
+    v.getChildren();
+    const stays = nodes.boardRow("web@laptop");
+    v.getChildren(stays);
+    for (let i = 0; i < 20; i++) {
+      const address = `s${i}@laptop`;
+      store.apply({ type: "peer", at: NOW, session: session(address, { work: work() }) });
+      for (const row of v.getChildren(v.getChildren()[0]!)) v.getChildren(row);
+      store.sessions.delete(address);
+    }
+    v.getChildren();
+    expect([...kept.values()].filter((n) => n.kind === "boardRow" || n.kind === "boardLine").every((n) => (n as { address: string }).address === "web@laptop")).toBe(true);
+    expect(nodes.boardRow("web@laptop")).toBe(stays);
+  });
+
+  it("shows a peer's text on one line, wherever it stands", () => {
+    const { store, v, nodes } = board();
+    store.apply({ type: "peer", at: NOW, session: session("web@laptop", { work: work({ state: "waiting", why: "session", waits_for: "x@y\nBranch: a", said: { text: "a\nb\tc", at: NOW } }), card: { cwd: "app\nBranch: b", branch: "main\nSince: c" } }) });
+    const row = item(v, nodes.boardRow("web@laptop"));
+    expect(row.tooltip!.split("\n")).toEqual(["web@laptop", "Waiting, 6 min, for x@y Branch: a", "Says: a b c (under 1 min ago)", "Folder: app Branch: b", "Branch: main Since: c", expect.stringMatching(/^Since: \d/), expect.stringMatching(/^Last sign of life: /)]);
+    expect(row.description).not.toContain("\n");
+  });
+
   it("opens a row to what fits no line, and says when the session went", () => {
     const { store, v, nodes } = board();
     store.apply({ type: "peer", at: NOW, session: session("web@laptop", { work: work({ state: "waiting", why: "job", said: { text: "Building", at: NOW - 3 * MIN } }), card: { cwd: "app", branch: "main" } }) });
