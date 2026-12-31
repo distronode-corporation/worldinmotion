@@ -109656,7 +109656,7 @@ function notAnAddress(a5, known) {
   return `${said4}: ${JSON.stringify(a5)} is ambiguous, ${same.length} sessions carry that name (${same.join(", ")}). Name one of them as name@device.`;
 }
 function bare(p4) {
-  const { checkIn: _checkIn, client: _client, ...row2 } = p4;
+  const { checkIn: _checkIn, client: _client, card: _card, ...row2 } = p4;
   return row2;
 }
 function pingResults(out) {
