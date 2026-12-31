@@ -15,7 +15,8 @@ of the AI/ML addendum in [ConversationRelay onboarding](https://www.twilio.com/d
 Use a TLS proxy on port 443, preserve the exact path and form body, support WebSocket
 upgrade and disable content, URL and header logging. Bind the Node listener only on loopback.
 Configure POST `/voice` for incoming calls and for the answer URL of outgoing calls.
-Only the configured HTTPS origin is used to check [Twilio signatures](https://www.twilio.com/docs/usage/webhooks/webhooks-security).
+Only the configured HTTPS origin, with or without its default port, is used to check
+[Twilio signatures](https://www.twilio.com/docs/usage/webhooks/webhooks-security).
 This adapter uses the default account auth token scheme with unique form keys. A REST
 API key is a different credential. Do not expose either to a worker or model.
 
@@ -26,7 +27,9 @@ and matching setup bind the path to one call and ConversationRelay session. This
 the transport only. Caller ID grants no access. Never put incident details in the greeting.
 
 [ConversationRelay](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay)
-reports speech and keys even during playback. Only final prompts reach the dialogue.
+reports speech and keys even during playback. Only final prompts reach the dialogue, and a
+sentence cut off by a hang-up is discarded. Echo filtering is on, so the operator's own voice
+picked up by the phone is not read back as the caller's words.
 Text tokens keep their whitespace. Error, expiry or disconnect ends the session without
 a wake decision. The [message protocol](https://www.twilio.com/docs/voice/conversationrelay/websocket-messages)
 has no unique ID for every spoken turn, so consequential operations also need their own
@@ -86,7 +89,10 @@ refuses wake actions. A separate incident keeps its own place on the page.
 A voice disconnect is an unanswered attempt. The normal loop owns subsequent calls.
 Use one private SQLite database per deployment to persist call reservations and shared
 attempt counts. After an uncertain dial or restart the adapter waits out the reserved
-ring, setup and call time before redialing. Keep the conventional attempt interval and
+ring, setup and call time before redialing. When the provider refuses the conversation
+outright, no call exists, so the ordinary call goes out in the same attempt. A page that a
+restart cut short keeps the attempts it had left. A new page, such as one a person asks for
+with `wim night-watch escalate`, gets all of them again. Keep the conventional attempt interval and
 key window long enough for verification. If the database becomes unavailable the
 ordinary provider remains available, but restart accounting cannot be guaranteed.
 Disable new voice admissions, drain outstanding calls, then omit the adapter to revert.
