@@ -97,6 +97,8 @@ export type WimPeer = {
   /** From the peer's encrypted card, when it shares one. */
   cwd?: string
   branch?: string
+  /** The client the peer says it runs, as `name/version`. */
+  client?: string
 }
 
 export type WimHeld = {

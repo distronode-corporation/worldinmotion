@@ -69,6 +69,14 @@ describe("parseLine: events", () => {
     expect(invalid({ type: "peer", ...row, check_in: 15_000 })).toMatch(/^peer: /);
   });
 
+  it("parses the client a session says it runs, and refuses one of another shape", () => {
+    const row = { address: "a@two", kind: "cli", status: "idle", since: 1, rooms: [], local: false };
+    const client = { name: "cli", version: "2.4.0" };
+    expect(ev({ type: "peer", ...row, client: { ...client, more: 1 } })).toEqual({ type: "peer", at: 5, session: { ...row, client } });
+    expect(invalid({ type: "peer", ...row, client: "cli" })).toMatch(/^peer: /);
+    expect(invalid({ type: "peer", ...row, client: { name: "cli" } })).toMatch(/^peer: /);
+  });
+
   it("parses hello", () => {
     expect(ev({ type: "hello", version: "1", device: { name: "d", id: "i" }, session: "a@d", relay: "r", mesh: "m", extra: 1 })).toEqual({
       type: "hello",

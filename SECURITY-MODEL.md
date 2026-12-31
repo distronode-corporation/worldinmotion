@@ -959,7 +959,10 @@ one, with no labels when it shares none, because the card's header carries its d
 prekey (SPEC section 6b); receivers take the prekey after verifying its own signature, whether or
 not they can open the card. The relay cannot read
 or forge a card, but it can replay an older card for the same session, since cards have no
-freshness. Card fields are labels from a mesh member: escaped for display and never trusted. The
+freshness. Card fields are labels from a mesh member: escaped for display and never trusted. That holds for
+the client name and version too (`client`): any member can claim any, so nothing is switched on or
+off by it. A field this client does not know is left out, and the signed bytes are still checked
+whole. The
 person's pane shows every card. Agents see peer listings too (the `peers` tool, and the plugin adds
 peers to ListAgents), but only with the cards of devices the person trusts, so a
 device whose items are held cannot reach an agent through its card. Cards are paged, at most

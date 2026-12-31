@@ -5,6 +5,7 @@
 // `wim ping` (SPEC section 12): a ping is answered by the receiving client itself with a pong,
 // never by an agent. This module holds the answering side's budget and the asking side's report.
 
+import { clientLabel, type ClientInfo } from "./cards.ts";
 import { everyText, type CheckIn } from "./standby.ts";
 
 /** The limits on answering pings (SPEC section 9). */
@@ -64,14 +65,14 @@ export const PROBE = {
 export type ProbeState = "answered" | "silent" | "unknown";
 
 /** One row of a roll call. */
-export type ProbeRow = { address: string; kind?: string; state: ProbeState; rtt_ms?: number; why?: string; connected: boolean; since?: number };
+export type ProbeRow = { address: string; kind?: string; state: ProbeState; rtt_ms?: number; why?: string; connected: boolean; since?: number; client?: ClientInfo };
 
 /** A session to probe: whether the relay lists it as connected, since when it is not, and how often it checks in when it does (standby.ts). */
-export type ProbeTarget = { address: string; kind?: string; connected: boolean; since?: number; checksEvery?: number };
+export type ProbeTarget = { address: string; kind?: string; connected: boolean; since?: number; checksEvery?: number; client?: ClientInfo };
 
 /** The probe targets for peer rows: connected unless the relay lists the session as not, since then. */
-export function probeTargets(peers: ReadonlyArray<{ address: string; kind: string; status: string; since: number; checkIn?: CheckIn }>): ProbeTarget[] {
-  return peers.map((p) => (p.status === "offline" ? { address: p.address, kind: p.kind, connected: false, since: p.since, ...(p.checkIn === undefined ? {} : { checksEvery: p.checkIn.every }) } : { address: p.address, kind: p.kind, connected: true }));
+export function probeTargets(peers: ReadonlyArray<{ address: string; kind: string; status: string; since: number; checkIn?: CheckIn; client?: ClientInfo }>): ProbeTarget[] {
+  return peers.map((p) => ({ ...(p.client === undefined ? {} : { client: p.client }), ...(p.status === "offline" ? { address: p.address, kind: p.kind, connected: false, since: p.since, ...(p.checkIn === undefined ? {} : { checksEvery: p.checkIn.every }) } : { address: p.address, kind: p.kind, connected: true }) }));
 }
 
 /** The latest time a Date can hold (ECMA-262), in ms since the epoch. */
@@ -110,7 +111,7 @@ function relaySaid(status: string): string {
  */
 export function probeRows(targets: readonly ProbeTarget[], asked: readonly PingRow[], self: string, waitMs: number, unkeyed: ReadonlySet<string> = new Set()): ProbeRow[] {
   return targets.map((t): ProbeRow => {
-    const base = { address: t.address, ...(t.kind === undefined ? {} : { kind: t.kind }), connected: t.connected, ...(t.since === undefined ? {} : { since: t.since }) };
+    const base = { address: t.address, ...(t.kind === undefined ? {} : { kind: t.kind }), connected: t.connected, ...(t.since === undefined ? {} : { since: t.since }), ...(t.client === undefined ? {} : { client: t.client }) };
     if (t.address === self) return { ...base, state: "unknown", why: "this session" };
     if (t.checksEvery !== undefined) return { ...base, state: "unknown", why: `checks in ${everyText(t.checksEvery)}, not connected now (not asked)` };
     if (!t.connected) return { ...base, state: "unknown", why: `not connected to the relay${t.since === undefined ? "" : when(t.since)} (not asked)` };
@@ -123,8 +124,8 @@ export function probeRows(targets: readonly ProbeTarget[], asked: readonly PingR
   });
 }
 
-/** The words of a row's state column: the round trip for an answer, else why. */
-const detail = (r: ProbeRow): string => (r.state === "answered" ? `${r.rtt_ms!} ms` : r.why!);
+/** The words of a row's state column: the round trip for an answer, else why; then the client it runs, when its card says so. */
+const detail = (r: ProbeRow): string => [r.state === "answered" ? `${r.rtt_ms!} ms` : r.why!, clientLabel(r.client)].filter((x) => x !== "").join("  ");
 
 /**
  * The report `wim peers --probe` prints: what was asked and how long it waited, a row per session,

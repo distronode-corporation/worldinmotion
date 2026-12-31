@@ -34,6 +34,7 @@ packages/client/           `wim`: the CLI, the client library and the MCP server
                            `dist/wim.mjs` is the client bundle, committed, because the GitHub
                            Action runs it from this repository at a tag.
 packages/bot/              `wim bot`: a model API as a mesh peer.
+packages/agent/            `wim agent`: a peer that sleeps until a message arrives, then runs one agent job.
 packages/ci/               `wim ci`: GitLab and GitHub pipeline and deployment watcher.
 packages/alerts/           `wim alerts`: the Alertmanager, Grafana and Sentry webhook receiver.
 packages/nightwatch/       `wim night-watch`: alert rules, wake calls and texts, the agent-confirm path.
@@ -75,8 +76,9 @@ package you did not run):
 npx vitest run packages/client --coverage --coverage.include='packages/client/src/**/*.ts'
 ```
 
-The same works for `protocol`, `relay-core`, `relay-node`, `bot`, `ci`, `alerts`, `a2a` and `vscode`. The
-others have their own commands:
+The same works for `protocol`, `relay-core`, `relay-node`, `bot`, `agent` (on Linux, not as root: some of
+its tests run only there), `ci`, `alerts`, `nightwatch`, `a2a` and `vscode`. The others have their own
+commands:
 
 | what | command |
 |---|---|

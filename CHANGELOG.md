@@ -28,6 +28,10 @@ body line with a bracket.
   new items wait, and nothing happens when there are none. If you set `immediateAt`, a critical alert or a failed
   pipeline does not wait for the next check-in. Run `wim night-watch enable` in your terminal to allow the schedule, and again after you change it
   ([docs/night-watch.md](docs/night-watch.md#check-ins)).
+- **`wim peers` can show which version each session runs.** The listing, `--probe`, `--json`, the
+  `peers` tool, the Claude Code plugin and VS Code show the program and version a session names. No
+  session names it yet: clients up to 2.3 would show no folder or branch for one that does, so this
+  release learns to read it and a later one sends it (SPEC section 17).
 
 ### Changed
 
@@ -37,6 +41,10 @@ body line with a bracket.
 
 ### Fixed
 
+- **The first `wim peers` in a large mesh shows every session's folder and branch.** The relay sends them in
+  parts when there are many, and a listing now waits for the last one, for a few seconds at most. A
+  session that runs for weeks also no longer keeps what it knew of sessions that ended.
+- **A listing shows only the card a session sent itself.**
 - **A relay keeps a limited record of roster forks for each mesh.** It takes a fork report only for
   rosters that follow one it holds, keeps each pair once, and limits how often a session or device can
   report. A device whose pinned roster does not match is noted once, under a separate limit. Rows an

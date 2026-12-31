@@ -90,6 +90,7 @@ export {
 export { createRecoveryIdentity, createRecoveryKeys, parseRecoveryCode, recoveryCode, verifyRecoveryChain, recoverySummary } from "./recovery.ts";
 export {
   cardSchema,
+  clientInfoSchema,
   openMessage,
   openMessageWith,
   PAUSE_MAX_MS,
@@ -103,6 +104,7 @@ export {
   type KeyringReceiver,
   type SealOptions,
   type Card,
+  type ClientInfo,
   type MessageKind,
   type PauseInfo,
   type Plaintext,

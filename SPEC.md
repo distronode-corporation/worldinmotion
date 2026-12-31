@@ -99,6 +99,15 @@ the 24-hour sweep, so every existing client and relay is compatible and this is 
 That new session's cursors continue after the `resume.cursor` the client sends, which existing
 clients already send and already accept as `ready.cursor`.
 
+Version note, unreleased: section 17 adds the optional card field `client`, the name and version of
+the client that runs the session, and says that a client ignores a card field it does not know.
+Clients up to 2.3 drop a card with an unknown field (`plaintext_malformed`), and every session would
+send `client`, so the field takes two releases: this one only reads it, and the reference client
+sends it from a later one. Until then a client that wants to send it MUST NOT do so by default. A
+client up to 2.3 that meets a card with `client` still learns the card's prekey and lists the
+session without labels, and everything else works. No frame changes and the relay cannot read the
+field, so every existing client and relay is compatible and this is a `wim/1` change.
+
 Version note, unreleased: section 17 adds the optional card field `poll`, by which a session that
 connects for a moment at a regular interval says so, and how a client then lists it as on standby
 between its checks. Only such a session sends the field. A client that predates it drops that card
@@ -1756,6 +1765,7 @@ escape.
 | `ping.json` | a ping and its pong, each a whole frame sealed to the other device's prekey, with the plaintexts each side opens; ping and pong plaintexts that MUST be refused |
 | `pause.json` | a `pause` with every field and one saying the pause was lifted, each a whole frame sealed to the paused device's prekey, with the plaintexts it opens; pause plaintexts that MUST be refused; and the kinds a client before `pause` knows, whose schema MUST refuse both |
 | `permit.json` | a `permit` request, its signed answer and a close, each a whole frame sealed to the receiver's prekey, with the plaintexts it opens; the request, the bytes its digest is taken over and the digest; decisions that MUST give no verdict (another call, session, device, id or expiry, late, changed or signed by another key or as another type); permit plaintexts that MUST be refused; and the kinds a client before `permit` knows, whose schema MUST refuse all three |
+| `card.json` | peer cards, each a whole frame sealed to the other device's prekey, with the plaintext it opens and the card a reader takes from it: one with every field, one with fields the reader does not know, one whose client name and version are as long as they may be, in characters outside the Basic Multilingual Plane; card plaintexts that MUST be refused; and the card fields a client up to 2.3 knows, whose strict schema MUST refuse all three |
 | `prekey.json` | two signed prekeys with their secrets; one scheme 2 box by hand with every HPKE value (info, AAD, ephemeral secret, enc, shared secret, key, base nonce, ciphertext); a whole frame carrying `pk`, its plaintext, and tamper cases (`key_expired`, `decrypt_failed`, `bad_signature`) with the prekeys held; prekeys that MUST fail verification, with their reasons |
 | `blob.json` | a 2-chunk file with a fixed key and nonces |
 | `ci.json` | section 18: a recipient code, both audiences, a rule tag, a CI sender id and counting key; a GitHub and a GitLab notice sealed by hand (one-time key, `xk`, prekey, HPKE values, plaintext, the `ci` signature) with a fixture RSA issuer key and its JWKS; tokens that MUST be refused, with their reasons |
@@ -1773,7 +1783,9 @@ A card tells the other sessions of a mesh what a session is working on, for thei
 
 - A card is a sealed message (section 6) whose plaintext has `kind` `card`, no `text`, and
   `card: { "cwd"?: <at most 512 characters>, "branch"?: <at most 255>, "title"?: <at most 120>,
-  "poll"?: { "every": <whole milliseconds, at least 1>, "busy"?: true } }`.
+  "poll"?: { "every": <whole milliseconds, at least 1>, "busy"?: true },
+  "client"?: { "name": <1 to 32 characters>, "version": <1 to 64> } }`. Characters are Unicode code
+  points here, so one outside the Basic Multilingual Plane counts as one.
   It is sealed to every roster device and addressed `"to": ["*"]`, like a broadcast; any other
   `to` is invalid. Its `seq` is always 0: cards have their own seq space and never collide with
   message seqs.
@@ -1836,10 +1848,20 @@ A card tells the other sessions of a mesh what a session is working on, for thei
   already holds it: the relay takes one card a minute (section 9), and the card that says a turn
   runs must get through. Every command that opens the session between checks sends the same `poll`,
   since its card replaces the last one.
-- **Adding a card field.** A client drops a card with a field it does not know, and with it that
-  session's labels, never the prekey. A new optional field is therefore sent only by the sessions it
+- **Client.** `client` names the program that runs the session (`name`, such as `cli`, `vscode` or
+  `claude-code`) and its version (`version`, such as `2.4.0`), so that a person can see which
+  devices still run an older one. It is a label like the rest of the card: a peer can claim it, it
+  passes through the display escaping of section 6a, and nothing may depend on it, above all no
+  choice of what to send to that peer. A session that shares no labels does not send it. A listing
+  shows nothing for a session without it.
+- **Adding a card field.** A client ignores a field it does not know in `card` and in `client`: the
+  known fields are read as if it were not there, and the bytes MUST still be the canonical encoding
+  of everything that was sent, the unknown field included (section 6, step 8). A known field that
+  breaks its limits still makes the whole card `plaintext_malformed`. Clients up to 2.3 instead drop
+  a card with a field they do not know, and with it that session's labels, never the prekey. While
+  such clients are in use, a new optional field is therefore sent only by the sessions it
   says something about. A field that every session would send must first be read by a released
-  version, and be sent only in a later one.
+  version, and be sent only in a later one. `client` is such a field.
 - `card.set` and `card` frames are at most 64 KiB, which limits how many devices a card can be
   sealed to. A device's stored cards total at most 256 KiB; a `card.set` past that gets
   `error { code: "limited" }`.
