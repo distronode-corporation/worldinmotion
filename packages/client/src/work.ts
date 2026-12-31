@@ -263,18 +263,20 @@ export function stateText(s: Shown, now: number): string {
   return s.state === "no_news" ? `${label} for ${span(now - s.since!)}` : `${label}, ${span(now - s.since!)}`;
 }
 
-/** The fewest columns the agent's words get, however narrow the terminal. */
+/** With fewer columns than this left for the agent's words, none of them are shown. */
 const SAID_LEAST = 10;
 
 /**
  * The agent's line, quoted and named as the agent's, so that none can pass for the board's own words,
- * with its age; empty without one. With `room`, the quoted part is cut to fit that many columns.
+ * with its age; empty without one. With `room`, the quoted part is cut to fit that many columns, and
+ * left out where it does not fit beside what says whose it is: a wrapped rest would stand on a line of its own.
  */
 export function saidText(s: Shown, now: number, room = Infinity): string {
   if (s.said === undefined) return "";
   const age = `(${s.said.earlier === true ? "earlier, " : ""}${span(now - s.said.at)} ago)`;
   const chars = [...line(s.said.text)];
-  const most = Math.max(SAID_LEAST, room - "Agent says ".length - age.length - 1);
+  const most = room - "Agent says ".length - age.length - 1;
+  if (most < SAID_LEAST) return room >= 10 ? "Agent says" : "";
   const quoted = (n: number): string => JSON.stringify(`${chars.slice(0, n).join("")}${n < chars.length ? "…" : ""}`);
   let n = chars.length;
   while (n > 0 && [...quoted(n)].reduce((sum, c) => sum + columns(c), 0) > most) n--;

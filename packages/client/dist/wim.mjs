@@ -112371,9 +112371,14 @@ var MeshSession = class _MeshSession extends EventEmitter {
     await writeJson(this.files.tasksPath, { ...kept, [id3]: { from, at } }, this.o.env);
   }
   /** Who may answer each task this session sent: `device/session` pairs, or anyone for `*`. */
+  /** The record of sent tasks. One that cannot be read is an error, never an empty one: a change would write over it. */
   async sentTasks() {
-    const raw = await readJson(this.files.sentTasksPath).catch(() => void 0);
-    return typeof raw === "object" && raw !== null ? raw : {};
+    const raw = await readJson(this.files.sentTasksPath);
+    if (raw === void 0) return {};
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new Error(`Cannot read the record of sent tasks: ${this.files.sentTasksPath}`);
+    }
+    return raw;
   }
   async recordSentTask(id3, to) {
     const addressees = /* @__PURE__ */ new Set();
@@ -112417,9 +112422,17 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const device = this.roster.devices.find((d6) => d6.name === address.slice(at + 1));
     return `${device?.id ?? "?"}/${address.slice(0, at)}`;
   }
-  /** A result answers a task only from one of that task's addressees (revision 4, M3). */
+  /**
+   * A result answers a task only from one of that task's addressees (revision 4, M3). A fault of the
+   * machine's holds the result back until it passes (inboundFailed). With a damaged record it is
+   * delivered as unsolicited: it would be given up on after three attempts otherwise.
+   */
   async solicited(taskId, device, session) {
-    const task = (await this.sentTasks())[taskId];
+    const all = await this.sentTasks().catch((error64) => {
+      if (localFault(error64)) throw error64;
+      return {};
+    });
+    const task = all[taskId];
     return task !== void 0 && (task.any || task.addressees.includes(`${device}/${session}`));
   }
   /** A result came for a task this session sent: the board no longer shows the session as waiting for it. */
@@ -112595,6 +112608,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
         done();
       }
     }
+    let retried = false;
     const { frame, missing, answer: answering } = await this.serially(async () => {
       const strict = await this.refusesLegacy();
       let sealed = await this.seal(id3, routed, ids, text2, opts, strict);
@@ -112611,10 +112625,19 @@ var MeshSession = class _MeshSession extends EventEmitter {
       await this.save({ seq: sealed.frame.seq });
       if (opts.kind === "task") await this.recordSentTask(id3, routed);
       this.noteSentId(id3, routed);
-      return { frame: sealed.frame, missing: sealed.missing, answer: this.sendFrame(link3, sealed.frame, id3) };
+      return {
+        frame: sealed.frame,
+        missing: sealed.missing,
+        answer: this.sendFrame(link3, sealed.frame, id3, () => {
+          retried = true;
+        })
+      };
     });
     const answer = await answering;
-    if (opts.kind === "task") await this.taskSent(id3, answer.t === "error" ? [] : answer.results.filter((r6) => accepted(r6.status)).map((r6) => r6.to)).catch(ignore);
+    if (opts.kind === "task") {
+      const taken = answer.t === "error" ? [] : answer.results.filter((r6) => accepted(r6.status)).map((r6) => r6.to);
+      if (!retried || taken.length > 0) await this.taskSent(id3, taken).catch(ignore);
+    }
     if (answer.t === "error") throw relayRefusal("the relay refused the send", answer);
     return { id: id3, local, routed, frame, missing, sent: answer };
   }
@@ -112758,14 +112781,15 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /**
    * Puts a sealed frame on the wire and waits for `sent`. If the connection drops first, the
    * same frame goes again once reconnected: the relay accepts a repeat of an id from its own
-   * sender, and receivers drop the copy by id.
+   * sender, and receivers drop the copy by id. `retry` is called before it goes again.
    */
-  async sendFrame(link3, frame, id3) {
+  async sendFrame(link3, frame, id3, retry2) {
     const match2 = (f7) => f7.t === "sent" && f7.id === id3 || errorFor(id3)(f7);
     try {
       return await link3.request(frame, match2, this.answerMs);
     } catch (error64) {
       if (error64.code !== "closed") throw error64;
+      retry2();
       this.log(`wim: the connection dropped while sending ${id3}; sending again after reconnecting`);
       return (await this.ready(this.answerMs)).request(frame, match2, this.answerMs);
     }
@@ -144931,7 +144955,8 @@ function saidText(s3, now, room = Infinity) {
   if (s3.said === void 0) return "";
   const age = `(${s3.said.earlier === true ? "earlier, " : ""}${span2(now - s3.said.at)} ago)`;
   const chars2 = [...line(s3.said.text)];
-  const most = Math.max(SAID_LEAST, room - "Agent says ".length - age.length - 1);
+  const most = room - "Agent says ".length - age.length - 1;
+  if (most < SAID_LEAST) return room >= 10 ? "Agent says" : "";
   const quoted2 = (n4) => JSON.stringify(`${chars2.slice(0, n4).join("")}${n4 < chars2.length ? "\u2026" : ""}`);
   let n3 = chars2.length;
   while (n3 > 0 && [...quoted2(n3)].reduce((sum, c5) => sum + columns(c5), 0) > most) n3--;

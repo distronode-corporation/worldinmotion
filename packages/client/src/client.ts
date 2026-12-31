@@ -3618,9 +3618,14 @@ export class MeshSession extends EventEmitter {
   }
 
   /** Who may answer each task this session sent: `device/session` pairs, or anyone for `*`. */
+  /** The record of sent tasks. One that cannot be read is an error, never an empty one: a change would write over it. */
   private async sentTasks(): Promise<Record<string, SentTask>> {
-    const raw = (await readJson(this.files.sentTasksPath).catch(() => undefined)) as Record<string, SentTask> | undefined;
-    return typeof raw === "object" && raw !== null ? raw : {};
+    const raw = await readJson(this.files.sentTasksPath);
+    if (raw === undefined) return {};
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new Error(`Cannot read the record of sent tasks: ${this.files.sentTasksPath}`);
+    }
+    return raw as Record<string, SentTask>;
   }
 
   private async recordSentTask(id: string, to: string[]): Promise<void> {
@@ -3671,9 +3676,17 @@ export class MeshSession extends EventEmitter {
     return `${device?.id ?? "?"}/${address.slice(0, at)}`;
   }
 
-  /** A result answers a task only from one of that task's addressees (revision 4, M3). */
+  /**
+   * A result answers a task only from one of that task's addressees (revision 4, M3). A fault of the
+   * machine's holds the result back until it passes (inboundFailed). With a damaged record it is
+   * delivered as unsolicited: it would be given up on after three attempts otherwise.
+   */
   private async solicited(taskId: string, device: string, session: string): Promise<boolean> {
-    const task = (await this.sentTasks())[taskId];
+    const all = await this.sentTasks().catch((error: unknown) => {
+      if (localFault(error)) throw error;
+      return {} as Record<string, SentTask>;
+    });
+    const task = all[taskId];
     return task !== undefined && (task.any || task.addressees.includes(`${device}/${session}`));
   }
 
@@ -3893,6 +3906,7 @@ export class MeshSession extends EventEmitter {
     // From seal to wire, one send at a time: the seq is read when sealing and saved before the
     // frame goes out, so an overlapping send would reuse it or overtake it, and the receiver
     // would drop one as a replay.
+    let retried = false;
     const { frame, missing, answer: answering } = await this.serially(async () => {
       const strict = await this.refusesLegacy();
       let sealed = await this.seal(id, routed, ids, text, opts, strict);
@@ -3916,10 +3930,20 @@ export class MeshSession extends EventEmitter {
       if (opts.kind === "task") await this.recordSentTask(id, routed);
       // Before the frame goes out, so its receipts are known as this session's.
       this.noteSentId(id, routed);
-      return { frame: sealed.frame!, missing: sealed.missing, answer: this.sendFrame(link, sealed.frame!, id) };
+      return {
+        frame: sealed.frame!,
+        missing: sealed.missing,
+        answer: this.sendFrame(link, sealed.frame!, id, () => {
+          retried = true;
+        }),
+      };
     });
     const answer = await answering;
-    if (opts.kind === "task") await this.taskSent(id, answer.t === "error" ? [] : (answer as SentFrame).results.filter((r) => accepted(r.status)).map((r) => r.to)).catch(ignore);
+    if (opts.kind === "task") {
+      const taken = answer.t === "error" ? [] : (answer as SentFrame).results.filter((r) => accepted(r.status)).map((r) => r.to);
+      // A refused retry says nothing about the first try, which may have arrived: the record stays.
+      if (!retried || taken.length > 0) await this.taskSent(id, taken).catch(ignore);
+    }
     if (answer.t === "error") throw relayRefusal("the relay refused the send", answer);
     return { id, local, routed, frame, missing, sent: answer as SentFrame };
   }
@@ -4077,14 +4101,15 @@ export class MeshSession extends EventEmitter {
   /**
    * Puts a sealed frame on the wire and waits for `sent`. If the connection drops first, the
    * same frame goes again once reconnected: the relay accepts a repeat of an id from its own
-   * sender, and receivers drop the copy by id.
+   * sender, and receivers drop the copy by id. `retry` is called before it goes again.
    */
-  private async sendFrame(link: Link, frame: SendFrame, id: string): Promise<RelayFrame> {
+  private async sendFrame(link: Link, frame: SendFrame, id: string, retry: () => void): Promise<RelayFrame> {
     const match = (f: RelayFrame): boolean => (f.t === "sent" && f.id === id) || errorFor(id)(f);
     try {
       return await link.request(frame, match, this.answerMs);
     } catch (error) {
       if ((error as WireError).code !== "closed") throw error;
+      retry();
       this.log(`wim: the connection dropped while sending ${id}; sending again after reconnecting`);
       return (await this.ready(this.answerMs)).request(frame, match, this.answerMs);
     }

@@ -83,7 +83,7 @@ wim board off
 Agents of sessions you start after that get one more tool, `board`, and are asked to write one short
 line in plain words when their work changes ("Fixing the login test"). Without `--language` they write it in
 the language you use in that session. The board quotes the line and names it as
-the agent's (`Agent says "..."`), so it cannot pass for the board's own words, and cuts it to fit your terminal. It always shows
+the agent's (`Agent says "..."`), so it cannot pass for the board's own words, and cuts it to fit your terminal. In a very narrow one it leaves the line out. It always shows
 the line's age, and "earlier" when it
 is from an earlier turn. A line can also say that the agent needs you; that ends when you start its
 next turn. In Claude Code, a turn that has run 5 minutes with no new line is reminded once.

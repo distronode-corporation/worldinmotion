@@ -44,6 +44,8 @@ body line with a bracket.
 - **The first `wim peers` in a large mesh shows every session's folder and branch.** The relay sends them in
   parts when there are many, and a listing now waits for the last one, for a few seconds at most. A
   session that runs for weeks also no longer keeps what it knew of sessions that ended.
+- **A read error no longer makes a session forget the tasks it sent.** While the record of sent tasks
+  cannot be read, a new task is refused before it leaves, and the record stays as it is.
 - **A listing shows only the card a session sent itself.**
 - **A relay keeps a limited record of roster forks for each mesh.** It takes a fork report only for
   rosters that follow one it holds, keeps each pair once, and limits how often a session or device can
