@@ -10,6 +10,7 @@
 import { findSecrets, sanitizeForDisplay, type Card, type Peer, type WorkInfo } from "@worldinmotion/protocol";
 import { join } from "node:path";
 import { readJson, writeJson, type FsEnv } from "./fsx.ts";
+import { columns } from "./permits.ts";
 import type { SessionFiles } from "./session.ts";
 
 /** Written by the agent's hooks: the plugin (plugins/claude-code/hooks/work.ts), `wim hook`, `wim run`. */
@@ -344,19 +345,31 @@ export function stateText(s: Shown, now: number): string {
   return s.state === "no_news" ? `${label} for ${span(now - s.since!)}` : `${label}, ${span(now - s.since!)}`;
 }
 
-/** The agent's line with its age, safe to show; empty without one. */
-export function saidText(s: Shown, now: number): string {
+/** The fewest columns the agent's words get, however narrow the terminal. */
+const SAID_LEAST = 10;
+
+/**
+ * The agent's line, quoted and named as the agent's, so that none can pass for the board's own words,
+ * with its age; empty without one. With `room`, the quoted part is cut to fit that many columns.
+ */
+export function saidText(s: Shown, now: number, room = Infinity): string {
   if (s.said === undefined) return "";
-  return `${line(s.said.text)} (${s.said.earlier === true ? "earlier, " : ""}${span(now - s.said.at)} ago)`;
+  const age = `(${s.said.earlier === true ? "earlier, " : ""}${span(now - s.said.at)} ago)`;
+  const chars = [...line(s.said.text)];
+  const most = Math.max(SAID_LEAST, room - "Agent says ".length - age.length - 1);
+  const quoted = (n: number): string => JSON.stringify(`${chars.slice(0, n).join("")}${n < chars.length ? "…" : ""}`);
+  let n = chars.length;
+  while (n > 0 && [...quoted(n)].reduce((sum, c) => sum + columns(c), 0) > most) n--;
+  return `Agent says ${quoted(n)} ${age}`;
 }
 
 /**
  * The words column. What keeps a session from going on comes first where the person has to act on
  * it; then the agent's line, else the coarse activity.
  */
-export function wordsText(s: Shown, now: number): string {
+export function wordsText(s: Shown, now: number, room?: number): string {
   const why = whyText(s);
-  const said = saidText(s, now);
+  const said = saidText(s, now, room);
   if ((s.state === "needs_you" || s.state === "stopped" || s.why === "session") && why !== "") return why;
   if (said !== "") return said;
   if (why !== "") return why;

@@ -497,10 +497,18 @@ that turns them into what is shown, so every view says the same.
   result (`sent-tasks.json`, where the result's arrival is noted as `answered`); `needs_you` while the
   agent's line says so and the person has started no turn since; and `earlier` for a line older than
   the latest turn.
+- **The agent's words are marked as its own.** Every view writes `Agent says "..."`, with quotes in the line
+  escaped, so a line cannot pass for a reason the board worked out. `wim board` cuts the quoted part to the
+  terminal's width and keeps the age; `--json` has it whole.
+- **The record of sent tasks** has one writer at a time (`changeSentTasks`): a task goes out while
+  another's result comes in. A task the relay refused, or that no session took, leaves it.
+- **`wim events` reads only the sessions the relay lists**, since a directory is kept for every session
+  this computer ever had, and after everything else in a pass. A UI says with `board-look` whether the
+  person sees the board; while none does, the files are read every 5 seconds instead of at each pass.
 - **No guess.** An agent with a turn-end hook only (Antigravity), or one whose turn-start entry is not
   installed, is `unknown` after a turn end too: nothing would say that the next turn began.
 - **Asking for the line** is one setting of the person's, `board.json` in the state directory
-  (`{ v: 1, lines, language?, share?, slots? }`, locked writes; `wim board on` and `off`, refused in an agent's shell). `wim mcp` reads it
+  (`{ v: 1, lines, language?, slots? }`, locked writes; `wim board on` and `off`, refused in an agent's shell). `wim mcp` reads it
   once, as it starts, and offers `board` only then. A file it cannot read counts as off. The
   reminder after 5 minutes of a turn is a fixed text the plugin adds to a tool's result (`tool.call`
   `context`): it reaches the model inside that turn or not at all, and can start none.
@@ -510,9 +518,10 @@ that turns them into what is shown, so every view says the same.
   limit ended it; both are in 2.1.321. `tool.run`, which says that an approved call begins, is not:
   so a prompt about a helper agent's call shows as open until that call ends.
 
-**Other devices.** `board.json` also holds `share` (`wim board share on|off`, the person's, asked first) and
-`slots` by device id. A session reads `share` before each card (`SessionOptions.sharesWork`): with it on,
-and `share_cards` not `false`, `cardWork` puts the line in the card's `title` and the state in `work` (SPEC section 17),
+**Other devices.** Sharing is a decision for one mesh, since the question names that mesh's devices: it is in
+`board-share.json` in the mesh's directory (`{ v: 1, share }`; `wim board share on|off`, the person's, asked first).
+`board.json` holds `slots` by device id. A session reads its mesh's file before each card
+(`SessionOptions.sharesWork`), then `mesh.json` again: with sharing on and `share_cards` not `false`, `cardWork` puts the line in the card's `title` and the state in `work` (SPEC section 17),
 and the card gets boxes for this device and those whose policy is `deliver` alone. `deliver-relayed` is not among
 them: such a device passes on text from bots and CI, and the requirement names `deliver`.
 A card is compared without its last sign of life and activity; those alone send it again every 5 minutes of a
@@ -522,8 +531,9 @@ card. A line's `earlier` is known to a reader only while a turn runs, since the 
 when the latest turn began.
 
 `wim board` opens a session for that only when the mesh has another device, waits at most 5 seconds for the
-relay, and ends the session for good afterwards. An agent that runs it sees the cards of trusted
-devices only, as with the `peers` tool.
+relay, and ends the session for good afterwards. With `--watch` it asks again once a minute if that failed, and
+leaves the other devices' rows out while the connection is down, since they are of the past. An agent that
+runs it, or `wim events`, sees the cards of trusted devices only, as with the `peers` tool.
 
 ## What peers see of a session
 

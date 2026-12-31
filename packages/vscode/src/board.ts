@@ -79,8 +79,9 @@ export function stateText(w: Work, now: number): string {
   return w.state === "no_news" ? `${label} for ${span(now - w.since)}` : `${label}, ${span(now - w.since)}`;
 }
 
+/** The agent's line, quoted and named as the agent's, with its age. */
 export function saidText(w: Work, now: number): string {
-  return w.said === undefined ? "" : `${oneLine(w.said.text, 250)} (${w.said.earlier === true ? "earlier, " : ""}${span(now - w.said.at)} ago)`;
+  return w.said === undefined ? "" : `Agent says ${JSON.stringify(oneLine(w.said.text, 250))} (${w.said.earlier === true ? "earlier, " : ""}${span(now - w.said.at)} ago)`;
 }
 
 export function wordsText(w: Work, now: number): string {
@@ -124,7 +125,7 @@ export function boardDetails(s: BoardSession, now: number): (string | undefined)
   return [
     oneLine(s.address, 250),
     [stateText(w, now), whyText(w)].filter((x) => x !== "").join(", "),
-    said === "" ? undefined : `Says: ${said}`,
+    said === "" ? undefined : said,
     s.card?.cwd === undefined ? undefined : `Folder: ${oneLine(s.card.cwd, 600)}`,
     s.card?.branch === undefined ? undefined : `Branch: ${oneLine(s.card.branch, 300)}`,
     w.since === undefined ? undefined : `Since: ${stamp(w.since)}`,

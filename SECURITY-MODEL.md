@@ -971,7 +971,7 @@ message ordering. Peer rows carry each session's sid, which is not a secret, so 
 matched to rows; a relay could still attach a card's labels to the wrong row of the same device.
 
 **Sharing what a session does** (`wim board share on`, off by default; SPEC section 17, Work and Sharing). The
-card of each session on that device then also holds its state, a coarse activity, times and the line its
+card of each session of that mesh on that device then also holds its state, a coarse activity, times and the line its
 agent wrote, and has boxes only for the device itself and those whose inbound policy is `deliver`. So:
 
 - Other members of the mesh learn less than before: no folder, branch or line of these sessions. A
@@ -984,14 +984,16 @@ agent wrote, and has boxes only for the device itself and those whose inbound po
   no message, approval or wake depends on them. A device that lies about its sessions can hide that one waits,
   or claim that one does.
 - An agent sees them only for devices the person trusts, in every listing and also when it runs
-  `wim board` itself, so a held device cannot reach an agent through its card.
+  `wim board` or `wim events` itself, so a held device cannot reach an agent through its card.
 - The line passes the check for secrets when the agent writes it, and again before each card is sealed, with no
   override. It is a filter of known patterns: it does not recognise a customer's name or other private detail,
   and the text the person confirms says so.
 - The relay can show an older card again. The times in it are part of what is sealed, so it looks old. A card
   that cannot be opened drops the labels of an older one only after its signature verified.
+- Sharing is on for one mesh, the one whose devices the person was shown, and is saved in that mesh's
+  directory. The sessions of another mesh share nothing until the person says so there.
 - Turning sharing on or off, and the slots, are the person's commands, refused in an agent's shell. Any program
-  that runs as the person can write `board.json` (section 5.8): it could turn sharing on, for the devices the person
+  that runs as the person can write `board-share.json` (section 5.8): it could turn sharing on, for the devices the person
   already trusts and no other.
 
 **The board on one computer** (`wim board`, `work.json` and `said.json` in a session's directory) sends nothing. The files

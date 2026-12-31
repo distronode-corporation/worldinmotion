@@ -7,8 +7,8 @@ its window or ask it. `wim board` prints it in any terminal, also over SSH:
 SESSIONS  2 need you
 ! api@desktop    Waiting for you, 6 min  asks to run a command
 ! tests@desktop  Stopped, 9 min          usage limit reached
-  web@desktop    Working                 Fixing the login test (3 min ago)
-  docs@desktop   Idle, 25 min            Wrote the upgrade guide (25 min ago)
+  web@desktop    Working                 Agent says "Fixing the login test" (3 min ago)
+  docs@desktop   Idle, 25 min            Agent says "Wrote the upgrade guide" (25 min ago)
 
 This computer only: no other device is in the mesh.
 ```
@@ -87,15 +87,17 @@ device:
 ```
 SESSIONS  2 need you
 laptop  2 of 2 busy
-  web@laptop      Working                 Fixing the login test (3 min ago)
-  docs@laptop     Working                 Writing the upgrade guide (1 min ago)
+  web@laptop      Working                 Agent says "Fixing the login test" (3 min ago)
+  docs@laptop     Working                 Agent says "Writing the upgrade guide" (1 min ago)
 desktop  1 of 4 busy
 ! api@desktop     Waiting for you, 6 min  asks to run a command
-! tests@desktop   No news for 14 min      Running the slow tests (31 min ago)
+! tests@desktop   No news for 14 min      Agent says "Running the slow tests" (31 min ago)
 server
-  build@server    Offline, 2 h            Building the installer (2 h ago)
+  build@server    Offline, 2 h            Agent says "Building the installer" (2 h ago)
 ```
 
+- **One mesh at a time.** Sharing is on for the mesh whose devices the question named, and for no other. A
+  device in two meshes has a setting for each: `wim board share on --mesh <id>`.
 - **Who sees it.** Only devices you trust from there with the policy `deliver` (`wim devices trust`). A
   device trusted with `--relayed` is not among them. The other devices of the mesh see less than
   before: not even the folder and branch.
@@ -105,6 +107,8 @@ server
   Everything else works.
 - **Not shared.** A session that shares nothing with this device is listed with its presence and "not shared".
 - **If `share_cards` is `false`** in `mesh.json`, sharing stays off, and the command says so.
+- **Without the relay** the board shows this computer only, and says why. With `--watch` it tries again once a
+  minute, and shows your other devices again when the connection is back.
 - **Slots.** `wim board slots desktop 4` makes the heading count of 4 instead of the sessions that run; `0` goes
   back. It limits nothing, and only the device where you set it knows it.
 
@@ -125,7 +129,9 @@ wim board off
 
 Agents of sessions you start after that get one more tool, `board`, and are asked to write one short
 line in plain words when their work changes ("Fixing the login test"). Without `--language` they write it in
-the language you use in that session. The board always shows the line's age, and "earlier" when it
+the language you use in that session. The board quotes the line and names it as
+the agent's (`Agent says "..."`), so it cannot pass for the board's own words, and cuts it to fit your terminal. It always shows
+the line's age, and "earlier" when it
 is from an earlier turn. A line can also say that the agent needs you; that ends when you start its
 next turn. In Claude Code, a turn that has run 5 minutes with no new line is reminded once.
 

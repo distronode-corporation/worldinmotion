@@ -26,7 +26,7 @@ import { resolveInvite, type BoxFetcher } from "./shortcode.ts";
 import { ASSIGNMENT_WHERE, decideHeld, listAllHeld, needsItsSession, resumeEverywhere, type HeldRow } from "./offline.ts";
 import { allRules, checkRule, honouredRules, isCiRuleId, loadCiRules, readCiRulesFile, ruleLine, type CiRule } from "./cirules.ts";
 import { addRule, allowBase, allowLines, countedRules, keptLine, publicIds, recipient, relayTakesPatterns, removeRule, roomFor, ruleOf, rulesNow, type SignedChange } from "./cicli.ts";
-import { localWork, type BoardSettings } from "./board.ts";
+import { localWork, sharesWork, type BoardSettings } from "./board.ts";
 import type { Shown } from "./work.ts";
 import type { Verdict } from "./held.ts";
 import { CI_NEEDS_SIGNER, CODE_RE, decisionCode, decisionFor, decisionsFor, NEEDS_SIGNER, type CiChangeRequest, type DecideRequest, type Decision, type DecisionVerdict, type SignedRules } from "./decisions.ts";
@@ -89,6 +89,8 @@ export type EventsDeps = {
   fetch: typeof fetch;
 };
 
+/** How often this computer's sessions are read for the board while no UI says that the person looks at it. */
+export const LOOK_AWAY_MS = 5000;
 /** At most this many `ci-preview` answers are remembered for a `ci-allow`, the newest kept. */
 export const CI_PREVIEWS_MAX = 16;
 /** How long a `ci-preview` answer may be allowed after it was given: a dialog left open longer is shown again. */
@@ -148,6 +150,8 @@ const Args = {
   "mesh-turn": z.object({ session: z.string().min(1).max(200) }),
   // And takes that mark back when the turn could not be started.
   "mesh-turn-release": z.object({ token: z.string().min(1).max(64) }),
+  // Whether the person looks at the board now: what this computer's sessions do is read less often while no one does.
+  "board-look": z.object({ looking: z.boolean() }),
 } as const;
 
 type Op = keyof typeof Args;
@@ -240,8 +244,13 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         return { name: dev.name, id: dev.id, role: dev.role, policy: policyLevel(s.config, dev.id), self: dev.id === myDevice, ...(by === undefined ? {} : { added_by: by.name, added_by_id: by.id }) };
       });
   }
+  /** An agent that runs this sees the cards of trusted devices only, as in its own peer list. */
+  const forPane = d.agent === undefined;
+  const known = (): PeerRow[] => s.knownPeers({ forPane });
   /** What the agent sessions of this computer do (board.ts), by session id, as the last pass read it. */
   let works = new Map<string, Shown>();
+  let worksAt = -Infinity;
+  let looking = false;
   /**
    * A row's `work`: from its files for a session of this computer, from its card for one of another
    * device (`PeerRow.work`). The relay's `offline` goes before the files, and the last sign of life is
@@ -261,18 +270,29 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   };
   let boardSaid = "";
   /** The settings a UI shows with the board: whether this device shares, and the slots by device name. */
-  async function boardPass(set: BoardSettings): Promise<void> {
+  async function boardPass(): Promise<void> {
+    if (d.board === undefined) return;
+    const set = await d.board();
     const off = (await d.mesh.loadConfig()).share_cards === false;
     const slots = Object.fromEntries(s.roster.devices.flatMap((x) => (set.slots[x.id] === undefined ? [] : [[x.name, set.slots[x.id]!]])));
-    const row = { share: set.share && !off, ...(off ? { off: "share_cards" } : {}), slots };
+    const row = { share: !off && (await sharesWork(d.mesh)), ...(off ? { off: "share_cards" } : {}), slots };
     if (boardSaid !== JSON.stringify(row)) emit("board", row);
     boardSaid = JSON.stringify(row);
   }
   /** Reads them again; a change comes as a `peer` event once a snapshot went out. */
   async function workPass(): Promise<void> {
-    works = await localWork(d.mesh, d.device.name, d.env, d.now());
-    if (d.board !== undefined) await boardPass(await d.board());
-    if (synced) peers = diff("peer", shownRows(s.knownPeers()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
+    if (!looking && Math.abs(d.now() - worksAt) < LOOK_AWAY_MS) return;
+    await readWorks();
+    // The hide-list is read after the files, as in the snapshot: a session forgotten meanwhile gets no row.
+    await forgottenPass();
+    if (synced) peers = diff("peer", shownRows(known()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
+    await boardPass();
+  }
+  async function readWorks(): Promise<void> {
+    worksAt = d.now();
+    // Those the relay lists: a directory is kept for every session this computer ever had.
+    const sids = known().flatMap((p) => (p.address.endsWith(`@${d.device.name}`) && p.sid !== undefined ? [p.sid] : []));
+    works = await localWork(d.mesh, sids, d.device.name, d.env, d.now());
   }
   const sessionRow = (p: PeerRow): Row => ({
     address: p.address,
@@ -515,6 +535,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         pauseStarts.set(pauseKey(row), holdStart(h.row));
       }
     }
+    await readWorks();
     // The hide-list is read last, and the rows filtered with it in the same turn as the emit, so a
     // forget another process made meanwhile is never published with rows from before it.
     forgotten = await hideList.read();
@@ -527,7 +548,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
 
   /** The relay's peer rows: fresh while connected, else what this session last knew (never waiting for the relay). */
   async function peerRows(): Promise<PeerRow[]> {
-    return s.link?.isOpen === true ? s.listPeers({ forPane: true }).catch(() => s.knownPeers()) : s.knownPeers();
+    return s.link?.isOpen === true ? s.listPeers({ forPane }).catch(known) : known();
   }
 
   /**
@@ -541,11 +562,11 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     forgotten = next;
     forgottenJson = text;
     emit("forgotten", { entries: next });
-    if (synced) peers = diff("peer", shownRows(s.knownPeers()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
+    if (synced) peers = diff("peer", shownRows(known()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
     else {
       // Between connections no row is added (the snapshot after `open` brings them), but a row the
       // UI holds that is now hidden still leaves at once.
-      for (const p of s.knownPeers()) {
+      for (const p of known()) {
         if (!peers.has(p.address) || !isForgotten(p, next)) continue;
         peers.delete(p.address);
         emit("peer", { address: p.address, removed: true });
@@ -558,7 +579,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
    * process's own clock says it, connected or not: a row the UI holds never stays on standby.
    */
   function overduePass(): void {
-    for (const p of shownRows(s.knownPeers())) {
+    for (const p of shownRows(known())) {
       const was = peers.get(p.address);
       if (was === undefined || p.checkIn !== undefined || (JSON.parse(was) as Row)["check_in"] === undefined) continue;
       const row = sessionRow(p);
@@ -687,7 +708,6 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     // waits for the histories, which a directory that cannot be read would stop.
     await forgottenPass();
     overduePass();
-    await workPass();
     await follow(false);
     await heldPass();
     await joinsPass();
@@ -909,6 +929,10 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         if (turnMarks.size > TURN_MARKS_MAX) turnMarks.delete(turnMarks.keys().next().value!);
         return { session, token };
       }
+      case "board-look": {
+        looking = (a as z.infer<(typeof Args)["board-look"]>).looking;
+        return {};
+      }
       case "mesh-turn-release": {
         // Only a mark this process made and that still stands: never a turn that started since, nor
         // another writer's mark. Used once.
@@ -980,7 +1004,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   s.on("peers", () => {
     // Rows that arrive with `ready` belong to the snapshot that follows `open`, not to changes.
     if (!synced) return;
-    peers = diff("peer", shownRows(s.knownPeers()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
+    peers = diff("peer", shownRows(known()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
   });
   s.on("receipt", (f: { id: string; to: string; status: string }) => emit("receipt", { id: f.id, to: f.to, status: f.status }));
   // The relay's notice of queued items that expired unread: metadata only, never text.
@@ -995,7 +1019,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   forgotten = await hideList.read();
   forgottenJson = JSON.stringify(forgotten);
   held = await heldNow();
-  await workPass();
+  await boardPass();
   joins = remember(await joinsNow(), joinKey);
   // Devices are part of the first snapshot, not changes before it: the baseline carries who added
   // each, so the first poll does not report every device as changed.
@@ -1006,8 +1030,12 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   const tick = setInterval(() => {
     if (busy) return;
     busy = true;
+    const failed = (): undefined => undefined;
     void poll()
-      .catch(() => undefined)
+      .catch(failed)
+      // Last and apart: neither a slow disk nor a failure here holds up messages, joins and histories.
+      .then(workPass)
+      .catch(failed)
       .finally(() => (busy = false));
   }, d.pollMs ?? 500);
   const leaseTick = setInterval(() => void leasePass().catch(() => undefined), d.leasePollMs ?? 5000);

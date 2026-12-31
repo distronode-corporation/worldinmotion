@@ -435,6 +435,19 @@ describe("activate", () => {
     expect(fake.state.terminals[1]!.options.shellArgs).toEqual([FIXTURE, "board", "share", "off"]);
   });
 
+  it("tells the client whether the view with the board shows, and goes on with a client that does not know the question", async () => {
+    fake.state.hiddenViews.add("worldinmotion.mesh");
+    const { api } = start();
+    await waitFor(() => expect(api!.store.hello).toBeDefined());
+    const looks = () => requests().filter((r) => r.op === "board-look").map((r) => r.args);
+    await waitFor(() => expect(looks()).toEqual([{ looking: false }]));
+    const view = fake.state.treeViews.get("worldinmotion.mesh")!;
+    view.setVisible(true);
+    view.setVisible(false);
+    await waitFor(() => expect(looks()).toEqual([{ looking: false }, { looking: true }, { looking: false }]));
+    expect(api!.store.connection.state).toBe("open");
+  });
+
   it("lists the CI rules, removes and allows through the client's own preview, and asks each sender in turn for everything held", async () => {
     // With the keys in the signer: the fake's one rule is one it has not approved.
     vi.stubEnv("WIM_FAKE_KEYS", "signer");

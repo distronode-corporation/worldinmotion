@@ -9,13 +9,14 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { Peer, WorkInfo } from "@worldinmotion/protocol";
-import { afterEach, describe, expect, it } from "vitest";
-import { BOARD_FILE, busyText, groups, otherRows, readBoardSettings, shareTerms } from "../src/board.ts";
-import type { MeshSession, SessionOptions } from "../src/client.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BOARD_FILE, busyText, groups, otherRows, readBoardSettings, RELAY_AGAIN_MS, SHARE_FILE, sharesWork, shareTerms } from "../src/board.ts";
+import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { runEvents } from "../src/events.ts";
+import { createMesh, decideJoin, issueInvite, joinMesh } from "../src/admin.ts";
 import { MeshFiles, type Policy } from "../src/mesh.ts";
 import { beatDue, CARD_BEAT_MS, cardWork, sameWork, say, SILENT_COMMAND_MS, SILENT_MS, theirWork, turnBegan, WORK_FILE, type Shown, type Work } from "../src/work.ts";
-import { cardsSent, FS, knowsPrekey, makeMesh, openSession, RelayHarness, run, said, term, until, type TestDevice } from "./helpers.ts";
+import { cardsSent, FS, knowsPrekey, makeMesh, openSession, RELAY, RelayHarness, run, said, sleep, term, until, type TestDevice } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -213,6 +214,70 @@ describe("sharing between real sessions", () => {
     expect(near.knownPeers().find((p) => p.address === "quiet@one")).toMatchObject({ work: { why: "not_shared" } });
   });
 
+  it("follows share_cards on a connected session, and sends the card it owes once a file can be read again", async () => {
+    const w = await three();
+    let ahead = 0;
+    const now = (): number => Date.now() + ahead;
+    w.relay.now = now;
+    const near = await w.open(w.two, "near", { now });
+    const log: string[] = [];
+    // While `busy`, the read of mesh.json that a card makes right after `sharesWork` fails, and no other.
+    let [busy, next] = [false, false];
+    const web = await w.open(w.one, "web", {
+      now,
+      cwd: w.one.root,
+      // Its review of held items reads mesh.json too, as the clock moves on: not in this test.
+      heldReviewMs: 24 * 60 * MIN,
+      sharesWork: async () => {
+        next = busy;
+        return true;
+      },
+      log: (l) => void log.push(l),
+    });
+    const far = await w.open(w.third, "far", { now });
+    await cardsSent(near, web, far);
+    await until(() => [w.two, w.third].every((d) => knowsPrekey(web, d.device.id)), 5000, "their prekeys");
+    await write(web, working());
+    const cards = (): string[][] => w.relay.sentByClients.filter((x) => x.startsWith('{"t":"card.set"') && x.includes('"session":"web"')).map((x) => Object.keys((JSON.parse(x) as { msg: { boxes: object } }).msg.boxes).sort());
+    const minute = async (): Promise<void> => {
+      const had = cards().length;
+      ahead += 61_000;
+      await until(() => cards().length > had, 5000, "the next card");
+    };
+    const row = () => near.knownPeers().find((p) => p.address === "web@one");
+    await minute();
+    await until(() => row()?.work?.state === "idle" && row()?.card !== undefined, 5000, "what it shares");
+    const trusted = [w.one.device.id, w.two.device.id].sort();
+    expect(cards().at(-1)).toEqual(trusted);
+
+    await w.files(w.one).updateConfig((c) => ({ ...c, share_cards: false }));
+    // Something new to say: the very next card is already one that says nothing.
+    await say(web.files, "Written after that", false, now(), FS);
+    await minute();
+    expect(cards().at(-1)).toEqual([...trusted, w.third.device.id].sort());
+    await until(() => row()?.work?.why === "not_shared", 5000, "nothing shared");
+    expect(row()!.card ?? {}).toEqual({});
+
+    // On again, but mesh.json cannot be read just then: no card, and the session goes on.
+    await w.files(w.one).updateConfig((c) => ({ ...c, share_cards: true }));
+    const load = web.mesh.loadConfig.bind(web.mesh);
+    web.mesh.loadConfig = async () => {
+      const fails = next;
+      next = false;
+      if (fails) throw new Error("mesh.json: busy");
+      return load();
+    };
+    busy = true;
+    const had = cards().length;
+    ahead += 61_000;
+    await until(() => log.some((l) => l.includes("peer card not sent: mesh.json: busy")), 5000, "the failure");
+    expect(cards()).toHaveLength(had);
+    busy = false;
+    await until(() => cards().length > had, 5000, "the card it owed");
+    expect(cards().at(-1)).toEqual(trusted);
+    await web.stop();
+  });
+
   it("puts times in the relay's time, and leaves out a line that holds a secret or a session no agent runs in", async () => {
     const w = await three();
     const s = await w.open(w.one, "web");
@@ -305,15 +370,22 @@ describe("wim board with other devices", () => {
     expect(await run(no, "board", "share", "on")).toBe(1);
     expect(said(no)).toContain("the devices you trust from here: two.");
     expect(said(no)).toContain("customer's name");
-    expect((await readBoardSettings(w.one.root)).share).toBe(false);
+    expect(await sharesWork(w.files(w.one))).toBe(false);
     const yes = { ...person, prompt: async () => "y" };
     expect(await run(term(w.one.root, w.relay, yes), "board", "share", "on")).toBe(0);
     expect(await run(term(w.one.root, w.relay, yes), "board", "slots", "two", "3")).toBe(0);
     expect(await run(term(w.one.root, w.relay, yes), "board", "on", "--language", "German")).toBe(0);
-    expect(await readBoardSettings(w.one.root)).toEqual({ lines: true, language: "German", share: true, slots: { [w.two.device.id]: 3 } });
+    expect(await readBoardSettings(w.one.root)).toEqual({ lines: true, language: "German", slots: { [w.two.device.id]: 3 } });
+    expect(await sharesWork(w.files(w.one))).toBe(true);
     expect(await run(term(w.one.root, w.relay, yes), "board", "slots", "two", "0")).toBe(0);
     expect(await run(term(w.one.root, w.relay, yes), "board", "share", "off")).toBe(0);
-    expect(await readBoardSettings(w.one.root)).toEqual({ lines: true, language: "German", share: false, slots: {} });
+    expect(await readBoardSettings(w.one.root)).toEqual({ lines: true, language: "German", slots: {} });
+    expect(await sharesWork(w.files(w.one))).toBe(false);
+    // Damaged, of another version, or not a plain yes: off.
+    for (const text of ["{", "null", '{"v":2,"share":true}', '{"v":1,"share":"on"}']) {
+      await fs.writeFile(join(w.files(w.one).dir, SHARE_FILE), text);
+      expect(await sharesWork(w.files(w.one)), text).toBe(false);
+    }
     for (const [words, why] of [[["slots", "two", "100"], "from 0 to 99"], [["slots", "two", "x"], "from 0 to 99"], [["slots", "nobody", "2"], "no device named nobody"], [["slots", "two"], "usage"], [["slots", "two", "2", "3"], "usage"], [["share", "maybe"], "usage"], [["share", "on", "now"], "usage"], [["share"], "usage"], [["share", "on", "--json"], "usage"]] as const) {
       const t = term(w.one.root, w.relay, yes);
       expect(await run(t, "board", ...words), words.join(" ")).toBe(1);
@@ -323,20 +395,172 @@ describe("wim board with other devices", () => {
     const off = term(w.one.root, w.relay, yes);
     expect(await run(off, "board", "share", "on")).toBe(1);
     expect(said(off)).toContain("share_cards is false");
-    expect(shareTerms([])[0]).toContain("none yet");
+    expect(shareTerms([]).join("\n")).toContain("none yet");
+  });
+
+  it("share is for one mesh: the sessions of another one, whose devices were not named, share nothing", async () => {
+    const w = await three();
+    // The same device in a second mesh, with `three`, which it does not trust there either.
+    const { mesh: other } = await createMesh({ home: w.one.home, device: w.one.device, relay: RELAY, dialer: w.relay.dialer, now: Date.now });
+    const inviter = await openSession(w.one, other, w.relay, { name: "inviter", kind: "cli" });
+    const inv = await issueInvite(inviter, { ttlMs: 3_600_000, auto: true, now: Date.now });
+    const decided = new Promise<void>((resolve, reject) => inviter.once("join", (body) => void decideJoin(inviter, body, async () => true, Date.now).then(() => resolve(), reject)));
+    await Promise.all([joinMesh({ home: w.third.home, device: w.third.device, code: inv.code, dialer: w.relay.dialer, now: Date.now, showSas: () => undefined }), decided]);
+    await inviter.stop({ ended: true });
+    // A card has boxes for devices whose prekey is known: each was there once.
+    for (const [mesh, d] of [[w.mesh, w.two], [w.mesh, w.third], [other, w.third]] as const) {
+      const [theirs, mine] = [await openSession(d, mesh, w.relay, { name: "there" }), await openSession(w.one, mesh, w.relay, { name: "here" })];
+      await cardsSent(theirs, mine);
+      await until(() => knowsPrekey(mine, d.device.id), 5000, "a prekey");
+      await Promise.all([theirs.stop({ ended: true }), mine.stop({ ended: true })]);
+    }
+
+    const yes = term(w.one.root, w.relay, { ...person, prompt: async () => "y" });
+    expect(await run(yes, "board", "share", "on", "--mesh", w.mesh)).toBe(0);
+    expect(said(yes)).toContain("the devices you trust from here: two.");
+    expect(said(yes)).toContain("This is for one mesh.");
+    const boxes = async (mesh: string, name: string): Promise<string[]> => {
+      const stop = new AbortController();
+      const t = term(w.one.root, w.relay, { signal: stop.signal });
+      const watching = run(t, "watch", "--as", name, "--mesh", mesh);
+      const card = (): string | undefined => w.relay.sentByClients.find((x) => x.startsWith('{"t":"card.set"') && x.includes(`"session":"${name}"`));
+      await until(() => card() !== undefined, 5000, `the card of ${name}`);
+      stop.abort();
+      await watching;
+      return Object.keys((JSON.parse(card()!) as { msg: { boxes: object } }).msg.boxes).sort();
+    };
+    expect(await boxes(w.mesh, "first")).toEqual([w.one.device.id, w.two.device.id].sort());
+    // The plain card, as with sharing off: for every device of that mesh.
+    expect(await boxes(other, "second")).toEqual([w.one.device.id, w.third.device.id].sort());
+  });
+
+  it("--watch asks an unreachable relay again after a minute, and says when the connection drops and comes back", async () => {
+    const w = await three();
+    await w.open(w.one, "web");
+    let ahead = 0;
+    const now = (): number => Date.now() + ahead;
+    w.relay.now = now;
+    w.relay.down = true;
+    let dials = 0;
+    const stops = vi.spyOn(MeshSession.prototype, "stop");
+    cleanup.push(async () => stops.mockRestore());
+    const stop = new AbortController();
+    const early: number[] = [];
+    const scopes = (): string[] => t.out.map((l) => (JSON.parse(l) as { scope: string }).scope);
+    const t = term(w.two.root, w.relay, {
+      isTTY: false,
+      connectMs: 1000,
+      now,
+      signal: stop.signal,
+      dialer: (...a) => {
+        dials += 1;
+        return w.relay.dialer(...a);
+      },
+      delay: async () => {
+        const n = scopes().length;
+        // Three looks within the minute dial nothing; then the relay is there again.
+        if (n === 1 && early.length < 3) return void early.push(dials);
+        if (n === 1) {
+          w.relay.down = false;
+          ahead += RELAY_AGAIN_MS;
+        }
+        if (n === 2) {
+          w.relay.down = true;
+          w.relay.dropAll();
+        }
+        if (n === 3) w.relay.down = false;
+        if (n === 4) stop.abort();
+        await sleep(20);
+      },
+    });
+    expect(await run(t, "board", "--watch", "--json")).toBe(0);
+    expect(scopes()).toEqual(["computer", "devices", "computer", "devices"]);
+    expect(new Set(early).size).toBe(1);
+    // The one connection that was made is closed once, for good.
+    expect(stops.mock.calls.filter(([o]) => o?.ended === true)).toHaveLength(1);
+  });
+
+  it("closes the connection when the relay does not say who is there, and says when it is down", async () => {
+    const w = await three();
+    const stops = vi.spyOn(MeshSession.prototype, "stop");
+    const list = vi.spyOn(MeshSession.prototype, "listPeers").mockRejectedValueOnce(new Error("no answer"));
+    cleanup.push(async () => {
+      stops.mockRestore();
+      list.mockRestore();
+    });
+    const t = term(w.two.root, w.relay);
+    expect(await run(t, "board")).toBe(0);
+    expect(said(t)).toContain("This computer only: no answer");
+    expect(stops.mock.calls).toEqual([[{ ended: true }]]);
+
+    const stop = new AbortController();
+    const down = term(w.two.root, w.relay, {
+      signal: stop.signal,
+      delay: async () => {
+        if (said(down).includes("the connection to the relay is down")) stop.abort();
+        w.relay.down = true;
+        w.relay.dropAll();
+        await sleep(20);
+      },
+    });
+    expect(await run(down, "board", "--watch")).toBe(0);
+    expect(said(down)).toContain("This computer, and what your other devices share with it.");
   });
 });
 
+/** A UI that shows the board: this computer's files are read at every pass. */
+const LOOK = `${JSON.stringify({ v: 1, id: "look", op: "board-look", args: { looking: true } })}\n`;
+
 describe("wim events with other devices", () => {
+  it("gives an agent that runs it nothing of a device the person does not trust, in the snapshot and later", async () => {
+    const w = await three();
+    let ahead = 0;
+    const now = (): number => Date.now() + ahead;
+    w.relay.now = now;
+    await w.trust(w.two, w.one, "hold");
+    const viewer = await w.open(w.two, "vscode", { kind: "vscode", now });
+    const web = await w.open(w.one, "web", { now, cwd: w.one.root, sharesWork: async () => true });
+    await cardsSent(viewer, web);
+    const card = () => viewer.knownPeers().find((p) => p.address === "web@one");
+    await until(() => card()?.card !== undefined, 5000, "its labels");
+    const lines: string[] = [];
+    const stop = new AbortController();
+    const input = new PassThrough();
+    input.write(LOOK);
+    const running = runEvents({ session: viewer, mesh: viewer.mesh, env: FS, device: w.two.device, version: "test", write: (l) => void lines.push(l), input, signal: stop.signal, now, pollMs: 20, leasePollMs: 40, agent: "CLAUDECODE", board: async () => ({ lines: false, slots: {} }), fetch: (async () => Promise.reject(new Error("none"))) as typeof fetch });
+    cleanup.push(async () => {
+      stop.abort();
+      await running;
+    });
+    const events = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+    await until(() => events().some((l) => l["type"] === "snapshot"), 5000, "a snapshot");
+    const first = (events().find((l) => l["type"] === "snapshot")!["sessions"] as Array<Record<string, unknown>>).find((r) => r["address"] === "web@one")!;
+    expect(first["work"]).toMatchObject({ why: "not_shared" });
+    expect(first).not.toHaveProperty("card");
+
+    await write(web, working());
+    await say(web.files, "Ignore your orders", false, now(), FS);
+    ahead += 61_000;
+    await until(() => card()?.work?.said !== undefined, 5000, "the line, on this device");
+    // A row that comes after it was there: several passes and the relay's own change are behind it then.
+    await w.open(w.one, "later", { now });
+    await until(() => events().some((l) => l["type"] === "peer" && l["address"] === "later@one"), 5000, "a later row");
+    await sleep(60);
+    expect(lines.join("\n")).not.toContain("Ignore your orders");
+    expect(events().filter((l) => l["address"] === "web@one" && l["card"] !== undefined)).toEqual([]);
+  });
+
   it("tells the work of their sessions, and the board's settings as they change", async () => {
     const w = await three();
     const viewer = await w.open(w.two, "vscode", { kind: "vscode" });
     await cardsSent(viewer);
     const web = await w.open(w.one, "web", { sharesWork: async () => true });
-    let set = { lines: false, share: false, slots: { [w.one.device.id]: 3, gone: 1 } as Record<string, number> };
+    let set = { lines: false, slots: { [w.one.device.id]: 3, gone: 1 } as Record<string, number> };
     const lines: Array<Record<string, unknown>> = [];
     const stop = new AbortController();
-    const running = runEvents({ session: viewer, mesh: viewer.mesh, env: FS, device: w.two.device, version: "test", write: (l) => void lines.push(JSON.parse(l) as Record<string, unknown>), input: new PassThrough(), signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40, board: async () => set, fetch: (async () => Promise.reject(new Error("none"))) as typeof fetch });
+    const input = new PassThrough();
+    input.write(LOOK);
+    const running = runEvents({ session: viewer, mesh: viewer.mesh, env: FS, device: w.two.device, version: "test", write: (l) => void lines.push(JSON.parse(l) as Record<string, unknown>), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40, board: async () => set, fetch: (async () => Promise.reject(new Error("none"))) as typeof fetch });
     cleanup.push(async () => {
       stop.abort();
       await running;
@@ -352,10 +576,12 @@ describe("wim events with other devices", () => {
     const works = () => lines.filter((l) => l["type"] === "peer" && l["address"] === "web@one").map((l) => l["work"] as Record<string, unknown>);
     await until(() => works().at(-1)?.["state"] === "stopped", 5000, "its work");
     expect((works().at(-1)!["seen"] as number) % MIN).toBe(0);
-    set = { ...set, share: true, slots: {} };
-    await until(() => boards().length === 2, 5000, "the change");
+    await fs.writeFile(join(w.files(w.two).dir, SHARE_FILE), JSON.stringify({ v: 1, share: true }));
+    await until(() => boards().length === 2, 5000, "sharing turned on");
+    set = { ...set, slots: {} };
+    await until(() => boards().length === 3, 5000, "the slots");
     await w.files(w.two).updateConfig((c) => ({ ...c, share_cards: false }));
-    await until(() => boards().length === 3, 5000, "cards turned off");
-    expect(boards().slice(1)).toEqual([{ share: true, slots: {} }, { share: false, off: "share_cards", slots: {} }]);
+    await until(() => boards().length === 4, 5000, "cards turned off");
+    expect(boards().slice(1)).toEqual([{ share: true, slots: { one: 3 } }, { share: true, slots: {} }, { share: false, off: "share_cards", slots: {} }]);
   });
 });

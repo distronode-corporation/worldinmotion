@@ -105760,10 +105760,347 @@ function releasedNotice(peer, p4, released, kept, why) {
 }
 
 // src/cards.ts
-import { basename as basename3, dirname as dirname6, isAbsolute as isAbsolute3, join as join5, resolve as resolve2 } from "node:path";
+import { basename as basename4, dirname as dirname6, isAbsolute as isAbsolute4, join as join6, resolve as resolve2 } from "node:path";
 
 // src/work.ts
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
+
+// src/permits.ts
+import { posix as posix4 } from "node:path";
+
+// src/files.ts
+import { promises as fs2 } from "node:fs";
+import { basename as basename3, extname, isAbsolute as isAbsolute3, join as join4, relative } from "node:path";
+function safeFileName(id3, name) {
+  const reduced = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+/, "").slice(0, 80);
+  return `${id3}-${reduced === "" ? "file" : reduced}`;
+}
+async function saveReceived(dir, id3, name, bytes3) {
+  await ensureDir(dir);
+  const path2 = join4(dir, safeFileName(id3, name));
+  await fs2.writeFile(path2, bytes3, { mode: 384, flag: "wx" });
+  return path2;
+}
+var MIME = {
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".json": "application/json",
+  ".csv": "text/csv",
+  ".html": "text/html",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".pdf": "application/pdf",
+  ".zip": "application/zip",
+  ".gz": "application/gzip",
+  ".tar": "application/x-tar",
+  ".log": "text/plain",
+  ".diff": "text/x-diff",
+  ".patch": "text/x-diff",
+  ".ts": "text/plain",
+  ".js": "text/plain",
+  ".py": "text/plain"
+};
+function mimeFor(path2) {
+  return MIME[extname(path2).toLowerCase()] ?? "application/octet-stream";
+}
+function wireFileName(base2) {
+  const cleaned = [...replaceHidden(base2.replace(/[/\\\u0000-\u001F\u007F-\u009F]/g, "_"), "_")].slice(0, 255).join("");
+  return cleaned === "" || cleaned === "." || cleaned === ".." ? "file" : cleaned;
+}
+var CREDENTIAL_DIRS = [
+  ".ssh",
+  ".aws",
+  ".azure",
+  join4(".config", "gcloud"),
+  ".gnupg",
+  ".kube",
+  ".docker",
+  join4(".config", "gh"),
+  join4(".config", "glab-cli"),
+  join4("Library", "Application Support", "glab-cli"),
+  join4(".config", "mcp"),
+  ".terraform.d"
+];
+var CREDENTIAL_FILES = /* @__PURE__ */ new Set([
+  ".netrc",
+  "_netrc",
+  ".npmrc",
+  ".pypirc",
+  ".git-credentials",
+  ".pgpass",
+  "pgpass.conf",
+  ".claude.json",
+  "credentials.json",
+  ".credentials.json",
+  "application_default_credentials.json",
+  "credentials.tfrc.json",
+  ".terraformrc",
+  "terraform.rc",
+  ".vault-token"
+]);
+var ENV_CREDENTIAL_DIRS = [
+  ["APPDATA", "gcloud"],
+  ["APPDATA", "GitHub CLI"],
+  ["APPDATA", "glab-cli"],
+  ["APPDATA", "terraform.d"],
+  ["XDG_CONFIG_HOME", "gh"],
+  ["XDG_CONFIG_HOME", "glab-cli"],
+  ["CLOUDSDK_CONFIG"],
+  ["GH_CONFIG_DIR"],
+  ["GLAB_CONFIG_DIR"],
+  ["AZURE_CONFIG_DIR"]
+];
+function homeCredentialDirs(userHome) {
+  return CREDENTIAL_DIRS.map((d6) => ({ dir: join4(userHome, d6), label: `~/${d6}` }));
+}
+function credentialDirsFrom(vars) {
+  const dirs = [];
+  for (const [variable, sub] of ENV_CREDENTIAL_DIRS) {
+    const base2 = vars[variable];
+    if (base2 === void 0 || !isAbsolute3(base2)) continue;
+    if (sub === void 0) dirs.push({ dir: base2, label: `$${variable}` });
+    else dirs.push({ dir: join4(base2, sub), label: variable === "APPDATA" ? `%APPDATA%\\${sub}` : `$${variable}/${sub}` });
+  }
+  return dirs;
+}
+function inside(dir, path2) {
+  const r6 = relative(dir, path2);
+  return r6 === "" || !r6.startsWith("..") && !isAbsolute3(r6);
+}
+function unsendable(path2, wimHome, userHome, envDirs = []) {
+  if (inside(wimHome, path2)) return "it is in the worldinmotion state directory";
+  for (const d6 of CREDENTIAL_DIRS) if (inside(join4(userHome, d6), path2)) return `it is under ~/${d6}, which holds credentials`;
+  for (const d6 of envDirs) if (inside(d6.dir, path2)) return `it is under ${d6.label}, which holds credentials`;
+  const name = basename3(path2).toLowerCase();
+  if (CREDENTIAL_FILES.has(name)) return `${name} files hold credentials`;
+  if (name.endsWith(".env") || name.startsWith(".env.")) return "it is an environment file";
+  if (name.endsWith(".pem") || name.endsWith(".key") || name.endsWith(".p12") || name.endsWith(".pfx")) return "it looks like a key or certificate file";
+  if (/^id_[a-z0-9_-]+$/.test(name) || /^id_[a-z0-9_-]+\.pub$/.test(name)) return "it looks like an SSH key";
+  return void 0;
+}
+function secretsInFile(bytes3) {
+  if (bytes3.subarray(0, 8192).includes(0)) return [];
+  return findSecrets(new TextDecoder("utf-8", { fatal: false }).decode(bytes3));
+}
+
+// src/permits.ts
+var PERMIT_TOOLS = /* @__PURE__ */ new Set(["Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch"]);
+function mcpTool(tool2) {
+  const m5 = /^mcp__(.+?)__(.+)$/.exec(tool2);
+  return m5 === null ? void 0 : { server: m5[1], tool: m5[2] };
+}
+var VIEW = { lines: 36, width: 56, chars: 2600 };
+var GUARDED = [
+  ["Claude Code's settings", [".claude", ".claude.json", ".mcp.json", "managed-settings.json", "managed-settings.d", "managed-mcp.json", "/etc/claude-code", "application support/claudecode", "program files/claudecode", "programdata/claudecode", "claude_config_dir"]],
+  ["worldinmotion's own state", [".config/worldinmotion", "wim_home"]],
+  ["a credential store", [...CREDENTIAL_DIRS.map((d6) => d6.replaceAll("\\", "/").toLowerCase()), ...CREDENTIAL_FILES, "authorized_keys"]],
+  [
+    "what runs when a shell or a session starts",
+    [
+      ...[".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/fish", ".config/autostart", ".config/systemd", "crontab", "launchagents", "launchdaemons"],
+      ...["profile", "bashrc", "bash.bashrc", "bash_logout", "bash.bash_logout", "bash_completion.d", "zshrc", "zshenv", "zprofile", "zlogin", "zlogout", "zsh", "fish", "csh.cshrc", "csh.login", "environment", "environment.d", "xdg/autostart"].map((n3) => `/etc/${n3}`),
+      ...["cron", "cron.d", "anacrontab", "periodic", "systemd", "init.d", "rc.local", "rc.common", "launchd.conf", "ld.so.preload"].map((n3) => `/etc/${n3}`),
+      ...["/lib/systemd", "/run/systemd", "/var/spool/cron", "/var/at", "/usr/lib/cron"]
+    ]
+  ],
+  ["who can sign in or act as an administrator", ["sudoers", "sudoers.d", "sudo.conf", "doas.conf", "pam.d", "pam.conf", "passwd", "master.passwd", "shadow", "gshadow", "group", "ssh", "polkit-1", "authorization"].map((n3) => `/etc/${n3}`)],
+  ["Git's settings or hooks", ["/etc/gitconfig", ".gitconfig", ".config/git", ".git/hooks", ".git/config", "core.hookspath", ".husky"]]
+];
+var escaped = (s3) => s3.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var named = (name, before) => `${name.startsWith("/") ? "" : `(?<![${before}])`}${escaped(name)}(?![a-z0-9_-])`;
+var GUARDS = GUARDED.map(([what, names3]) => ({ what, re: new RegExp(names3.map((n3) => named(n3, "a-z0-9_-")).join("|")) }));
+function guardedPlaces(home2) {
+  return GUARDED.flatMap(([, names3]) => names3.map((n3) => n3.startsWith("/") ? n3 : `${home2.replace(/[\\/]$/, "")}/${n3}`));
+}
+var COMMANDS = [
+  ["a worldinmotion command", /(?<![a-z0-9_.-])(?:wim|worldinmotion)(?:\.mjs|\.cmd|\.exe|\.ps1)?(?:@[^\s"']{1,300})?["']?\s+["']?[a-z-]/],
+  ["Claude Code itself", /(?<![a-z0-9_.-])claude(?:\.cmd|\.exe)?["']?\s+["']?(?:-|(?:mcp|config|plugins?|settings|auth|login|logout|setup-token|install|update|migrate-installer)\b)/],
+  ["a permission bypass", /--(?:allow-)?dangerously-|bypasspermissions|--permission-mode|--allowed-?tools/]
+];
+function gitConfig(text2) {
+  let at = "over";
+  for (const word2 of text2.split(/\s+/)) {
+    if (at !== "over" && /^config(?![a-z0-9_/.-])/.test(word2)) return true;
+    if (/(?<![a-z0-9_-])git(?:\.exe)?$/.test(word2)) at = "options";
+    else if (at !== "over") at = /^-./.test(word2) ? "value" : at === "value" ? "options" : "over";
+  }
+  return false;
+}
+function strings(input2) {
+  const out = [];
+  const left = [{ name: "", value: input2 }];
+  for (let next = left.pop(); next !== void 0; next = left.pop()) {
+    const { name, value: value3 } = next;
+    if (typeof value3 === "string") out.push({ name, text: value3 });
+    else if (Array.isArray(value3)) for (const v of value3) left.push({ name, value: v });
+    else if (typeof value3 === "object" && value3 !== null) {
+      for (const [k5, v] of Object.entries(value3)) {
+        out.push({ name: "", text: k5 });
+        left.push({ name: k5, value: v });
+      }
+    }
+  }
+  return out;
+}
+var SECRET_NAME2 = /(?:pass(?:word|wd|phrase)?|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|cookie)$/i;
+var SECRET_TEXT = [
+  /(?:pass(?:word|wd|phrase)|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)=(?!["']?[$`(<{%])["']?[^\s"'$]{4}/i,
+  /(?:pass(?:word|wd|phrase)|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)["']?\s*[=:]\s*["']?(?=[^\s"'$({<]{0,200}\d)(?=[^\s"'$({<]{0,200}[a-z])[^\s"'$({<]{8}/i,
+  /(?<![a-z])pass=(?!["']?[$`(<{%])["']?[^\s"'$]{3}/i,
+  /(?<=[a-z0-9]_)pwd=(?!["']?[$`(<{%/.])["']?[^\s"'$]{3}/i,
+  // In quotes, a password may hold spaces.
+  /(?:(?<![a-z])pass|(?<=[a-z0-9]_)pwd|pass(?:word|wd|phrase)|pswd|secret)=["'](?![$`(<{%])[^"'\n$]{4}/i,
+  /--(?:password|passphrase|secret|token|api-key)\s+(?!["']?[$`(<{])\S{4}/i,
+  /--(?:password|passphrase)-(?:stdin|fd)|(?<![a-z0-9_.-])chpasswd(?![a-z0-9_-])/,
+  // An Authorization header with any scheme, or with none, and one of a site's own (`X-Auth: ...`).
+  /authorization["']?\s*[:=]\s*["']?(?:token|bearer|basic|digest|apikey|key|bot)\s+(?!\$)[^\s"'$]{6}/i,
+  /authorization["']?\s*[:=]\s*["']?(?!\$)[^\s"'$]{12}/i,
+  /(?<![a-z0-9-])x-[a-z0-9-]{0,40}(?:auth|key|token|secret|signature|session)[a-z0-9-]{0,40}\s*:\s*(?=[^\s"'$]{0,200}\d)[^\s"'$]{12}/i,
+  // Keys known by how they start, beyond those no message may hold (findSecrets): a test key opens an account too.
+  /(?<![a-z0-9])(?:[sr]k_test_|whsec_)[a-z0-9+/=]{10}/i,
+  // A webhook's address is all it takes to post there.
+  /hooks\.slack\.com\/(?:services|workflows|triggers)\/\w|discord(?:app)?\.com\/api\/webhooks\/\w|\.webhook\.office\.com\/\w/i,
+  /\bbearer\s+(?!\$)[a-z0-9._~+/=-]{12}/i,
+  /\bbasic\s+(?!\$)[a-z0-9+/=]{12}/i,
+  /:\/\/[^/\s:@]+:(?!\$)[^/\s@]+@/
+];
+var program = (names3) => new RegExp(`(?<![a-z0-9_.-])(?:${names3})(?:\\.exe)?(?=\\s)`, "gi");
+var GIVEN = `(?!["']?[$\`(])["']?[^\\s"']`;
+var SECRET_OPTIONS = [
+  [program("mysql[a-z]{0,20}|mariadb[a-z-]{0,20}"), new RegExp(`(?<=\\s)-p${GIVEN}`, "g")],
+  [program("sshpass"), new RegExp(`(?<=\\s)-p\\s*${GIVEN}`, "g")],
+  [program("redis-cli"), new RegExp(`(?<=\\s)(?:-a|--pass)[\\s=]+${GIVEN}`, "gi")],
+  [program("docker|podman|nerdctl|buildah|skopeo|helm|oras|crane"), /\blogin\b/g, new RegExp(`(?<=\\s)-p\\s*${GIVEN}`, "g")],
+  [program("curl|wget|https?|xh"), /(?<=\s)(?:-u|--user|-U|--proxy-user)[\s=]*["']?[^\s"':$=][^\s"':$]*:(?!\$)[^\s"']/g],
+  [program("openssl"), new RegExp(`(?<=\\s)(?:-[kK]\\s+${GIVEN}|-pass(?:in|out)?\\s+["']?pass:(?!["']?[$\`(])[^\\s"'])`, "g")],
+  [program("sudo"), /(?<=\s)(?:-[a-z]*S|--stdin)(?![a-z])/g],
+  [program("passwd"), /--stdin/g]
+];
+function inOrder2(text2, steps) {
+  let at = 0;
+  return steps.every((step) => {
+    step.lastIndex = at;
+    const found2 = step.test(text2);
+    at = step.lastIndex;
+    return found2;
+  });
+}
+var secretOption = (text2) => text2.split(/[\n;|&]/).some((command5) => SECRET_OPTIONS.some((steps) => inOrder2(command5, steps)));
+function holdsSecret(parts) {
+  return parts.some(({ name, text: text2 }) => text2 !== "" && SECRET_NAME2.test(name) || findSecrets(text2).length > 0 || SECRET_TEXT.some((re) => re.test(text2)) || secretOption(text2));
+}
+var ENV_FILE = /(?<![a-z0-9_-])\.env(?:rc|\.[a-z0-9_.-]+)?(?![a-z0-9_-])/;
+var plain = (text2) => text2.replaceAll("\\", "/").toLowerCase();
+function names2(text2, roots) {
+  return roots.some((root5) => new RegExp(named(plain(root5).replace(/\/+$/, ""), "a-z0-9_.-")).test(text2));
+}
+var REMOVERS = /* @__PURE__ */ new Set(["rm", "rmdir", "unlink", "del", "erase", "rd", "remove-item", "ri"]);
+var isAll = (part) => {
+  const p4 = part.replace(/\[[^\][]*\]/g, "*");
+  return p4 === "" || p4 === "." || /[*?{]/.test(p4) && !/[a-z0-9_]/i.test(p4);
+};
+function withoutEnd(path2) {
+  const parts = path2.split("/");
+  while (parts.length > 1 && isAll(parts.at(-1))) parts.pop();
+  return parts.length === 1 && parts[0] !== "" && isAll(parts[0]) ? "." : parts.join("/");
+}
+function removals(command5) {
+  return command5.split(/[;&|()\n`]+/).flatMap(
+    (part) => [part.split(/\s+/).map((w) => w.replace(/["']/g, "").replaceAll("\\", "/")), [...part.matchAll(/(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\])+/g)].map(([w]) => w.replace(/["']/g, "").replace(/\\(.)/g, "$1"))].flatMap((all) => {
+      const at = all.findIndex((w) => REMOVERS.has(w.slice(w.lastIndexOf("/") + 1).toLowerCase()));
+      return at === -1 ? [] : all.slice(at + 1).flatMap((w) => w === "" || w.startsWith("-") ? [] : [withoutEnd(w)]);
+    })
+  );
+}
+function isTop(path2) {
+  const to = posix4.normalize(plain(path2) || "/").replace(/(?<=.)\/$/, "");
+  const from = to.replace(/^(?:\/private(?=\/|$)|\/system\/volumes\/data(?=\/|$)|\/proc\/[^/]+\/root(?=\/|$))+/, "");
+  return /^(?:~[^/]*|\$home|\$\{home\}|\$pwd|\$\{pwd\}|\$env:(?:userprofile|home)|%userprofile%|\.|(?:\.\.\/)*\.\.|\*|[a-z]:)$/.test(to) || [to, from].some((p4) => /^(?:[a-z]:|\/mnt\/[a-z])?(?:\/[^/]*)?$/.test(p4) || /^(?:[a-z]:|(?:\/mnt|\/cygdrive)?\/[a-z]|\/var|\/usr|\/export)?\/(?:home|users)\/[^/]+$/.test(p4) || /^\/(?:mnt|volumes|media|run\/media\/[^/]+|media\/[^/]+|system\/volumes)\/[^/]+$/.test(p4));
+}
+var removesTooMuch = (command5) => removals(command5).some(isTop);
+var STACKED = new RegExp("\\p{M}{4}", "u");
+var runs = (tool2) => mcpTool(tool2) !== void 0 || tool2 === "Bash" || tool2 === "PowerShell";
+function permitRefusal(call, paths = [], roots = [], spoken = []) {
+  const mcp2 = mcpTool(call.tool);
+  if (mcp2 === void 0 && !PERMIT_TOOLS.has(call.tool)) return `${call.tool} is not a tool another device is asked about`;
+  if (mcp2 !== void 0 && /worldinmotion|(?:^|_)wim(?:_|$)/i.test(mcp2.server)) return "it is one of worldinmotion's own tools";
+  const parts = [...strings(JSON.parse(call.input)), { name: "", text: call.cwd }];
+  if (parts.some((p4) => new RegExp("\\p{Surrogate}", "u").test(p4.text) || sanitizeForDisplay(p4.text) !== p4.text)) return "it holds hidden or control characters";
+  if (parts.some((p4) => STACKED.test(p4.text.normalize("NFD")))) return "it holds letters with more marks than can be shown";
+  if (holdsSecret(parts)) return "it looks like it holds a secret";
+  const run2 = runs(call.tool);
+  if (run2 && parts.some((p4) => p4.name === "" && p4.text.toLowerCase() === "dangerouslydisablesandbox")) return "it asks to leave the sandbox";
+  if ([...parts.filter((p4) => run2 || /path$/.test(p4.name)).map((p4) => p4.text), ...paths].some((t2) => ENV_FILE.test(plain(t2)))) return "it touches an environment file, which may hold secrets";
+  for (const text2 of [...parts.map((p4) => p4.text), ...paths, ...spoken]) {
+    for (const t2 of [plain(text2), text2.replace(/["'\\]/g, "").toLowerCase()]) {
+      if (names2(t2, roots)) return "it touches the directory Claude Code or worldinmotion keeps its state in";
+      const guard = GUARDS.find((g5) => g5.re.test(t2)) ?? (run2 ? COMMANDS.map(([what, re]) => ({ what, re })).find((c5) => c5.re.test(t2)) : void 0);
+      if (guard !== void 0) return `it touches ${guard.what}`;
+      if (run2 && gitConfig(t2)) return "it touches Git's settings or hooks";
+    }
+    if (run2 && removesTooMuch(text2)) return "it removes a whole directory tree at the top of a disk or a home";
+  }
+  return void 0;
+}
+var TAB = "\u21E5   ";
+var VAST = /[\ufdfd\u2e3a\u2e3b\u{12000}-\u{1254f}]/u;
+function columns(c5) {
+  if (VAST.test(c5)) return 18;
+  return /[\x20-\x7e\u21e5]/.test(c5) ? 1 : Math.max(2, [...c5.normalize("NFKC")].length);
+}
+function breadth(c5) {
+  if (/[WMm@%]/.test(c5)) return 1.9;
+  if (/[A-HJ-Zw&+<=>~#^]/.test(c5)) return 1.5;
+  if (/[ ijlI.,:;'!()[\]/\\ft-]/.test(c5)) return 0.65;
+  if (c5 === TAB[0]) return 2;
+  if (/[\x20-\x7e\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uf900-\ufaff\uff01-\uff60]/.test(c5)) return columns(c5);
+  const most = /[\u00a0-\u058f\u1e00-\u1fff]/.test(c5) ? 2.6 : /[\u2000-\u2bff\u{1f000}-\u{1faff}]/u.test(c5) ? 3.2 : 5;
+  return Math.max(most, columns(c5));
+}
+function pieces(text2) {
+  const out = [""];
+  let used = 0;
+  let wide = 0;
+  for (const c5 of text2) {
+    used += columns(c5);
+    wide += breadth(c5);
+    if (used > VIEW.width || wide > VIEW.width) {
+      out.push("");
+      used = columns(c5);
+      wide = breadth(c5);
+    }
+    out[out.length - 1] += c5;
+  }
+  return out;
+}
+function valueLines(text2) {
+  return text2.split("\n").flatMap((line2) => pieces(line2.replaceAll("	", TAB)).map((l4, i6) => `${i6 === 0 ? "  | " : "  + "}${l4}`));
+}
+function permitView(r6, device) {
+  const mcp2 = mcpTool(r6.tool);
+  const args = Object.entries(JSON.parse(r6.input));
+  const labels = args.map(([name, value3]) => `${JSON.stringify(name)} (${typeof value3 === "string" ? "text" : "JSON"}${name === "description" && mcp2 === void 0 ? ", the agent's words, not checked" : ""}):`);
+  const values = args.flatMap(([, value3], i6) => [labels[i6], ...valueLines(typeof value3 === "string" ? value3 : JSON.stringify(value3))]);
+  const lines = [
+    `${r6.session}@${device} asks to run one tool call there.`,
+    `Device id ${r6.asker}`,
+    ...mcp2 === void 0 ? [`Tool: ${r6.tool}`] : [`MCP server: ${mcp2.server}`, `MCP tool: ${mcp2.tool}`],
+    "Folder:",
+    ...valueLines(r6.cwd),
+    ...values,
+    ...values.some((l4) => l4.startsWith("  + ")) ? ['A line that starts with "+" continues the line above it.'] : [],
+    ...[r6.cwd, ...args.flatMap(([, v]) => typeof v === "string" ? [v] : [])].some((t2) => t2.includes("	")) ? [`${TAB[0]} stands for a tab.`] : [],
+    .../[^\t\n\x20-\x7e]/.test(r6.cwd + args.map(([k5, v]) => k5 + JSON.stringify(v)).join("")) ? ["It holds characters outside plain ASCII: a letter may not be the one it looks like."] : [],
+    `Open until ${new Date(r6.expires).toTimeString().slice(0, 8)}. Approve once allows this one call and nothing after it.`
+  ];
+  if (labels.some((l4) => pieces(l4).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
+  return { lines };
+}
+
+// src/work.ts
 var WORK_FILE = "work.json";
 var SAID_FILE = "said.json";
 var WORK_STATES = ["working", "needs_you", "waiting", "idle", "stopped", "unknown"];
@@ -105790,9 +106127,9 @@ function parseSaid(raw) {
   if (s3?.v !== 1 || typeof s3.text !== "string" || s3.text === "" || s3.text.length > 2 * SAY_MAX || !isTime2(s3.at)) return void 0;
   return { v: 1, text: s3.text, at: s3.at, ...s3.needs_you === true ? { needs_you: true } : {} };
 }
-var readWork = (files) => readJson(join4(files.dir, WORK_FILE)).then(parseWork, () => void 0);
-var readSaid = (files) => readJson(join4(files.dir, SAID_FILE)).then(parseSaid, () => void 0);
-var writeWork = (files, work, env4) => writeJson(join4(files.dir, WORK_FILE), compact(work), env4);
+var readWork = (files) => readJson(join5(files.dir, WORK_FILE)).then(parseWork, () => void 0);
+var readSaid = (files) => readJson(join5(files.dir, SAID_FILE)).then(parseSaid, () => void 0);
+var writeWork = (files, work, env4) => writeJson(join5(files.dir, WORK_FILE), compact(work), env4);
 function sessionOpened(files, now, env4) {
   return writeWork(files, { v: 1, state: "unknown", why: void 0, doing: void 0, since: now, seen: now, turn: void 0, person: void 0, beats: void 0 }, env4);
 }
@@ -105817,7 +106154,7 @@ function sayRefusal(text2) {
   return secrets.length === 0 ? void 0 : `text appears to contain a secret (${secrets.join(", ")}): nothing was written. Say it without that; this check cannot be skipped`;
 }
 function say(files, text2, needsYou, now, env4) {
-  return writeJson(join4(files.dir, SAID_FILE), { v: 1, text: text2.trim(), at: now, ...needsYou ? { needs_you: true } : {} }, env4);
+  return writeJson(join5(files.dir, SAID_FILE), { v: 1, text: text2.trim(), at: now, ...needsYou ? { needs_you: true } : {} }, env4);
 }
 function stateNow(f7, now) {
   if (!f7.live) return { state: "offline", since: f7.gone };
@@ -105969,13 +106306,20 @@ function stateText(s3, now) {
   if (quiet2) return label;
   return s3.state === "no_news" ? `${label} for ${span(now - s3.since)}` : `${label}, ${span(now - s3.since)}`;
 }
-function saidText(s3, now) {
+var SAID_LEAST = 10;
+function saidText(s3, now, room = Infinity) {
   if (s3.said === void 0) return "";
-  return `${line(s3.said.text)} (${s3.said.earlier === true ? "earlier, " : ""}${span(now - s3.said.at)} ago)`;
+  const age = `(${s3.said.earlier === true ? "earlier, " : ""}${span(now - s3.said.at)} ago)`;
+  const chars2 = [...line(s3.said.text)];
+  const most = Math.max(SAID_LEAST, room - "Agent says ".length - age.length - 1);
+  const quoted2 = (n4) => JSON.stringify(`${chars2.slice(0, n4).join("")}${n4 < chars2.length ? "\u2026" : ""}`);
+  let n3 = chars2.length;
+  while (n3 > 0 && [...quoted2(n3)].reduce((sum, c5) => sum + columns(c5), 0) > most) n3--;
+  return `Agent says ${quoted2(n3)} ${age}`;
 }
-function wordsText(s3, now) {
+function wordsText(s3, now, room) {
   const why = whyText(s3);
-  const said4 = saidText(s3, now);
+  const said4 = saidText(s3, now, room);
   if ((s3.state === "needs_you" || s3.state === "stopped" || s3.why === "session") && why !== "") return why;
   if (said4 !== "") return said4;
   if (why !== "") return why;
@@ -105993,14 +106337,14 @@ var CARD_LIMITS = { cwd: limit("cwd"), branch: limit("branch"), title: limit("ti
 async function readBranch(cwd) {
   let dir = resolve2(cwd);
   for (; ; ) {
-    const dotGit = join5(dir, ".git");
-    let head = await readText(join5(dotGit, "HEAD")).catch(() => void 0);
+    const dotGit = join6(dir, ".git");
+    let head = await readText(join6(dotGit, "HEAD")).catch(() => void 0);
     if (head === void 0) {
       const pointer2 = await readText(dotGit).catch(() => void 0);
       const m5 = pointer2 === void 0 ? null : /^gitdir: (.+)$/m.exec(pointer2);
       if (m5 !== null) {
-        const gitdir = isAbsolute3(m5[1].trim()) ? m5[1].trim() : join5(dir, m5[1].trim());
-        head = await readText(join5(gitdir, "HEAD")).catch(() => void 0);
+        const gitdir = isAbsolute4(m5[1].trim()) ? m5[1].trim() : join6(dir, m5[1].trim());
+        head = await readText(join6(gitdir, "HEAD")).catch(() => void 0);
       }
     }
     if (head !== void 0) {
@@ -106016,7 +106360,7 @@ async function readBranch(cwd) {
 }
 async function cardFor(cwd, full, home2) {
   const branch = await readBranch(cwd);
-  const shown4 = full ? cwd : basename3(resolve2(cwd));
+  const shown4 = full ? cwd : basename4(resolve2(cwd));
   return { ...resolve2(cwd) === resolve2(home2) ? {} : { cwd: shown4.slice(0, CARD_LIMITS.cwd) }, ...branch === void 0 ? {} : { branch } };
 }
 function sameCard(a5, b6) {
@@ -106036,7 +106380,7 @@ function cardLabel(card) {
 
 // src/cirules.ts
 import { sign as edSign2, verify as verify2 } from "node:crypto";
-import { dirname as dirname7, join as join6 } from "node:path";
+import { dirname as dirname7, join as join7 } from "node:path";
 var CI_RULES_MAX = 64;
 var PRIVILEGED_EVENTS = ["pull_request_target", "workflow_run"];
 var id = external_exports.string().regex(/^[0-9]{1,20}$/);
@@ -106143,7 +106487,7 @@ function plainWithRules(path2, text2) {
   }
 }
 function ciRulesBackupPath(path2, n3) {
-  return join6(dirname7(path2), n3 === 0 ? "ci-rules.1x-backup.json" : `ci-rules.1x-backup-${n3}.json`);
+  return join7(dirname7(path2), n3 === 0 ? "ci-rules.1x-backup.json" : `ci-rules.1x-backup-${n3}.json`);
 }
 async function keepPlainCopy(path2, text2, env4) {
   let n3 = 0;
@@ -106458,124 +106802,6 @@ function ciPauseNotices(from, reason, id3) {
 function noticeId(raw) {
   const id3 = raw?.id;
   return typeof id3 === "string" && /^[0-9A-Z]{26}$/.test(id3) ? id3 : "(no id)";
-}
-
-// src/files.ts
-import { promises as fs2 } from "node:fs";
-import { basename as basename4, extname, isAbsolute as isAbsolute4, join as join7, relative } from "node:path";
-function safeFileName(id3, name) {
-  const reduced = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+/, "").slice(0, 80);
-  return `${id3}-${reduced === "" ? "file" : reduced}`;
-}
-async function saveReceived(dir, id3, name, bytes3) {
-  await ensureDir(dir);
-  const path2 = join7(dir, safeFileName(id3, name));
-  await fs2.writeFile(path2, bytes3, { mode: 384, flag: "wx" });
-  return path2;
-}
-var MIME = {
-  ".txt": "text/plain",
-  ".md": "text/markdown",
-  ".json": "application/json",
-  ".csv": "text/csv",
-  ".html": "text/html",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".svg": "image/svg+xml",
-  ".pdf": "application/pdf",
-  ".zip": "application/zip",
-  ".gz": "application/gzip",
-  ".tar": "application/x-tar",
-  ".log": "text/plain",
-  ".diff": "text/x-diff",
-  ".patch": "text/x-diff",
-  ".ts": "text/plain",
-  ".js": "text/plain",
-  ".py": "text/plain"
-};
-function mimeFor(path2) {
-  return MIME[extname(path2).toLowerCase()] ?? "application/octet-stream";
-}
-function wireFileName(base2) {
-  const cleaned = [...replaceHidden(base2.replace(/[/\\\u0000-\u001F\u007F-\u009F]/g, "_"), "_")].slice(0, 255).join("");
-  return cleaned === "" || cleaned === "." || cleaned === ".." ? "file" : cleaned;
-}
-var CREDENTIAL_DIRS = [
-  ".ssh",
-  ".aws",
-  ".azure",
-  join7(".config", "gcloud"),
-  ".gnupg",
-  ".kube",
-  ".docker",
-  join7(".config", "gh"),
-  join7(".config", "glab-cli"),
-  join7("Library", "Application Support", "glab-cli"),
-  join7(".config", "mcp"),
-  ".terraform.d"
-];
-var CREDENTIAL_FILES = /* @__PURE__ */ new Set([
-  ".netrc",
-  "_netrc",
-  ".npmrc",
-  ".pypirc",
-  ".git-credentials",
-  ".pgpass",
-  "pgpass.conf",
-  ".claude.json",
-  "credentials.json",
-  ".credentials.json",
-  "application_default_credentials.json",
-  "credentials.tfrc.json",
-  ".terraformrc",
-  "terraform.rc",
-  ".vault-token"
-]);
-var ENV_CREDENTIAL_DIRS = [
-  ["APPDATA", "gcloud"],
-  ["APPDATA", "GitHub CLI"],
-  ["APPDATA", "glab-cli"],
-  ["APPDATA", "terraform.d"],
-  ["XDG_CONFIG_HOME", "gh"],
-  ["XDG_CONFIG_HOME", "glab-cli"],
-  ["CLOUDSDK_CONFIG"],
-  ["GH_CONFIG_DIR"],
-  ["GLAB_CONFIG_DIR"],
-  ["AZURE_CONFIG_DIR"]
-];
-function homeCredentialDirs(userHome) {
-  return CREDENTIAL_DIRS.map((d6) => ({ dir: join7(userHome, d6), label: `~/${d6}` }));
-}
-function credentialDirsFrom(vars) {
-  const dirs = [];
-  for (const [variable, sub] of ENV_CREDENTIAL_DIRS) {
-    const base2 = vars[variable];
-    if (base2 === void 0 || !isAbsolute4(base2)) continue;
-    if (sub === void 0) dirs.push({ dir: base2, label: `$${variable}` });
-    else dirs.push({ dir: join7(base2, sub), label: variable === "APPDATA" ? `%APPDATA%\\${sub}` : `$${variable}/${sub}` });
-  }
-  return dirs;
-}
-function inside(dir, path2) {
-  const r6 = relative(dir, path2);
-  return r6 === "" || !r6.startsWith("..") && !isAbsolute4(r6);
-}
-function unsendable(path2, wimHome, userHome, envDirs = []) {
-  if (inside(wimHome, path2)) return "it is in the worldinmotion state directory";
-  for (const d6 of CREDENTIAL_DIRS) if (inside(join7(userHome, d6), path2)) return `it is under ~/${d6}, which holds credentials`;
-  for (const d6 of envDirs) if (inside(d6.dir, path2)) return `it is under ${d6.label}, which holds credentials`;
-  const name = basename4(path2).toLowerCase();
-  if (CREDENTIAL_FILES.has(name)) return `${name} files hold credentials`;
-  if (name.endsWith(".env") || name.startsWith(".env.")) return "it is an environment file";
-  if (name.endsWith(".pem") || name.endsWith(".key") || name.endsWith(".p12") || name.endsWith(".pfx")) return "it looks like a key or certificate file";
-  if (/^id_[a-z0-9_-]+$/.test(name) || /^id_[a-z0-9_-]+\.pub$/.test(name)) return "it looks like an SSH key";
-  return void 0;
-}
-function secretsInFile(bytes3) {
-  if (bytes3.subarray(0, 8192).includes(0)) return [];
-  return findSecrets(new TextDecoder("utf-8", { fatal: false }).decode(bytes3));
 }
 
 // src/decisions.ts
@@ -107883,9 +108109,9 @@ var VerifiedRosters = class {
   }
   /** The mesh's newest roster on disk, verified, and following from `since` where one is given; throws why it is not. */
   current(mesh, since) {
-    const look = (this.looks.get(mesh) ?? Promise.resolve()).then(() => this.look(mesh, since));
-    this.looks.set(mesh, look.catch(() => void 0));
-    return look;
+    const look2 = (this.looks.get(mesh) ?? Promise.resolve()).then(() => this.look(mesh, since));
+    this.looks.set(mesh, look2.catch(() => void 0));
+    return look2;
   }
   async look(mesh, since) {
     const files = this.files(mesh);
@@ -110105,6 +110331,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
   learning = Promise.resolve();
   /** Sends from seal to wire, one at a time, so frames leave in seq order (SPEC section 6). */
+  /** Changes to the record of sent tasks (changeSentTasks). */
+  sentTasksChanged = Promise.resolve();
   sending = Promise.resolve();
   /** Spool writes, one at a time, so items are numbered and announced in order. */
   delivering = Promise.resolve();
@@ -111524,7 +111752,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       return;
     }
     const unsolicited = p4.kind === "result" && !await this.solicited(p4.reply_to, p4.from.device, p4.from.session);
-    if (p4.kind === "result" && !unsolicited) await this.taskAnswered(p4.reply_to);
+    if (p4.kind === "result" && !unsolicited) await this.taskAnswered(p4.reply_to).catch(ignore);
     const direct2 = p4.to.includes(this.address);
     const entry = { ...entryOf(p4, from), ...unsolicited ? { unsolicited: true } : {}, ...direct2 ? { direct: true } : {} };
     if (p4.kind === "task") await this.recordTask(p4.id, from, p4.at);
@@ -112110,7 +112338,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * without it; the relay also kept whichever card went last, maybe the one with fewer boxes (#231).
    */
   card(link3, force) {
-    this.carding = this.carding.then(() => this.sendCard(link3, force));
+    this.carding = this.carding.then(() => this.sendCard(link3, force)).catch((error64) => {
+      this.cardPk = void 0;
+      this.log(`wim: peer card not sent: ${error64.message}`);
+    });
     return this.carding;
   }
   /**
@@ -112120,9 +112351,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * v0.1 devices, which drop it (see keysFor).
    */
   async sendCard(link3, forced) {
-    const shared = this.config.share_cards;
-    const poll = shared !== false ? pollNow(this.checking, this.now()) : void 0;
-    const force = forced && !(poll !== void 0 && await this.keptCard(link3));
+    const checks = () => this.config.share_cards !== false ? pollNow(this.checking, this.now()) : void 0;
+    const force = forced && !(checks() !== void 0 && await this.keptCard(link3));
     const pk = this.prekeys.current()?.id;
     const before = { pk: this.cardPk, keyed: this.cardKeyed };
     const rotated = pk !== before.pk;
@@ -112131,8 +112361,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const keyed2 = Object.keys(this.keysFor(this.roster.devices.map((d6) => d6.id), true).keys.prekeys);
     const widened = keyed2.some((id3) => !before.keyed.has(id3));
     this.cardKeyed = new Set(keyed2);
-    const sharing = shared !== false && await this.o.sharesWork?.() === true;
-    if (sharing) this.config = await this.o.mesh.loadConfig();
+    const asked = await this.o.sharesWork?.() === true;
+    if (asked) this.config = await this.o.mesh.loadConfig();
+    const shared = this.config.share_cards;
+    const sharing = asked && shared !== false;
+    const poll = checks();
     const ids = this.roster.devices.map((d6) => d6.id).filter((id3) => !sharing || id3 === this.device.id || policyLevel(this.config, id3) === "deliver");
     const audience = audienceOf(ids.filter((id3) => this.cardKeyed.has(id3)));
     const work = sharing ? await cardWork(this.files, this.relayOffset, this.now()) : void 0;
@@ -112667,8 +112900,34 @@ var MeshSession = class _MeshSession extends EventEmitter {
       } else if (a5 !== "*") addressees.add(this.pairOf(a5));
     }
     const cutoff = this.now() - 2 * LIMITS.taskDeadlineMaxMs;
-    const kept = Object.fromEntries(Object.entries(await this.sentTasks()).filter(([, t2]) => t2.at > cutoff));
-    await writeJson(this.files.sentTasksPath, { ...kept, [id3]: { at: this.now(), any: to.includes("*"), addressees: [...addressees], to: to[0] } }, this.o.env);
+    const task = { at: this.now(), any: to.includes("*"), addressees: [...addressees], to: to[0] };
+    await this.changeSentTasks((all) => ({ ...Object.fromEntries(Object.entries(all).filter(([, t2]) => t2.at > cutoff)), [id3]: task }));
+  }
+  /**
+   * Changes the record of sent tasks, one change after the other: a task goes out while another's
+   * result comes in, and each writes the whole file. A queue of its own, not `serially`: a send there
+   * can wait for the relay, and what comes in would wait behind it. `change` gives undefined for none.
+   */
+  changeSentTasks(change2) {
+    const run2 = this.sentTasksChanged.then(async () => {
+      const next = change2(await this.sentTasks());
+      if (next !== void 0) await writeJson(this.files.sentTasksPath, next, this.o.env);
+    });
+    this.sentTasksChanged = run2.catch(ignore);
+    return run2;
+  }
+  /**
+   * The relay answered for a sent task. One it refused, or that no session took, has no result to come:
+   * its record goes. Else the board names a session that did take it. A send with no answer keeps its
+   * record, since the task may have gone out.
+   */
+  taskSent(id3, taken) {
+    return this.changeSentTasks((all) => {
+      const { [id3]: task, ...rest } = all;
+      if (task === void 0) return void 0;
+      if (taken.length === 0) return rest;
+      return task.to === void 0 || !task.to.includes("@") || taken.includes(task.to) ? void 0 : { ...all, [id3]: { ...task, to: taken[0] } };
+    });
   }
   pairOf(address) {
     const at = address.indexOf("@");
@@ -112682,8 +112941,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
   }
   /** A result came for a task this session sent: the board no longer shows the session as waiting for it. */
   async taskAnswered(taskId) {
-    const tasks = await this.sentTasks();
-    await writeJson(this.files.sentTasksPath, { ...tasks, [taskId]: { ...tasks[taskId], answered: this.now() } }, this.o.env);
+    await this.changeSentTasks((all) => all[taskId] === void 0 || all[taskId].answered !== void 0 ? void 0 : { ...all, [taskId]: { ...all[taskId], answered: this.now() } });
   }
   // ---- sending ----
   sealBase(to) {
@@ -112873,6 +113131,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
       return { frame: sealed.frame, missing: sealed.missing, answer: this.sendFrame(link3, sealed.frame, id3) };
     });
     const answer = await answering;
+    if (opts.kind === "task") await this.taskSent(id3, answer.t === "error" ? [] : answer.results.filter((r6) => accepted(r6.status)).map((r6) => r6.to)).catch(ignore);
     if (answer.t === "error") throw relayRefusal("the relay refused the send", answer);
     return { id: id3, local, routed, frame, missing, sent: answer };
   }
@@ -113428,13 +113687,13 @@ ${frameEntry(entry)}`);
           resolve8(first);
         }, reject);
       };
-      const look = () => void this.spool.unread().then(takeFirst, fail4);
+      const look2 = () => void this.spool.unread().then(takeFirst, fail4);
       const firstLook = (items) => {
         takeFirst(items);
         if (!over) timer2 = setTimeout(() => (finish(), resolve8(void 0)), timeoutMs);
       };
       const onItem = (item) => {
-        if (this.push === void 0 && item.cursor > this.spool.taken) look();
+        if (this.push === void 0 && item.cursor > this.spool.taken) look2();
       };
       const beat = setInterval(() => onTick?.(this.now() - started2), tickMs);
       this.on("item", onItem);
@@ -144807,8 +145066,10 @@ var ForgottenList = class {
 // src/board.ts
 var BOARD_USAGE = "wim board [--watch] [--json] | wim board on [--language <language>] | wim board off | wim board share on|off | wim board slots <device> <n>";
 var BOARD_FILE = "board.json";
+var SHARE_FILE = "board-share.json";
 var OFFLINE_SHOWN_MS = 24 * 36e5;
 var WATCH_MS = 2e3;
+var RELAY_AGAIN_MS = 6e4;
 var SLOTS_MAX = 99;
 function isLanguage(x2) {
   return typeof x2 === "string" && new RegExp("^\\p{L}[\\p{L}\\p{M} ()-]{0,39}$", "u").test(x2);
@@ -144816,14 +145077,20 @@ function isLanguage(x2) {
 var isSlots = (n3) => Number.isInteger(n3) && n3 >= 1 && n3 <= SLOTS_MAX;
 async function readBoardSettings(root5) {
   const raw = await readJson(join23(root5, BOARD_FILE)).catch(() => void 0);
-  if (raw?.v !== 1) return { lines: false, share: false, slots: {} };
+  if (raw?.v !== 1) return { lines: false, slots: {} };
   const slots = Object.fromEntries(Object.entries(raw.slots ?? {}).filter(([, n3]) => isSlots(n3)));
-  return { lines: raw.lines === true, ...raw.lines === true && isLanguage(raw.language) ? { language: raw.language } : {}, share: raw.share === true, slots };
+  return { lines: raw.lines === true, ...raw.lines === true && isLanguage(raw.language) ? { language: raw.language } : {}, slots };
+}
+async function sharesWork(mesh) {
+  const raw = await readJson(join23(mesh.dir, SHARE_FILE)).catch(() => void 0);
+  return raw?.v === 1 && raw.share === true;
 }
 async function localRow(mesh, sid, device, env4, now) {
   const files = new SessionFiles(mesh, sid, env4);
-  const [state2, work, said4] = await Promise.all([files.load(), readWork(files), readSaid(files)]);
-  if (state2 === void 0 || state2.ended === true || work === void 0) return void 0;
+  const state2 = await files.load();
+  if (state2 === void 0 || state2.ended === true) return void 0;
+  const [work, said4] = await Promise.all([readWork(files), readSaid(files)]);
+  if (work === void 0) return void 0;
   const live = await files.isLiveElsewhere();
   const saved = await fs14.stat(files.statePath).then((s3) => s3.mtimeMs, () => 0);
   const gone = Math.min(now, Math.max(work.seen, said4?.at ?? 0, Math.floor(saved)));
@@ -144831,9 +145098,9 @@ async function localRow(mesh, sid, device, env4, now) {
   return { address: state2.address ?? `${state2.name}@${device}`, sid, kind: state2.kind, live, work: shown({ work, said: said4, live, gone, pending: pending2 }, now), ...state2.cwd === void 0 ? {} : { cwd: state2.cwd } };
 }
 var readRow = (...of) => localRow(...of).catch(() => void 0);
-async function localWork(mesh, device, env4, now) {
+async function localWork(mesh, sids, device, env4, now) {
   const out = /* @__PURE__ */ new Map();
-  for (const sid of await listSessions(mesh)) {
+  for (const sid of sids) {
     const row2 = await readRow(mesh, sid, device, env4, now);
     if (row2 !== void 0) out.set(sid, row2.work);
   }
@@ -144878,9 +145145,9 @@ function groups(rows, here, slots) {
   });
 }
 var busyText = (g5) => g5.of === 0 ? "" : `${g5.busy} of ${g5.of} busy`;
-function boardLines(all, hidden, now, settings, scope) {
+function boardLines(all, hidden, now, settings, scope, columns2 = Infinity) {
   const rows = all.flatMap((g5) => g5.rows);
-  const cells = rows.map((r6) => ({ mark: r6.work.needs_person ? "!" : " ", address: sanitizeForDisplay(r6.address), state: stateText(r6.work, now), words: wordsText(r6.work, now) }));
+  const cells = rows.map((r6) => ({ mark: r6.work.needs_person ? "!" : " ", address: sanitizeForDisplay(r6.address), state: stateText(r6.work, now), work: r6.work }));
   const wide = (key3) => Math.max(0, ...cells.map((c5) => c5[key3].length));
   const [a5, s3] = [wide("address"), wide("state")];
   const need2 = needText(rows.filter((r6) => r6.work.needs_person).length);
@@ -144888,7 +145155,7 @@ function boardLines(all, hidden, now, settings, scope) {
     `SESSIONS${need2 === "" ? "" : `  ${need2}`}`,
     ...rows.length === 0 ? ["  No agent session."] : [],
     ...all.flatMap((g5) => {
-      const lines = cells.splice(0, g5.rows.length).map((c5) => `${c5.mark} ${c5.address.padEnd(a5)}  ${c5.state.padEnd(s3)}  ${c5.words}`.trimEnd());
+      const lines = cells.splice(0, g5.rows.length).map((c5) => `${c5.mark} ${c5.address.padEnd(a5)}  ${c5.state.padEnd(s3)}  ${wordsText(c5.work, now, columns2 - a5 - s3 - 6)}`.trimEnd());
       return all.length === 1 ? lines : [`${sanitizeForDisplay(g5.device)}  ${busyText(g5)}`.trimEnd(), ...lines];
     }),
     ...hidden === 0 ? [] : [`(${hidden} offline for over a day not shown)`],
@@ -144899,51 +145166,61 @@ function boardLines(all, hidden, now, settings, scope) {
 }
 async function boardCommand(d6) {
   const [action, extra, more] = d6.positional;
-  const look = d6.flags.has("watch") || d6.flags.has("json");
+  const look2 = d6.flags.has("watch") || d6.flags.has("json");
   const language = d6.flags.get("language");
-  if (action !== void 0 && look || action !== "on" && language !== void 0) throw usage();
+  if (action !== void 0 && look2 || action !== "on" && language !== void 0) throw usage();
   if (action === "share" && (extra === "on" || extra === "off") && more === void 0) return setShare(d6, extra === "on");
   if (action === "slots" && extra !== void 0 && more !== void 0 && d6.positional.length === 3) return setSlots(d6, extra, more);
   if (extra !== void 0) throw usage();
   if (action === "on" || action === "off") return setLines(d6, action, language);
   if (action !== void 0) throw usage();
   const { files, device } = await d6.mesh();
-  const devices2 = await d6.devices(files);
-  const others = devices2.length < 2 ? void 0 : await d6.others().catch((error64) => error64.message);
+  return show(d6, files, device, await d6.devices(files));
+}
+async function show(d6, files, device, devices2) {
+  const alone = devices2.length < 2;
+  let others;
+  let why = alone ? "no other device is in the mesh." : "";
+  let asked = -Infinity;
+  let last = "";
   try {
-    return await show(d6, files, device, devices2, others);
+    for (; ; ) {
+      if (!alone && others === void 0 && d6.now() - asked >= RELAY_AGAIN_MS) {
+        others = await d6.others().catch((error64) => void (why = sanitizeForDisplay(error64.message)));
+        asked = d6.now();
+      }
+      last = await look(d6, files, device, devices2, others, why, last);
+      if (!d6.flags.has("watch")) return 0;
+      await d6.pause(WATCH_MS);
+      if (d6.signal.aborted) return 0;
+    }
   } finally {
-    if (typeof others === "object") await others.stop();
+    await others?.stop();
   }
 }
-async function show(d6, files, device, devices2, others) {
-  const scope = others === void 0 ? "This computer only: no other device is in the mesh." : typeof others === "string" ? `This computer only: ${sanitizeForDisplay(others)}` : "This computer, and what your other devices share with it.";
-  let last = "";
-  for (; ; ) {
-    const now = d6.now();
-    const settings = await readBoardSettings(d6.root);
-    const { rows: own2, hidden } = await localBoard(files, device, d6.fsEnv, now, d6.homedir);
-    const forgotten = await new ForgottenList(files.forgottenPath, d6.fsEnv, Date.now).read();
-    const theirs = typeof others === "object" ? otherRows(others.rows(), forgotten, now) : [];
-    const slots = Object.fromEntries(devices2.flatMap((x2) => settings.slots[x2.id] === void 0 ? [] : [[x2.name, settings.slots[x2.id]]]));
-    const all = groups([...own2, ...theirs], device, slots);
-    if (d6.flags.has("json")) {
-      const sessions = byNeed(all.flatMap((g5) => g5.rows));
-      const key3 = JSON.stringify([sessions.map((r6) => ({ ...r6, work: { ...r6.work, seen: void 0 } })), slots]);
-      if (key3 !== last) d6.out(JSON.stringify({ v: 1, at: now, scope: typeof others === "object" ? "devices" : "computer", devices: all.map(({ device: name, busy, of }) => ({ name, busy, of })), sessions }));
-      last = key3;
-    } else {
-      const text2 = boardLines(all, hidden, now, settings, scope).join("\n");
-      if (text2 !== last) {
-        d6.clear?.();
-        d6.out(text2);
-      }
-      last = text2;
-    }
-    if (!d6.flags.has("watch")) return 0;
-    await d6.pause(WATCH_MS);
-    if (d6.signal.aborted) return 0;
+async function look(d6, files, device, devices2, others, why, last) {
+  const peers2 = others?.isOpen() === true ? others.rows() : void 0;
+  const scope = peers2 !== void 0 ? "This computer, and what your other devices share with it." : `This computer only: ${others === void 0 ? why : "the connection to the relay is down. It is tried again."}`;
+  const now = d6.now();
+  const settings = await readBoardSettings(d6.root);
+  const { rows: own2, hidden } = await localBoard(files, device, d6.fsEnv, now, d6.homedir);
+  const forgotten = await new ForgottenList(files.forgottenPath, d6.fsEnv, Date.now).read();
+  const theirs = peers2 === void 0 ? [] : otherRows(peers2, forgotten, now);
+  const slots = Object.fromEntries(devices2.flatMap((x2) => settings.slots[x2.id] === void 0 ? [] : [[x2.name, settings.slots[x2.id]]]));
+  const all = groups([...own2, ...theirs], device, slots);
+  if (d6.flags.has("json")) {
+    const sessions = byNeed(all.flatMap((g5) => g5.rows));
+    const from = peers2 === void 0 ? "computer" : "devices";
+    const key3 = JSON.stringify([from, sessions.map((r6) => ({ ...r6, work: { ...r6.work, seen: void 0 } })), slots]);
+    if (key3 !== last) d6.out(JSON.stringify({ v: 1, at: now, scope: from, devices: all.map(({ device: name, busy, of }) => ({ name, busy, of })), sessions }));
+    return key3;
   }
+  const text2 = boardLines(all, hidden, now, settings, scope, d6.columns()).join("\n");
+  if (text2 !== last) {
+    d6.clear?.();
+    d6.out(text2);
+  }
+  return text2;
 }
 var usage = () => new SetupError(`usage: ${BOARD_USAGE}`);
 async function change(d6, to) {
@@ -144953,6 +145230,7 @@ async function change(d6, to) {
 }
 function shareTerms(trusted2) {
   return [
+    "This is for one mesh. Another mesh this device is in has its own setting.",
     `Your sessions on this device then tell what they do to the devices you trust from here: ${trusted2.length === 0 ? "none yet" : trusted2.map(sanitizeForDisplay).join(", ")}.`,
     "That is the state, the kind of activity, and the line the agent wrote if you asked for lines (wim board on).",
     "The other devices of the mesh no longer see the folder and branch of these sessions.",
@@ -144964,14 +145242,16 @@ function shareTerms(trusted2) {
 }
 async function setShare(d6, on2) {
   d6.person(`wim board share ${on2 ? "on" : "off"}`);
+  const { files, id: id3 } = await d6.mesh();
   if (on2) {
-    const { files, id: id3 } = await d6.mesh();
     const config2 = await files.loadConfig();
     if (config2.share_cards === false) throw new SetupError(`share_cards is false in ${files.configPath}: this device shares nothing about its sessions, so sharing stays off. Set it to true first if you want this`);
     const trusted2 = (await d6.devices(files)).filter((x2) => x2.id !== id3 && policyLevel(config2, x2.id) === "deliver").map((x2) => x2.name);
     if (!await d6.confirm(shareTerms(trusted2), "Share what your sessions do?")) return 1;
   }
-  await change(d6, (s3) => ({ ...s3, share: on2 }));
+  await d6.usable();
+  const path2 = join23(files.dir, SHARE_FILE);
+  await withLock(`${path2}.lock`, async () => writeJson(path2, { v: 1, share: on2 }, d6.fsEnv), d6.fsEnv);
   d6.out(on2 ? "Sharing is on. Your other devices see it within about a minute. Do the same on each device whose sessions you want to see." : "Sharing is off. What was shared is replaced within about a minute, for each session that is connected.");
   return 0;
 }
@@ -145170,6 +145450,7 @@ var FOLLOW_READ_MAX = 1024 * 1024;
 var TIE_SLACK = 16;
 var READ_FLAGS = constants3.O_RDONLY | noFollow(constants3);
 var openHistory = (path2) => openNoFollow(path2, READ_FLAGS);
+var LOOK_AWAY_MS = 5e3;
 var CI_PREVIEWS_MAX = 16;
 var CI_PREVIEW_TTL_MS = 10 * 6e4;
 var TURN_MARKS_MAX = 16;
@@ -145217,7 +145498,9 @@ var Args = {
   // A UI that is about to start a turn in a local session for what arrived marks it a mesh turn first.
   "mesh-turn": external_exports.object({ session: external_exports.string().min(1).max(200) }),
   // And takes that mark back when the turn could not be started.
-  "mesh-turn-release": external_exports.object({ token: external_exports.string().min(1).max(64) })
+  "mesh-turn-release": external_exports.object({ token: external_exports.string().min(1).max(64) }),
+  // Whether the person looks at the board now: what this computer's sessions do is read less often while no one does.
+  "board-look": external_exports.object({ looking: external_exports.boolean() })
 };
 var RequestError = class extends Error {
   code;
@@ -145273,7 +145556,11 @@ async function runEvents(d6) {
       return { name: dev.name, id: dev.id, role: dev.role, policy: policyLevel(s3.config, dev.id), self: dev.id === myDevice, ...by === void 0 ? {} : { added_by: by.name, added_by_id: by.id } };
     });
   }
+  const forPane = d6.agent === void 0;
+  const known2 = () => s3.knownPeers({ forPane });
   let works = /* @__PURE__ */ new Map();
+  let worksAt = -Infinity;
+  let looking = false;
   const workOf = (p4) => {
     const minute = (t2) => Math.floor(t2 / 6e4) * 6e4;
     if (p4.work !== void 0) return { work: { ...p4.work, ...p4.work.seen === void 0 ? {} : { seen: minute(p4.work.seen) } } };
@@ -145285,17 +145572,26 @@ async function runEvents(d6) {
     return { work: { ...rest, seen, state: "offline", since: s3.hereTime(p4.since), needs_person: false } };
   };
   let boardSaid = "";
-  async function boardPass(set2) {
+  async function boardPass() {
+    if (d6.board === void 0) return;
+    const set2 = await d6.board();
     const off2 = (await d6.mesh.loadConfig()).share_cards === false;
     const slots = Object.fromEntries(s3.roster.devices.flatMap((x2) => set2.slots[x2.id] === void 0 ? [] : [[x2.name, set2.slots[x2.id]]]));
-    const row2 = { share: set2.share && !off2, ...off2 ? { off: "share_cards" } : {}, slots };
+    const row2 = { share: !off2 && await sharesWork(d6.mesh), ...off2 ? { off: "share_cards" } : {}, slots };
     if (boardSaid !== JSON.stringify(row2)) emit("board", row2);
     boardSaid = JSON.stringify(row2);
   }
   async function workPass() {
-    works = await localWork(d6.mesh, d6.device.name, d6.env, d6.now());
-    if (d6.board !== void 0) await boardPass(await d6.board());
-    if (synced) peers2 = diff("peer", shownRows(s3.knownPeers()).map(sessionRow), (r6) => r6["address"], peers2, peerGone);
+    if (!looking && Math.abs(d6.now() - worksAt) < LOOK_AWAY_MS) return;
+    await readWorks();
+    await forgottenPass();
+    if (synced) peers2 = diff("peer", shownRows(known2()).map(sessionRow), (r6) => r6["address"], peers2, peerGone);
+    await boardPass();
+  }
+  async function readWorks() {
+    worksAt = d6.now();
+    const sids = known2().flatMap((p4) => p4.address.endsWith(`@${d6.device.name}`) && p4.sid !== void 0 ? [p4.sid] : []);
+    works = await localWork(d6.mesh, sids, d6.device.name, d6.env, d6.now());
   }
   const sessionRow = (p4) => ({
     address: p4.address,
@@ -145476,6 +145772,7 @@ async function runEvents(d6) {
         pauseStarts.set(pauseKey(row2), holdStart(h6.row));
       }
     }
+    await readWorks();
     forgotten = await hideList.read();
     forgottenJson = JSON.stringify(forgotten);
     const rows = shownRows(all);
@@ -145484,7 +145781,7 @@ async function runEvents(d6) {
     emit("snapshot", { devices: devs, sessions: rows.map(sessionRow), rooms: roomsOf(rows), leases: leaseRows, held: heldRows, breakers: [...paused.values()], joins: joinRows, forgotten });
   }
   async function peerRows() {
-    return s3.link?.isOpen === true ? s3.listPeers({ forPane: true }).catch(() => s3.knownPeers()) : s3.knownPeers();
+    return s3.link?.isOpen === true ? s3.listPeers({ forPane }).catch(known2) : known2();
   }
   async function forgottenPass() {
     const next = await hideList.read();
@@ -145493,9 +145790,9 @@ async function runEvents(d6) {
     forgotten = next;
     forgottenJson = text2;
     emit("forgotten", { entries: next });
-    if (synced) peers2 = diff("peer", shownRows(s3.knownPeers()).map(sessionRow), (r6) => r6["address"], peers2, peerGone);
+    if (synced) peers2 = diff("peer", shownRows(known2()).map(sessionRow), (r6) => r6["address"], peers2, peerGone);
     else {
-      for (const p4 of s3.knownPeers()) {
+      for (const p4 of known2()) {
         if (!peers2.has(p4.address) || !isForgotten(p4, next)) continue;
         peers2.delete(p4.address);
         emit("peer", { address: p4.address, removed: true });
@@ -145503,7 +145800,7 @@ async function runEvents(d6) {
     }
   }
   function overduePass() {
-    for (const p4 of shownRows(s3.knownPeers())) {
+    for (const p4 of shownRows(known2())) {
       const was = peers2.get(p4.address);
       if (was === void 0 || p4.checkIn !== void 0 || JSON.parse(was)["check_in"] === void 0) continue;
       const row2 = sessionRow(p4);
@@ -145526,8 +145823,8 @@ async function runEvents(d6) {
   const peerGone = (r6) => ({ address: r6["address"] });
   const messageRow = (e6, session) => ({ ...e6, session, ...e6.dir === "out" ? { to: e6.peer.split(",") } : {} });
   async function addressOf(sid) {
-    const known2 = addresses.get(sid);
-    if (known2 !== void 0) return known2;
+    const known3 = addresses.get(sid);
+    if (known3 !== void 0) return known3;
     const state2 = await new SessionFiles(d6.mesh, sid, d6.env).load();
     const address = state2?.address ?? `${state2?.name ?? "?"}@${d6.device.name}`;
     if (state2?.address !== void 0) addresses.set(sid, address);
@@ -145601,7 +145898,6 @@ async function runEvents(d6) {
   async function poll() {
     await forgottenPass();
     overduePass();
-    await workPass();
     await follow(false);
     await heldPass();
     await joinsPass();
@@ -145793,6 +146089,10 @@ async function runEvents(d6) {
         if (turnMarks.size > TURN_MARKS_MAX) turnMarks.delete(turnMarks.keys().next().value);
         return { session, token };
       }
+      case "board-look": {
+        looking = a5.looking;
+        return {};
+      }
       case "mesh-turn-release": {
         const { token } = a5;
         const marks = turnMarks.get(token) ?? [];
@@ -145857,7 +146157,7 @@ async function runEvents(d6) {
   });
   s3.on("peers", () => {
     if (!synced) return;
-    peers2 = diff("peer", shownRows(s3.knownPeers()).map(sessionRow), (r6) => r6["address"], peers2, peerGone);
+    peers2 = diff("peer", shownRows(known2()).map(sessionRow), (r6) => r6["address"], peers2, peerGone);
   });
   s3.on("receipt", (f7) => emit("receipt", { id: f7.id, to: f7.to, status: f7.status }));
   s3.on(
@@ -145869,7 +146169,7 @@ async function runEvents(d6) {
   forgotten = await hideList.read();
   forgottenJson = JSON.stringify(forgotten);
   held2 = await heldNow2();
-  await workPass();
+  await boardPass();
   joins = remember2(await joinsNow(), joinKey);
   devices2 = remember2(await deviceRows2(), (r6) => r6["id"]);
   s3.start();
@@ -145877,7 +146177,8 @@ async function runEvents(d6) {
   const tick = setInterval(() => {
     if (busy) return;
     busy = true;
-    void poll().catch(() => void 0).finally(() => busy = false);
+    const failed = () => void 0;
+    void poll().catch(failed).then(workPass).catch(failed).finally(() => busy = false);
   }, d6.pollMs ?? 500);
   const leaseTick = setInterval(() => void leasePass().catch(() => void 0), d6.leasePollMs ?? 5e3);
   const stopping = new AbortController();
@@ -147859,11 +148160,11 @@ function psTable(text2) {
   }
   return out;
 }
-async function walk(pid, levels, look) {
+async function walk(pid, levels, look2) {
   const chain2 = [];
-  let self2 = await look(pid);
+  let self2 = await look2(pid);
   while (self2 !== void 0 && self2.ppid > 0 && chain2.length < levels) {
-    const parent = await look(self2.ppid);
+    const parent = await look2(self2.ppid);
     if (parent === void 0) break;
     chain2.push({ pid: self2.ppid, start: parent.start });
     self2 = parent;
@@ -148157,7 +148458,7 @@ async function readPointer(dir) {
   const chain2 = parseChain(raw?.chain);
   return raw?.v === 1 && Number.isSafeInteger(raw.pid) && chain2 !== void 0 && chain2.length > 0 ? { pid: raw.pid, chain: chain2 } : void 0;
 }
-async function runs(files, pid, env4) {
+async function runs2(files, pid, env4) {
   return lockHeldBy(files.liveLock, pid, env4);
 }
 async function sessionFor(mesh, mine3, env4) {
@@ -148165,7 +148466,7 @@ async function sessionFor(mesh, mine3, env4) {
   for (const sid of await listSessions(mesh)) {
     const files = new SessionFiles(mesh, sid, env4);
     const pointer2 = await readPointer(files.dir);
-    if (pointer2 === void 0 || !await runs(files, pointer2.pid, env4)) continue;
+    if (pointer2 === void 0 || !await runs2(files, pointer2.pid, env4)) continue;
     const level = mine3.findIndex((a5) => pointer2.chain.some((b6) => sameProcess(a5, b6)));
     if (level >= 0) found2.push({ files, level, direct: sameProcess(pointer2.chain[0], mine3[level]) });
   }
@@ -148206,223 +148507,6 @@ function readInput(stream, max = HOOK_INPUT_MAX, ms = HOOK_INPUT_MS) {
 import { promises as fs17 } from "node:fs";
 import { basename as basename9, dirname as dirname14, isAbsolute as isAbsolute6, join as join27, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-
-// src/permits.ts
-import { posix as posix4 } from "node:path";
-var PERMIT_TOOLS = /* @__PURE__ */ new Set(["Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch"]);
-function mcpTool(tool2) {
-  const m5 = /^mcp__(.+?)__(.+)$/.exec(tool2);
-  return m5 === null ? void 0 : { server: m5[1], tool: m5[2] };
-}
-var VIEW = { lines: 36, width: 56, chars: 2600 };
-var GUARDED = [
-  ["Claude Code's settings", [".claude", ".claude.json", ".mcp.json", "managed-settings.json", "managed-settings.d", "managed-mcp.json", "/etc/claude-code", "application support/claudecode", "program files/claudecode", "programdata/claudecode", "claude_config_dir"]],
-  ["worldinmotion's own state", [".config/worldinmotion", "wim_home"]],
-  ["a credential store", [...CREDENTIAL_DIRS.map((d6) => d6.replaceAll("\\", "/").toLowerCase()), ...CREDENTIAL_FILES, "authorized_keys"]],
-  [
-    "what runs when a shell or a session starts",
-    [
-      ...[".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/fish", ".config/autostart", ".config/systemd", "crontab", "launchagents", "launchdaemons"],
-      ...["profile", "bashrc", "bash.bashrc", "bash_logout", "bash.bash_logout", "bash_completion.d", "zshrc", "zshenv", "zprofile", "zlogin", "zlogout", "zsh", "fish", "csh.cshrc", "csh.login", "environment", "environment.d", "xdg/autostart"].map((n3) => `/etc/${n3}`),
-      ...["cron", "cron.d", "anacrontab", "periodic", "systemd", "init.d", "rc.local", "rc.common", "launchd.conf", "ld.so.preload"].map((n3) => `/etc/${n3}`),
-      ...["/lib/systemd", "/run/systemd", "/var/spool/cron", "/var/at", "/usr/lib/cron"]
-    ]
-  ],
-  ["who can sign in or act as an administrator", ["sudoers", "sudoers.d", "sudo.conf", "doas.conf", "pam.d", "pam.conf", "passwd", "master.passwd", "shadow", "gshadow", "group", "ssh", "polkit-1", "authorization"].map((n3) => `/etc/${n3}`)],
-  ["Git's settings or hooks", ["/etc/gitconfig", ".gitconfig", ".config/git", ".git/hooks", ".git/config", "core.hookspath", ".husky"]]
-];
-var escaped = (s3) => s3.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-var named = (name, before) => `${name.startsWith("/") ? "" : `(?<![${before}])`}${escaped(name)}(?![a-z0-9_-])`;
-var GUARDS = GUARDED.map(([what, names3]) => ({ what, re: new RegExp(names3.map((n3) => named(n3, "a-z0-9_-")).join("|")) }));
-function guardedPlaces(home2) {
-  return GUARDED.flatMap(([, names3]) => names3.map((n3) => n3.startsWith("/") ? n3 : `${home2.replace(/[\\/]$/, "")}/${n3}`));
-}
-var COMMANDS = [
-  ["a worldinmotion command", /(?<![a-z0-9_.-])(?:wim|worldinmotion)(?:\.mjs|\.cmd|\.exe|\.ps1)?(?:@[^\s"']{1,300})?["']?\s+["']?[a-z-]/],
-  ["Claude Code itself", /(?<![a-z0-9_.-])claude(?:\.cmd|\.exe)?["']?\s+["']?(?:-|(?:mcp|config|plugins?|settings|auth|login|logout|setup-token|install|update|migrate-installer)\b)/],
-  ["a permission bypass", /--(?:allow-)?dangerously-|bypasspermissions|--permission-mode|--allowed-?tools/]
-];
-function gitConfig(text2) {
-  let at = "over";
-  for (const word2 of text2.split(/\s+/)) {
-    if (at !== "over" && /^config(?![a-z0-9_/.-])/.test(word2)) return true;
-    if (/(?<![a-z0-9_-])git(?:\.exe)?$/.test(word2)) at = "options";
-    else if (at !== "over") at = /^-./.test(word2) ? "value" : at === "value" ? "options" : "over";
-  }
-  return false;
-}
-function strings(input2) {
-  const out = [];
-  const left = [{ name: "", value: input2 }];
-  for (let next = left.pop(); next !== void 0; next = left.pop()) {
-    const { name, value: value3 } = next;
-    if (typeof value3 === "string") out.push({ name, text: value3 });
-    else if (Array.isArray(value3)) for (const v of value3) left.push({ name, value: v });
-    else if (typeof value3 === "object" && value3 !== null) {
-      for (const [k5, v] of Object.entries(value3)) {
-        out.push({ name: "", text: k5 });
-        left.push({ name: k5, value: v });
-      }
-    }
-  }
-  return out;
-}
-var SECRET_NAME2 = /(?:pass(?:word|wd|phrase)?|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|cookie)$/i;
-var SECRET_TEXT = [
-  /(?:pass(?:word|wd|phrase)|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)=(?!["']?[$`(<{%])["']?[^\s"'$]{4}/i,
-  /(?:pass(?:word|wd|phrase)|pswd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)["']?\s*[=:]\s*["']?(?=[^\s"'$({<]{0,200}\d)(?=[^\s"'$({<]{0,200}[a-z])[^\s"'$({<]{8}/i,
-  /(?<![a-z])pass=(?!["']?[$`(<{%])["']?[^\s"'$]{3}/i,
-  /(?<=[a-z0-9]_)pwd=(?!["']?[$`(<{%/.])["']?[^\s"'$]{3}/i,
-  // In quotes, a password may hold spaces.
-  /(?:(?<![a-z])pass|(?<=[a-z0-9]_)pwd|pass(?:word|wd|phrase)|pswd|secret)=["'](?![$`(<{%])[^"'\n$]{4}/i,
-  /--(?:password|passphrase|secret|token|api-key)\s+(?!["']?[$`(<{])\S{4}/i,
-  /--(?:password|passphrase)-(?:stdin|fd)|(?<![a-z0-9_.-])chpasswd(?![a-z0-9_-])/,
-  // An Authorization header with any scheme, or with none, and one of a site's own (`X-Auth: ...`).
-  /authorization["']?\s*[:=]\s*["']?(?:token|bearer|basic|digest|apikey|key|bot)\s+(?!\$)[^\s"'$]{6}/i,
-  /authorization["']?\s*[:=]\s*["']?(?!\$)[^\s"'$]{12}/i,
-  /(?<![a-z0-9-])x-[a-z0-9-]{0,40}(?:auth|key|token|secret|signature|session)[a-z0-9-]{0,40}\s*:\s*(?=[^\s"'$]{0,200}\d)[^\s"'$]{12}/i,
-  // Keys known by how they start, beyond those no message may hold (findSecrets): a test key opens an account too.
-  /(?<![a-z0-9])(?:[sr]k_test_|whsec_)[a-z0-9+/=]{10}/i,
-  // A webhook's address is all it takes to post there.
-  /hooks\.slack\.com\/(?:services|workflows|triggers)\/\w|discord(?:app)?\.com\/api\/webhooks\/\w|\.webhook\.office\.com\/\w/i,
-  /\bbearer\s+(?!\$)[a-z0-9._~+/=-]{12}/i,
-  /\bbasic\s+(?!\$)[a-z0-9+/=]{12}/i,
-  /:\/\/[^/\s:@]+:(?!\$)[^/\s@]+@/
-];
-var program = (names3) => new RegExp(`(?<![a-z0-9_.-])(?:${names3})(?:\\.exe)?(?=\\s)`, "gi");
-var GIVEN = `(?!["']?[$\`(])["']?[^\\s"']`;
-var SECRET_OPTIONS = [
-  [program("mysql[a-z]{0,20}|mariadb[a-z-]{0,20}"), new RegExp(`(?<=\\s)-p${GIVEN}`, "g")],
-  [program("sshpass"), new RegExp(`(?<=\\s)-p\\s*${GIVEN}`, "g")],
-  [program("redis-cli"), new RegExp(`(?<=\\s)(?:-a|--pass)[\\s=]+${GIVEN}`, "gi")],
-  [program("docker|podman|nerdctl|buildah|skopeo|helm|oras|crane"), /\blogin\b/g, new RegExp(`(?<=\\s)-p\\s*${GIVEN}`, "g")],
-  [program("curl|wget|https?|xh"), /(?<=\s)(?:-u|--user|-U|--proxy-user)[\s=]*["']?[^\s"':$=][^\s"':$]*:(?!\$)[^\s"']/g],
-  [program("openssl"), new RegExp(`(?<=\\s)(?:-[kK]\\s+${GIVEN}|-pass(?:in|out)?\\s+["']?pass:(?!["']?[$\`(])[^\\s"'])`, "g")],
-  [program("sudo"), /(?<=\s)(?:-[a-z]*S|--stdin)(?![a-z])/g],
-  [program("passwd"), /--stdin/g]
-];
-function inOrder2(text2, steps) {
-  let at = 0;
-  return steps.every((step) => {
-    step.lastIndex = at;
-    const found2 = step.test(text2);
-    at = step.lastIndex;
-    return found2;
-  });
-}
-var secretOption = (text2) => text2.split(/[\n;|&]/).some((command5) => SECRET_OPTIONS.some((steps) => inOrder2(command5, steps)));
-function holdsSecret(parts) {
-  return parts.some(({ name, text: text2 }) => text2 !== "" && SECRET_NAME2.test(name) || findSecrets(text2).length > 0 || SECRET_TEXT.some((re) => re.test(text2)) || secretOption(text2));
-}
-var ENV_FILE = /(?<![a-z0-9_-])\.env(?:rc|\.[a-z0-9_.-]+)?(?![a-z0-9_-])/;
-var plain = (text2) => text2.replaceAll("\\", "/").toLowerCase();
-function names2(text2, roots) {
-  return roots.some((root5) => new RegExp(named(plain(root5).replace(/\/+$/, ""), "a-z0-9_.-")).test(text2));
-}
-var REMOVERS = /* @__PURE__ */ new Set(["rm", "rmdir", "unlink", "del", "erase", "rd", "remove-item", "ri"]);
-var isAll = (part) => {
-  const p4 = part.replace(/\[[^\][]*\]/g, "*");
-  return p4 === "" || p4 === "." || /[*?{]/.test(p4) && !/[a-z0-9_]/i.test(p4);
-};
-function withoutEnd(path2) {
-  const parts = path2.split("/");
-  while (parts.length > 1 && isAll(parts.at(-1))) parts.pop();
-  return parts.length === 1 && parts[0] !== "" && isAll(parts[0]) ? "." : parts.join("/");
-}
-function removals(command5) {
-  return command5.split(/[;&|()\n`]+/).flatMap(
-    (part) => [part.split(/\s+/).map((w) => w.replace(/["']/g, "").replaceAll("\\", "/")), [...part.matchAll(/(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\])+/g)].map(([w]) => w.replace(/["']/g, "").replace(/\\(.)/g, "$1"))].flatMap((all) => {
-      const at = all.findIndex((w) => REMOVERS.has(w.slice(w.lastIndexOf("/") + 1).toLowerCase()));
-      return at === -1 ? [] : all.slice(at + 1).flatMap((w) => w === "" || w.startsWith("-") ? [] : [withoutEnd(w)]);
-    })
-  );
-}
-function isTop(path2) {
-  const to = posix4.normalize(plain(path2) || "/").replace(/(?<=.)\/$/, "");
-  const from = to.replace(/^(?:\/private(?=\/|$)|\/system\/volumes\/data(?=\/|$)|\/proc\/[^/]+\/root(?=\/|$))+/, "");
-  return /^(?:~[^/]*|\$home|\$\{home\}|\$pwd|\$\{pwd\}|\$env:(?:userprofile|home)|%userprofile%|\.|(?:\.\.\/)*\.\.|\*|[a-z]:)$/.test(to) || [to, from].some((p4) => /^(?:[a-z]:|\/mnt\/[a-z])?(?:\/[^/]*)?$/.test(p4) || /^(?:[a-z]:|(?:\/mnt|\/cygdrive)?\/[a-z]|\/var|\/usr|\/export)?\/(?:home|users)\/[^/]+$/.test(p4) || /^\/(?:mnt|volumes|media|run\/media\/[^/]+|media\/[^/]+|system\/volumes)\/[^/]+$/.test(p4));
-}
-var removesTooMuch = (command5) => removals(command5).some(isTop);
-var STACKED = new RegExp("\\p{M}{4}", "u");
-var runs2 = (tool2) => mcpTool(tool2) !== void 0 || tool2 === "Bash" || tool2 === "PowerShell";
-function permitRefusal(call, paths = [], roots = [], spoken = []) {
-  const mcp2 = mcpTool(call.tool);
-  if (mcp2 === void 0 && !PERMIT_TOOLS.has(call.tool)) return `${call.tool} is not a tool another device is asked about`;
-  if (mcp2 !== void 0 && /worldinmotion|(?:^|_)wim(?:_|$)/i.test(mcp2.server)) return "it is one of worldinmotion's own tools";
-  const parts = [...strings(JSON.parse(call.input)), { name: "", text: call.cwd }];
-  if (parts.some((p4) => new RegExp("\\p{Surrogate}", "u").test(p4.text) || sanitizeForDisplay(p4.text) !== p4.text)) return "it holds hidden or control characters";
-  if (parts.some((p4) => STACKED.test(p4.text.normalize("NFD")))) return "it holds letters with more marks than can be shown";
-  if (holdsSecret(parts)) return "it looks like it holds a secret";
-  const run2 = runs2(call.tool);
-  if (run2 && parts.some((p4) => p4.name === "" && p4.text.toLowerCase() === "dangerouslydisablesandbox")) return "it asks to leave the sandbox";
-  if ([...parts.filter((p4) => run2 || /path$/.test(p4.name)).map((p4) => p4.text), ...paths].some((t2) => ENV_FILE.test(plain(t2)))) return "it touches an environment file, which may hold secrets";
-  for (const text2 of [...parts.map((p4) => p4.text), ...paths, ...spoken]) {
-    for (const t2 of [plain(text2), text2.replace(/["'\\]/g, "").toLowerCase()]) {
-      if (names2(t2, roots)) return "it touches the directory Claude Code or worldinmotion keeps its state in";
-      const guard = GUARDS.find((g5) => g5.re.test(t2)) ?? (run2 ? COMMANDS.map(([what, re]) => ({ what, re })).find((c5) => c5.re.test(t2)) : void 0);
-      if (guard !== void 0) return `it touches ${guard.what}`;
-      if (run2 && gitConfig(t2)) return "it touches Git's settings or hooks";
-    }
-    if (run2 && removesTooMuch(text2)) return "it removes a whole directory tree at the top of a disk or a home";
-  }
-  return void 0;
-}
-var TAB = "\u21E5   ";
-var VAST = /[\ufdfd\u2e3a\u2e3b\u{12000}-\u{1254f}]/u;
-function columns(c5) {
-  if (VAST.test(c5)) return 18;
-  return /[\x20-\x7e\u21e5]/.test(c5) ? 1 : Math.max(2, [...c5.normalize("NFKC")].length);
-}
-function breadth(c5) {
-  if (/[WMm@%]/.test(c5)) return 1.9;
-  if (/[A-HJ-Zw&+<=>~#^]/.test(c5)) return 1.5;
-  if (/[ ijlI.,:;'!()[\]/\\ft-]/.test(c5)) return 0.65;
-  if (c5 === TAB[0]) return 2;
-  if (/[\x20-\x7e\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uf900-\ufaff\uff01-\uff60]/.test(c5)) return columns(c5);
-  const most = /[\u00a0-\u058f\u1e00-\u1fff]/.test(c5) ? 2.6 : /[\u2000-\u2bff\u{1f000}-\u{1faff}]/u.test(c5) ? 3.2 : 5;
-  return Math.max(most, columns(c5));
-}
-function pieces(text2) {
-  const out = [""];
-  let used = 0;
-  let wide = 0;
-  for (const c5 of text2) {
-    used += columns(c5);
-    wide += breadth(c5);
-    if (used > VIEW.width || wide > VIEW.width) {
-      out.push("");
-      used = columns(c5);
-      wide = breadth(c5);
-    }
-    out[out.length - 1] += c5;
-  }
-  return out;
-}
-function valueLines(text2) {
-  return text2.split("\n").flatMap((line2) => pieces(line2.replaceAll("	", TAB)).map((l4, i6) => `${i6 === 0 ? "  | " : "  + "}${l4}`));
-}
-function permitView(r6, device) {
-  const mcp2 = mcpTool(r6.tool);
-  const args = Object.entries(JSON.parse(r6.input));
-  const labels = args.map(([name, value3]) => `${JSON.stringify(name)} (${typeof value3 === "string" ? "text" : "JSON"}${name === "description" && mcp2 === void 0 ? ", the agent's words, not checked" : ""}):`);
-  const values = args.flatMap(([, value3], i6) => [labels[i6], ...valueLines(typeof value3 === "string" ? value3 : JSON.stringify(value3))]);
-  const lines = [
-    `${r6.session}@${device} asks to run one tool call there.`,
-    `Device id ${r6.asker}`,
-    ...mcp2 === void 0 ? [`Tool: ${r6.tool}`] : [`MCP server: ${mcp2.server}`, `MCP tool: ${mcp2.tool}`],
-    "Folder:",
-    ...valueLines(r6.cwd),
-    ...values,
-    ...values.some((l4) => l4.startsWith("  + ")) ? ['A line that starts with "+" continues the line above it.'] : [],
-    ...[r6.cwd, ...args.flatMap(([, v]) => typeof v === "string" ? [v] : [])].some((t2) => t2.includes("	")) ? [`${TAB[0]} stands for a tab.`] : [],
-    .../[^\t\n\x20-\x7e]/.test(r6.cwd + args.map(([k5, v]) => k5 + JSON.stringify(v)).join("")) ? ["It holds characters outside plain ASCII: a letter may not be the one it looks like."] : [],
-    `Open until ${new Date(r6.expires).toTimeString().slice(0, 8)}. Approve once allows this one call and nothing after it.`
-  ];
-  if (labels.some((l4) => pieces(l4).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
-  return { lines };
-}
-
-// src/permitask.ts
 var PERMIT_OPEN_MS = 30 * 6e4;
 var PERMIT_OPEN_MAX = 8;
 var LOOK_MS = 2e3;
@@ -148489,8 +148573,8 @@ async function removesTop(texts, cwd, home2, id3 = fileId) {
 }
 async function placesOf(call, home2, shares) {
   const parts = strings(JSON.parse(call.input));
-  const named2 = parts.filter((p4) => runs2(call.tool) || /path$/.test(p4.name));
-  const [paths, spoken] = await Promise.all([named2, parts.filter((p4) => !named2.includes(p4))].map((some, i6) => reached(some.map((p4) => p4.text), call.cwd, home2, shares, i6 === 0 && runs2(call.tool))));
+  const named2 = parts.filter((p4) => runs(call.tool) || /path$/.test(p4.name));
+  const [paths, spoken] = await Promise.all([named2, parts.filter((p4) => !named2.includes(p4))].map((some, i6) => reached(some.map((p4) => p4.text), call.cwd, home2, shares, i6 === 0 && runs(call.tool))));
   return paths === void 0 || spoken === void 0 ? void 0 : { paths, spoken };
 }
 async function spellings(dirs, home2, cwd) {
@@ -148570,7 +148654,7 @@ var PermitAsker = class {
     if (places === void 0 || permitRefusal(exact, places.paths, await spellings(dirs, home2, call.cwd), places.spoken) !== void 0) return void 0;
     const above = (await led([call.cwd], call.cwd)).flatMap(upFrom);
     if (await isIn([...places.paths, ...places.spoken], [...dirs, ...[home2, ...above].flatMap(guardedPlaces)])) return void 0;
-    if (runs2(call.tool) && await removesTop(strings(JSON.parse(input2)).map((p4) => p4.text), call.cwd, home2)) return void 0;
+    if (runs(call.tool) && await removesTop(strings(JSON.parse(input2)).map((p4) => p4.text), call.cwd, home2)) return void 0;
     if (this.open.size >= PERMIT_OPEN_MAX || signal2.aborted || same.decided >= same.calls) return void 0;
     return this.wait(s3, to, request2, same, signal2);
   }
@@ -148591,13 +148675,13 @@ var PermitAsker = class {
     signal2.addEventListener("abort", stop, { once: true });
     const timer2 = setTimeout(stop, expires - this.now());
     let text2;
-    const look = async () => {
+    const look2 = async () => {
       const now = await readText(s3.mesh.approvalsPath);
       if (now === text2) return;
       if ((await approver(s3))?.choice !== to.choice) stop();
       text2 = now;
     };
-    const watch2 = setInterval(() => void look().catch(() => void 0), this.lookMs);
+    const watch2 = setInterval(() => void look2().catch(() => void 0), this.lookMs);
     void s3.permit(address, { state: "ask", tool: tool2, input: input2, cwd, expires }, { id: id3 }).then((status5) => status5 === "routed" || status5 === "queued" ? void 0 : stop(), stop);
     const verdict = await ended3;
     this.open.delete(id3);
@@ -156549,11 +156633,11 @@ var Turns = class {
 var BACKING_OFF = "Codex refused the last wake: waiting before the next try";
 var TRIPPED = `Codex refused ${BREAKER_REFUSALS} wakes in a row: what waits is not tried again until newer mail for the session arrives or the waker restarts`;
 var runPanelWake = (o3) => runWaker(o3, `panel-wake (experimental): wakes the Codex panel on ${o3.sock}`, check4);
-async function runWaker(o3, what, look) {
+async function runWaker(o3, what, look2) {
   let last;
   o3.out(`wim codex ${what} for the session ${o3.name}${o3.once ? ", one check" : `, a check every ${POLL_MS2 / 1e3} s`}.`);
   for (; ; ) {
-    const r6 = await look(o3);
+    const r6 = await look2(o3);
     const line2 = "woke" in r6 ? r6.woke : `no wake: ${r6.why}`;
     if (o3.once || o3.debug || "woke" in r6 || line2 !== last) say2(o3, line2);
     last = line2;
@@ -165277,7 +165361,7 @@ var Ctx = class {
       ...notifier === void 0 ? {} : { notifier },
       legacyBoxesPath: pathJoin(this.home.root, LEGACY_BOXES_FILE),
       expiredCountPath: pathJoin(this.home.root, EXPIRED_COUNT_FILE),
-      sharesWork: async () => (await readBoardSettings(this.home.root)).share,
+      sharesWork: () => sharesWork(files),
       // A claim of an offline session's name is only ever asked for (design.md, taking a session back).
       ...this.args.flags.get("take") === true || this.env["WIM_TAKE"] === "1" && this.env["WIM_NAME"] === name ? { take: true } : {}
     };
@@ -165505,8 +165589,12 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
           others: async () => {
             const s3 = await ctx.session(nameFor(ctx, "cli"), { keyed: false, connectMs: Math.min(io.connectMs ?? BOARD_CONNECT_MS, BOARD_CONNECT_MS) });
             const forPane = agentEnv(env4) === void 0;
-            await s3.listPeers();
-            return { rows: () => s3.knownPeers({ forPane }), stop: () => s3.stop({ ended: true }) };
+            const stop = () => s3.stop({ ended: true });
+            await s3.listPeers().catch(async (error64) => {
+              await stop();
+              throw error64;
+            });
+            return { rows: () => s3.knownPeers({ forPane }), isOpen: () => s3.link?.isOpen === true, stop };
           },
           confirm: (lines, question) => confirmed3(ctx, lines, question),
           fsEnv: ctx.fsEnv,
@@ -165515,7 +165603,13 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
           out: io.out,
           ...io.isTTY ? { clear: () => void io.stdout.write("\x1B[H\x1B[2J") } : {},
           signal: io.signal,
-          pause: (ms) => Promise.race([(io.delay ?? delay3)(ms), ctx.untilStopped()]),
+          columns: () => io.isTTY ? io.stdout.columns : void 0,
+          pause: async (ms) => {
+            const over = new AbortController();
+            const stopped = new Promise((resolve8) => io.signal.addEventListener("abort", () => resolve8(), { once: true, signal: over.signal }));
+            if (!io.signal.aborted) await Promise.race([(io.delay ?? delay3)(ms), stopped]);
+            over.abort();
+          },
           person: (command6) => personHere(ctx, command6),
           usable: () => ctx.home.usable(true)
         });

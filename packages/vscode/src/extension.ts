@@ -212,6 +212,9 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       .catch(failed("load history"));
   };
 
+  /** Tells the client whether the Mesh view, where the board is, shows: it reads this computer's sessions less often while not. */
+  const boardLook = (): void => void client.request("board-look", { looking: meshTree.visible }).catch(() => undefined);
+
   proc = new EventsProcess({
     command: () => {
       const s = settings();
@@ -235,6 +238,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         void actions.thirdDevice(deps, row);
       }
       if (ev.type === "hello") {
+        boardLook();
         loadHistory();
         void actions.loadCi(deps);
       }
@@ -472,6 +476,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     nightOut,
     nightTree,
     night,
+    meshTree.onDidChangeVisibility(boardLook),
     nightTree.onDidChangeVisibility((e) => (e.visible ? readNight() : night.hidden())),
     vscode.window.onDidCloseTerminal((t) => night.terminalClosed(t, nightTree.visible)),
     command("worldinmotion.nightWatch.chooseConfig", () => night.chooseConfig()),

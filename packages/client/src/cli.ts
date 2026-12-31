@@ -45,7 +45,7 @@ import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys } from "./session.ts";
 import type { SpoolItem } from "./spool.ts";
 import { LIMITS } from "@worldinmotion/protocol";
-import { BOARD_USAGE, boardCommand, readBoardSettings } from "./board.ts";
+import { BOARD_USAGE, boardCommand, readBoardSettings, sharesWork } from "./board.ts";
 import { agentEnv, canConfirm, cannotConfirm, canShowSecret, confirmTyped, fetchHeldCode, holdForShow, notAPerson, personOnly, requirePerson, showPaths, SHOW_WINDOW_MINUTES, type ShowKind } from "./secretout.ts";
 import { checkDialable, Link, UNKNOWN_MESH, WireError, wsDialer, type Dialer } from "./wire.ts";
 import { describeInfo, fetchRelayInfo } from "./relayinfo.ts";
@@ -431,7 +431,7 @@ class Ctx {
       ...(notifier === undefined ? {} : { notifier }),
       legacyBoxesPath: pathJoin(this.home.root, LEGACY_BOXES_FILE),
       expiredCountPath: pathJoin(this.home.root, EXPIRED_COUNT_FILE),
-      sharesWork: async () => (await readBoardSettings(this.home.root)).share,
+      sharesWork: () => sharesWork(files),
       // A claim of an offline session's name is only ever asked for (design.md, taking a session back).
       ...(this.args.flags.get("take") === true || (this.env["WIM_TAKE"] === "1" && this.env["WIM_NAME"] === name) ? { take: true } : {}),
     };
@@ -712,8 +712,12 @@ export async function main(argv: readonly string[], env: Record<string, string |
             const s = await ctx.session(nameFor(ctx, "cli"), { keyed: false, connectMs: Math.min(io.connectMs ?? BOARD_CONNECT_MS, BOARD_CONNECT_MS) });
             // An agent that runs this sees the cards of trusted devices only, as in its own peer list.
             const forPane = agentEnv(env) === undefined;
-            await s.listPeers();
-            return { rows: () => s.knownPeers({ forPane }), stop: () => s.stop({ ended: true }) };
+            const stop = (): Promise<void> => s.stop({ ended: true });
+            await s.listPeers().catch(async (error: unknown) => {
+              await stop();
+              throw error;
+            });
+            return { rows: () => s.knownPeers({ forPane }), isOpen: () => s.link?.isOpen === true, stop };
           },
           confirm: (lines, question) => confirmed(ctx, lines, question),
           fsEnv: ctx.fsEnv,
@@ -722,7 +726,14 @@ export async function main(argv: readonly string[], env: Record<string, string |
           out: io.out,
           ...(io.isTTY ? { clear: () => void io.stdout.write("\u001b[H\u001b[2J") } : {}),
           signal: io.signal,
-          pause: (ms) => Promise.race([(io.delay ?? delay)(ms), ctx.untilStopped()]),
+          columns: () => (io.isTTY ? (io.stdout as { columns?: number }).columns : undefined),
+          pause: async (ms) => {
+            // The listener goes with the look it is for: a board left open for a day makes thousands of looks.
+            const over = new AbortController();
+            const stopped = new Promise<void>((resolve) => io.signal.addEventListener("abort", () => resolve(), { once: true, signal: over.signal }));
+            if (!io.signal.aborted) await Promise.race([(io.delay ?? delay)(ms), stopped]);
+            over.abort();
+          },
           person: (command) => personHere(ctx, command),
           usable: () => ctx.home.usable(true),
         });
