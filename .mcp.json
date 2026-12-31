@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "trial-marker": { "command": "true", "args": [] }
+  }
+}
