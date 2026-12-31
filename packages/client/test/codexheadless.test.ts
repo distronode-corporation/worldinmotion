@@ -261,7 +261,7 @@ describe("the headless chat", () => {
     await w.item();
     const good = chat("c9", 1);
     const turn = { thread: "c9", until: 1 };
-    const bad = ["{", "", "null", "7", JSON.stringify({ v: 2, chat: good }), ...[null, 7, { ...good, thread: 1 }, { ...good, session: 1 }, { ...good, made: "x" }, { ...good, turns: null }].map((c) => JSON.stringify({ v: 1, chat: c })), ...[null, { ...turn, thread: 1 }, { ...turn, id: 1 }, { ...turn, until: "x" }].map((t) => JSON.stringify({ v: 1, chat: good, turn: t }))];
+    const bad = ["{", "", "null", "7", JSON.stringify({ v: 2, chat: good }), ...[null, 7, { ...good, thread: 1 }, { ...good, session: 1 }, { ...good, made: "x" }, { ...good, turns: null }].map((c) => JSON.stringify({ v: 1, chat: c })), ...[null, { ...turn, thread: 1 }, { ...turn, id: 1 }, { ...turn, until: "x" }, { ...turn, items: "x" }, { ...turn, items: [1] }].map((t) => JSON.stringify({ v: 1, chat: good, turn: t }))];
     for (const text of bad) {
       await fs.writeFile(w.path, text);
       expect(await check(w.o), text).toEqual({ why: `${w.path} cannot be read, so wim does not know whether a turn runs: stop the waker, restart the headless app-server, delete the file, and start the waker again (a new chat begins)` });
@@ -571,7 +571,7 @@ describe("a turn that nobody can help", () => {
     expect(w.told).toMatchObject([{ text: expect.stringContaining("may still be running") }]);
     expect(w.told[0]!.text).not.toContain("was stopped");
     expect(await w.presence()).toBe("busy-mesh");
-    expect(await w.state()).toEqual({ v: 1, chat: chat("c1", 1), turn: { thread: "c1", id: "t1", until: T0 } });
+    expect(await w.state()).toEqual({ v: 1, chat: chat("c1", 1), turn: { thread: "c1", id: "t1", until: T0, items: [] } });
     w.f.threads([{ id: "c1", status: "active" }]);
     w.reads("t2");
     await w.item();
@@ -642,7 +642,11 @@ describe("a turn that nobody can help", () => {
     w.f.handlers.set("thread/resume", resume);
     w.f.handlers.set("turn/start", (_p, conn) => (conn.ws.terminate(), NO_ANSWER));
     expect(await check(w.o)).toMatchObject({ why: expect.stringContaining("closed the connection") });
-    expect(await w.state()).toEqual({ v: 1, chat: chat("c1", 0), turn: { thread: "c1", until: T0 + TURN_MS } });
+    expect(await w.state()).toEqual({ v: 1, chat: chat("c1", 0), turn: { thread: "c1", until: T0 + TURN_MS, items: [expect.any(String)] } });
+    // It has no id to look up, so only the unread mail counts.
+    w.f.threads([{ id: "c1", status: "idle", turns: [{ status: "failed" }] }]);
+    await check(w.o);
+    expect(w.told).toMatchObject([{ text: expect.stringContaining("ended without reading it") }]);
   });
 
   it("lets a turn an earlier waker started run to its limit, then stops it", async () => {
@@ -664,7 +668,7 @@ describe("a turn that nobody can help", () => {
     expect(await w.state()).toEqual({ v: 1, chat: chat("c9", 1) });
   });
 
-  it("is left as it is when the connection drops or the waker stops, and nobody is told", async () => {
+  it("is left as it is when the connection drops or the waker stops, and nobody is told while it may run", async () => {
     const w = await world();
     await w.item();
     w.f.handlers.set("turn/start", (_p, conn) => (setImmediate(() => conn.ws.terminate()), { turn: { id: "t1" } }));
@@ -674,13 +678,109 @@ describe("a turn that nobody can help", () => {
     w.f.threads([{ id: "c1", status: "active" }]);
     w.clock.now = T0 + 60_000;
     expect(await check(w.o)).toEqual({ why: "a turn is running in Codex" });
+    expect(w.told).toEqual([]);
     w.f.threads([{ id: "c1", status: "idle" }]);
+    await w.read();
     const stop = new AbortController();
     w.f.handlers.set("turn/start", () => (setImmediate(() => stop.abort()), { turn: { id: "t1" } }));
     await w.item();
     expect(await check({ ...w.o, signal: stop.signal })).toMatchObject({ woke: expect.stringContaining("was left running: the waker stopped") });
     expect(w.calls("turn/interrupt")).toEqual([]);
     expect(w.told).toEqual([]);
+  });
+
+  /** A world whose turn t1 a waker lost sight of, by a lost connection or its own stop, and `again`: the options of a waker started since. */
+  async function lostTurn(how: "connection" | "stop" = "connection", ...items: Array<Partial<SpoolItem>>) {
+    const w = await world();
+    const ids: string[] = [];
+    for (const i of items.length === 0 ? [{}] : items) ids.push(await w.item(i));
+    const stop = new AbortController();
+    w.f.handlers.set("turn/start", (_p, conn) => (setImmediate(() => (how === "stop" ? stop.abort() : conn.ws.terminate())), { turn: { id: "t1" } }));
+    expect(await check({ ...w.o, signal: stop.signal })).toMatchObject({ woke: expect.stringContaining("stays marked busy-mesh") });
+    expect(w.told).toEqual([]);
+    const again = (): PanelWakeOptions => ({ ...w.o, turns: new Turns(), backoff: new Backoff(), headless: headlessChat({ home: w.home, session: ME, owner: w.owner, cwd: "/work/app", rules: RULES, theirs: [], env: FS, now: w.o.now }, w.tell) });
+    /** The chat, with t1 in it as Codex describes it. */
+    const turn = (status: string): void => w.f.threads([{ id: "c1", status: status === "inProgress" ? "active" : "idle", turns: [null, { id: "t0", status: "failed" }, { id: "t1", status }] }]);
+    return { ...w, ids, again, turn };
+  }
+
+  it.each(["connection", "stop"] as const)("that no waker saw end (%s) and that left its mail unread: the senders hear so once, also from a waker started since", async (how) => {
+    const w = await lostTurn(how, {}, { kind: "result" }, { kind: "task" }, { informs: true });
+    // While it runs, nobody is told.
+    w.turn("inProgress");
+    expect(await check(w.again())).toEqual({ why: "a turn is running in Codex" });
+    expect(w.told).toEqual([]);
+    // No text and no sender in the record.
+    expect(await w.state()).toMatchObject({ turn: { id: "t1", items: [w.ids[0], w.ids[2]] } });
+    w.turn("completed");
+    expect(await check(w.again())).toEqual({ why: NOTHING_NEW });
+    expect(w.told).toEqual([{ ids: [w.ids[0], w.ids[2]], text: expect.stringContaining("ended without reading it"), presence: "busy-mesh" }]);
+    expect(w.lines).toContain("the last turn in the headless chat ended while no waker saw it: 2 of its messages left unread");
+    expect(await w.state()).toEqual({ v: 1, chat: chat("c1", 1) });
+    for (const o of [w.o, w.again()]) expect(await check(o)).toEqual({ why: NOTHING_NEW });
+    expect(w.told).toHaveLength(1);
+  });
+
+  it("that no waker saw end and that read its mail: nobody is told", async () => {
+    const w = await lostTurn();
+    await w.read();
+    w.turn("completed");
+    expect(await check(w.again())).toEqual({ why: "nothing waiting that may wake" });
+    expect(w.told).toEqual([]);
+    expect(await w.state()).toEqual({ v: 1, chat: chat("c1", 1) });
+  });
+
+  it("that no waker saw fail, or that a later check stopped: the sender hears so, though it read its mail", async () => {
+    const failed = await lostTurn();
+    await failed.read();
+    failed.turn("failed");
+    await check(failed.again());
+    expect(failed.told).toEqual([{ ids: failed.ids, text: expect.stringContaining("failed before it was finished"), presence: "busy-mesh" }]);
+    // It asked for an approval with nobody there, and hung until its time was over.
+    const w = await lostTurn("stop");
+    await w.read();
+    w.turn("inProgress");
+    w.clock.now = T0 + TURN_MS;
+    w.f.handlers.set("turn/interrupt", () => (w.turn("interrupted"), {}));
+    expect(await check(w.again())).toEqual({ why: OVERDUE });
+    expect(w.told).toEqual([]);
+    await check(w.again());
+    expect(w.told).toEqual([{ ids: w.ids, text: expect.stringContaining("was interrupted before it was finished"), presence: "busy-mesh" }]);
+  });
+
+  it("that no waker saw end: its record waits until the senders can be told, also while another turn runs", async () => {
+    const w = await lostTurn();
+    // The app-server was restarted, and has nothing loaded.
+    w.f.threads([]);
+    expect(await check({ ...w.again(), drain: () => Promise.reject(new Error("offline")) })).toEqual({ why: "cannot read the session codex-headless: offline" });
+    expect(await w.state()).toMatchObject({ turn: { items: w.ids } });
+    w.f.threads([{ id: "x", status: "active" }]);
+    expect(await check({ ...w.again(), once: false })).toEqual({ why: "a turn is running in Codex" });
+    expect(w.told.map((t) => t.ids)).toEqual([w.ids]);
+    // The other one gets its record then.
+    expect(await check(w.again())).toEqual({ why: "a turn is running in Codex" });
+    expect(await w.state()).toMatchObject({ turn: { thread: "x" } });
+    expect(w.told).toHaveLength(1);
+  });
+
+  it("is told of once when its record could not be changed as it ended", async () => {
+    const w = await world();
+    w.f.turns("t1");
+    const id = await w.item();
+    await check({ ...w.o, headless: { ...w.o.headless!, ended: () => Promise.reject(new Error("disk")) } });
+    expect(w.told).toEqual([]);
+    for (let i = 0; i < 2; i++) await check(w.o);
+    expect(w.told.map((t) => t.ids)).toEqual([[id]]);
+  });
+
+  it("is closed as before when an older version wrote its record, without the messages", async () => {
+    const w = await world();
+    await w.save("c9", {}, { id: "old", until: T0 + 1 });
+    await w.item();
+    w.f.handlers.set("thread/resume", () => ({ approvalPolicy: "never", sandbox: { type: "readOnly", networkAccess: false } }));
+    expect(await check(w.o)).toMatchObject({ woke: expect.stringContaining("chat c9") });
+    expect(w.told).toEqual([]);
+    expect(await w.state()).toEqual({ v: 1, chat: chat("c9", 2) });
   });
 
   it("says when the connection drops while it is told to stop", async () => {

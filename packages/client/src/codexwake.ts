@@ -494,6 +494,9 @@ export type WakerOptions = {
   once: boolean;
 };
 
+/** A turn whose end no waker saw: its messages, and how it ended when Codex says it did not complete. */
+export type LostTurn = { items: readonly string[]; end: "failed" | "interrupted" | undefined };
+
 /** The chat with nobody at it that `--mode headless` keeps, in a Codex home of its own (codexheadless.ts). */
 export type Headless = {
   /** What the waker says it does when it starts. */
@@ -504,12 +507,12 @@ export type Headless = {
   turn: Record<string, unknown>;
   /** Why nothing may start: the Codex home is not as wim printed it, or the chat's file cannot be read. */
   ready: () => Promise<string | undefined>;
-  /** The loaded chats, all of them the waker's, and why nothing may start while a turn runs in one. Asks Codex to stop one that ran past its time. */
-  look: (c: CodexConnection) => Promise<{ rows: ThreadRow[]; busy?: string }>;
+  /** The loaded chats, all of them the waker's, and why nothing may start while a turn runs in one. Asks Codex to stop one that ran past its time. `lost`: a turn that is over, with no waker there when it ended. */
+  look: (c: CodexConnection) => Promise<{ rows: ThreadRow[]; busy?: string; lost?: LostTurn }>;
   /** Resumes the chat, or makes a new one and says why. Rejects unless Codex confirms its permissions. */
   open: (c: CodexConnection, log: (line: string) => void) => Promise<string>;
-  /** The turn, written down: about to be asked for, accepted (with its id, when Codex gave one), ended or never started, or past its time. */
-  starting: (thread: string) => Promise<void>;
+  /** The turn, written down: about to be asked for (`items`: whose senders hear when it gives no answer), accepted (with its id, when Codex gave one), ended or never started, or past its time. */
+  starting: (thread: string, items: readonly string[]) => Promise<void>;
   started: (id: string | undefined) => Promise<void>;
   ended: () => Promise<void>;
   overdue: () => Promise<void>;
@@ -657,7 +660,7 @@ async function alone(o: PanelWakeOptions, lock: string, fn: () => Promise<Outcom
 async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome> {
   const now = o.now();
   const headless = o.headless;
-  const { rows, target, busy } = await pick(c, o);
+  const { rows, target, busy, lost } = await pick(c, o);
   const turns = o.turns.look(rows, now);
   // While a turn the person started runs, the check only checks in, as stayBusy does for a woken one.
   const running = busy && !o.once;
@@ -674,6 +677,7 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   // not before, and not again when the rest of the check fails.
   const files = await o.drain(poll, turns.came, turns.note).catch((error: unknown) => `cannot read the session ${o.name}: ${(error as Error).message}`);
   if (typeof files === "string") return { why: files };
+  if (headless !== undefined && lost !== undefined) await settleLost(o, headless, files, lost);
   // What came stays unread in the spool: the turn reads it only if it looks, else it wakes afterwards.
   if (typeof target !== "string") return target;
   // The drain takes a while: a stop or the kill switch meanwhile takes no wake.
@@ -727,7 +731,6 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
     if (headless === undefined) await c.request("thread/resume", { threadId: thread });
     else {
       thread = await headless.open(c, (line) => say(o, line));
-      await headless.starting(thread);
       // Every chat on this app-server is the waker's, so every request is its to refuse.
       c.refuse = (method) => {
         refusedAsk(`asked for something only a person can give (${JSON.stringify(method.slice(0, 80))}), and nobody is there`);
@@ -738,6 +741,7 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
         await giveBack();
         return { why };
       }
+      await headless.starting(thread, answerable(fresh));
     }
     // The last look before the turn, with nothing awaited between it and turn/start: Ctrl-C,
     // SIGTERM or the kill switch while resuming asks for no turn.
@@ -804,14 +808,14 @@ const STOPPING = "was left running: the waker stopped";
 const NOBODY = "refused by worldinmotion: this chat runs with nobody at it, so nothing is approved or answered";
 
 /** The threads whose turns this session's peers hear of, and where a wake goes ("" for the headless chat, which `open` gives later) or why nowhere; `busy`: a turn runs. */
-async function pick(c: CodexConnection, o: PanelWakeOptions): Promise<{ rows: ThreadRow[]; target: string | { why: string }; busy: boolean }> {
+async function pick(c: CodexConnection, o: PanelWakeOptions): Promise<{ rows: ThreadRow[]; target: string | { why: string }; busy: boolean; lost?: LostTurn }> {
   if (o.headless === undefined) {
     const rows = await loadedRows(c);
     const target = pickThread(rows);
     return { rows, target, busy: typeof target !== "string" && target.why === RUNNING };
   }
-  const { rows, busy } = await o.headless.look(c);
-  return { rows, target: busy === undefined ? "" : { why: busy }, busy: busy !== undefined };
+  const { rows, busy, lost } = await o.headless.look(c);
+  return { rows, target: busy === undefined ? "" : { why: busy }, busy: busy !== undefined, ...(lost === undefined ? {} : { lost }) };
 }
 
 /** How a turn that ended did. */
@@ -852,8 +856,8 @@ async function settle(
     why = !ended ? "running" : t.how === LATE ? "late" : "asked";
   }
   await quiesce();
-  if (ended) await h.ended().catch(ignore);
-  else if (cut) await h.overdue().catch(ignore);
+  // When the record cannot be changed, it still names the messages: the next check tells their senders, not this one too.
+  const noted = await (ended ? h.ended() : cut ? h.overdue() : Promise.resolve()).then(() => true, () => false);
   if (ended && why === undefined) {
     const unread = new Set((await waitingItems(o.mesh, t.files, o.fsEnv, o.now()).catch(() => [])).map((i) => i.id));
     unanswered = t.items.filter((i) => unread.has(i.id));
@@ -863,10 +867,29 @@ async function settle(
     }
   }
   if (why === undefined) return { ended, how };
-  // A result or derived text gets no answer, or two such sessions could wake each other with these.
-  const ids = unanswered.filter((i) => i.kind === "task" || ((i.kind === "msg" || i.kind === "file") && i.direct === true && i.informs !== true)).map((i) => i.id);
-  if (ids.length > 0) await h.tell(ids, `Automatic answer from wim, not from Codex: the Codex turn started for this message ${UNANSWERED[why]}. The person at this device can see more in the log of wim codex panel-wake.`).catch((error: unknown) => say(o, `the sender was not told: ${(error as Error).message}`));
+  if (noted) await tellSenders(o, h, answerable(unanswered), why);
   return { ended, how };
+}
+
+/** Those whose senders hear that a turn gave no answer: not a result or derived text, or two such sessions could wake each other with these. */
+const answerable = (items: readonly SpoolItem[]): string[] => items.filter((i) => i.kind === "task" || ((i.kind === "msg" || i.kind === "file") && i.direct === true && i.informs !== true)).map((i) => i.id);
+
+async function tellSenders(o: PanelWakeOptions, h: Headless, ids: readonly string[], why: keyof typeof UNANSWERED): Promise<void> {
+  if (ids.length === 0) return;
+  await h.tell(ids, `Automatic answer from wim, not from Codex: the Codex turn started for this message ${UNANSWERED[why]}. The person at this device can see more in the log of wim codex panel-wake.`).catch((error: unknown) => say(o, `the sender was not told: ${(error as Error).message}`));
+}
+
+/**
+ * The end of a turn no waker saw, as after a lost connection or a restart of the waker: its senders hear
+ * what they would have heard then, by settle's rule. Its record goes first, so they hear it once; when
+ * that or the look at the mail fails, the next check tries again.
+ */
+async function settleLost(o: PanelWakeOptions, h: Headless, files: SessionFiles, t: LostTurn): Promise<void> {
+  const unread = new Set((await waitingItems(o.mesh, files, o.fsEnv, o.now())).map((i) => i.id));
+  const ids = t.end === undefined ? t.items.filter((id) => unread.has(id)) : t.items;
+  await h.ended();
+  say(o, `the last turn in the headless chat ended while no waker saw it: ${t.end ?? `${ids.length} of its messages left unread`}`);
+  await tellSenders(o, h, ids, t.end ?? "unread");
 }
 
 /** What the session's card says: how often it checks in. */

@@ -52,9 +52,11 @@ $WIM_HOME/
   (a Codex home of its own, named with `--codex-home`, not under $WIM_HOME)
     wim-headless.json    0600  the chat `wim codex panel-wake --mode headless` keeps: its thread id, session,
                                when it was made, its turns so far, and the turn under way (its
-                               chat, its id when Codex gave one, and until when it may run). A turn
+                               chat, its id when Codex gave one, until when it may run, and the ids of
+                               the messages whose senders hear when it gives no answer; no text). A turn
                                counts once Codex took it, and its record goes only when no loaded chat
-                               runs one: until then nothing else starts. A chat is left for a new one
+                               runs one and those senders were seen to: until then nothing else
+                               starts. A chat is left for a new one
                                after 7 days or 50 turns, or when Codex no longer has it or does not
                                confirm its permissions. While the file cannot be read, nothing starts
                                and it stays as it is

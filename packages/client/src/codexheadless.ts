@@ -109,8 +109,8 @@ export async function homeProblem(home: string, rules: string, theirs: readonly 
 
 /** The chat, when made, its turns so far, and which session it is for (the mesh id and the name). */
 type Chat = { thread: string; session: string; made: number; turns: number };
-/** A turn under way: in which chat, which one when Codex said, and until when it may run. */
-type Turn = { thread: string; id?: string; until: number };
+/** A turn under way: in which chat, which one when Codex said, until when it may run, and the ids of the messages whose senders hear when it gives no answer. */
+type Turn = { thread: string; id?: string; until: number; items?: readonly string[] };
 type State = { v: 1; chat?: Chat; turn?: Turn };
 
 const isState = (x: unknown): x is State => {
@@ -119,7 +119,7 @@ const isState = (x: unknown): x is State => {
   const { chat: c, turn: t } = s;
   return (
     (c === undefined || (typeof c?.thread === "string" && typeof c.session === "string" && Number.isSafeInteger(c.made) && Number.isSafeInteger(c.turns))) &&
-    (t === undefined || (typeof t?.thread === "string" && (t.id === undefined || typeof t.id === "string") && Number.isSafeInteger(t.until)))
+    (t === undefined || (typeof t?.thread === "string" && (t.id === undefined || typeof t.id === "string") && Number.isSafeInteger(t.until) && (t.items === undefined || (Array.isArray(t.items) && t.items.every((i) => typeof i === "string")))))
   );
 };
 
@@ -208,6 +208,11 @@ export function headlessChat(at: HeadlessPlace, tell: Headless["tell"]): Headles
         rows.push(row);
       }
       const active = rows.filter((r) => r.status === "active").map((r) => r.id);
+      const last = state.turn;
+      // Over, and no waker saw it end: its record stays until its senders were seen to (settleLost).
+      if (last?.items !== undefined && last.items.length > 0 && !active.includes(last.thread)) {
+        return { rows, lost: { items: last.items, end: await endOf(c, last) }, ...(active.length > 0 ? { busy: RUNNING } : {}) };
+      }
       if (active.length === 0) {
         await endTurn();
         return { rows };
@@ -253,8 +258,8 @@ export function headlessChat(at: HeadlessPlace, tell: Headless["tell"]): Headles
       return thread;
     },
 
-    starting: async (thread) => {
-      state.turn = { thread, until: at.now() + TURN_MS };
+    starting: async (thread, items) => {
+      state.turn = { thread, until: at.now() + TURN_MS, items };
       await save();
     },
     started: async (id) => {
@@ -264,17 +269,29 @@ export function headlessChat(at: HeadlessPlace, tell: Headless["tell"]): Headles
     },
     ended: endTurn,
     overdue: async () => {
-      state.turn!.until = at.now();
+      state.turn = { ...state.turn!, until: at.now(), items: [] };
       await save();
     },
   };
 }
 
-/** The id of the one turn that runs in `thread`, or undefined when Codex does not say. */
-async function runningTurn(c: CodexConnection, thread: string): Promise<string | undefined> {
+/** The turns of `thread`, as far as Codex says. */
+async function turnsOf(c: CodexConnection, thread: string): Promise<Array<{ id?: unknown; status?: unknown } | null>> {
   const answer = (await c.request("thread/read", { threadId: thread, includeTurns: true }).catch(() => null)) as { thread?: { turns?: unknown } | null } | null;
   const turns = answer?.thread?.turns;
-  const running = (Array.isArray(turns) ? (turns as Array<{ id?: unknown; status?: unknown } | null>) : []).filter((t) => t?.status === "inProgress");
+  return Array.isArray(turns) ? turns : [];
+}
+
+/** How a turn that is over did, when Codex says that it did not complete. */
+async function endOf(c: CodexConnection, turn: Turn): Promise<"failed" | "interrupted" | undefined> {
+  if (turn.id === undefined) return undefined;
+  const status = (await turnsOf(c, turn.thread)).find((t) => t?.id === turn.id)?.status;
+  return status === "failed" || status === "interrupted" ? status : undefined;
+}
+
+/** The id of the one turn that runs in `thread`, or undefined when Codex does not say. */
+async function runningTurn(c: CodexConnection, thread: string): Promise<string | undefined> {
+  const running = (await turnsOf(c, thread)).filter((t) => t?.status === "inProgress");
   const id = running.length === 1 ? running[0]!.id : undefined;
   return typeof id === "string" ? id : undefined;
 }

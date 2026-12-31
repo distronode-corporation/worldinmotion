@@ -1048,7 +1048,9 @@ and other names for its agents.
   nothing else until it has ended. When Codex does not say which turn it is, the log tells you to restart
   the headless app-server.
 - **When a turn fails,** is stopped, or ends without reading its mail, the sender of a direct message or a
-  task gets one short answer from wim that says why. A sender that has left gets none; the log says so.
+  task gets one short answer from wim that says why. A sender that has left gets none; the log says so. When the
+  waker was stopped or lost its connection during the turn, the answer comes at its first check after the
+  turn is over.
 - **One Codex home for a session.** The first one is written down in `codex-headless-<session>.json` in the
   mesh's folder (`meshes/<mesh id>` in the wim state directory), and a waker with another home is refused: both
   would answer the same mail. The log names the file. To move a session, stop the old waker and its

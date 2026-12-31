@@ -156098,7 +156098,7 @@ async function alone(o3, lock, fn) {
 async function wakeOn(c5, o3) {
   const now = o3.now();
   const headless = o3.headless;
-  const { rows, target, busy } = await pick2(c5, o3);
+  const { rows, target, busy, lost } = await pick2(c5, o3);
   const turns = o3.turns.look(rows, now);
   const running2 = busy && !o3.once;
   if (typeof target !== "string" && !running2) return target;
@@ -156110,6 +156110,7 @@ async function wakeOn(c5, o3) {
   }
   const files = await o3.drain(poll, turns.came, turns.note).catch((error64) => `cannot read the session ${o3.name}: ${error64.message}`);
   if (typeof files === "string") return { why: files };
+  if (headless !== void 0 && lost !== void 0) await settleLost(o3, headless, files, lost);
   if (typeof target !== "string") return target;
   const halt2 = await halted(o3);
   if (halt2 !== void 0) return { why: halt2 };
@@ -156155,7 +156156,6 @@ async function wakeOn(c5, o3) {
     if (headless === void 0) await c5.request("thread/resume", { threadId: thread });
     else {
       thread = await headless.open(c5, (line) => say(o3, line));
-      await headless.starting(thread);
       c5.refuse = (method) => {
         refusedAsk(`asked for something only a person can give (${JSON.stringify(method.slice(0, 80))}), and nobody is there`);
         return NOBODY2;
@@ -156165,6 +156165,7 @@ async function wakeOn(c5, o3) {
         await giveBack();
         return { why };
       }
+      await headless.starting(thread, answerable(fresh));
     }
     const stopped = await halted(o3);
     if (stopped !== void 0) {
@@ -156224,8 +156225,8 @@ async function pick2(c5, o3) {
     const target = pickThread(rows2);
     return { rows: rows2, target, busy: typeof target !== "string" && target.why === RUNNING };
   }
-  const { rows, busy } = await o3.headless.look(c5);
-  return { rows, target: busy === void 0 ? "" : { why: busy }, busy: busy !== void 0 };
+  const { rows, busy, lost } = await o3.headless.look(c5);
+  return { rows, target: busy === void 0 ? "" : { why: busy }, busy: busy !== void 0, ...lost === void 0 ? {} : { lost } };
 }
 var UNANSWERED = {
   unread: "ended without reading it",
@@ -156248,8 +156249,7 @@ async function settle3(c5, o3, h6, t2, quiesce) {
     why = !ended3 ? "running" : t2.how === LATE ? "late" : "asked";
   }
   await quiesce();
-  if (ended3) await h6.ended().catch(ignore4);
-  else if (cut) await h6.overdue().catch(ignore4);
+  const noted = await (ended3 ? h6.ended() : cut ? h6.overdue() : Promise.resolve()).then(() => true, () => false);
   if (ended3 && why === void 0) {
     const unread = new Set((await waitingItems(o3.mesh, t2.files, o3.fsEnv, o3.now()).catch(() => [])).map((i6) => i6.id));
     unanswered = t2.items.filter((i6) => unread.has(i6.id));
@@ -156259,9 +156259,20 @@ async function settle3(c5, o3, h6, t2, quiesce) {
     }
   }
   if (why === void 0) return { ended: ended3, how };
-  const ids = unanswered.filter((i6) => i6.kind === "task" || (i6.kind === "msg" || i6.kind === "file") && i6.direct === true && i6.informs !== true).map((i6) => i6.id);
-  if (ids.length > 0) await h6.tell(ids, `Automatic answer from wim, not from Codex: the Codex turn started for this message ${UNANSWERED[why]}. The person at this device can see more in the log of wim codex panel-wake.`).catch((error64) => say(o3, `the sender was not told: ${error64.message}`));
+  if (noted) await tellSenders(o3, h6, answerable(unanswered), why);
   return { ended: ended3, how };
+}
+var answerable = (items) => items.filter((i6) => i6.kind === "task" || (i6.kind === "msg" || i6.kind === "file") && i6.direct === true && i6.informs !== true).map((i6) => i6.id);
+async function tellSenders(o3, h6, ids, why) {
+  if (ids.length === 0) return;
+  await h6.tell(ids, `Automatic answer from wim, not from Codex: the Codex turn started for this message ${UNANSWERED[why]}. The person at this device can see more in the log of wim codex panel-wake.`).catch((error64) => say(o3, `the sender was not told: ${error64.message}`));
+}
+async function settleLost(o3, h6, files, t2) {
+  const unread = new Set((await waitingItems(o3.mesh, files, o3.fsEnv, o3.now())).map((i6) => i6.id));
+  const ids = t2.end === void 0 ? t2.items.filter((id3) => unread.has(id3)) : t2.items;
+  await h6.ended();
+  say(o3, `the last turn in the headless chat ended while no waker saw it: ${t2.end ?? `${ids.length} of its messages left unread`}`);
+  await tellSenders(o3, h6, ids, t2.end ?? "unread");
 }
 var POLL = { every: POLL_MS2 };
 var BUSY3 = { ...POLL, busy: true };
@@ -156678,7 +156689,7 @@ var isState = (x2) => {
   const s3 = x2;
   if (typeof s3 !== "object" || s3?.v !== 1) return false;
   const { chat: c5, turn: t2 } = s3;
-  return (c5 === void 0 || typeof c5?.thread === "string" && typeof c5.session === "string" && Number.isSafeInteger(c5.made) && Number.isSafeInteger(c5.turns)) && (t2 === void 0 || typeof t2?.thread === "string" && (t2.id === void 0 || typeof t2.id === "string") && Number.isSafeInteger(t2.until));
+  return (c5 === void 0 || typeof c5?.thread === "string" && typeof c5.session === "string" && Number.isSafeInteger(c5.made) && Number.isSafeInteger(c5.turns)) && (t2 === void 0 || typeof t2?.thread === "string" && (t2.id === void 0 || typeof t2.id === "string") && Number.isSafeInteger(t2.until) && (t2.items === void 0 || Array.isArray(t2.items) && t2.items.every((i6) => typeof i6 === "string")));
 };
 function confirmed3(answer) {
   const a5 = answer;
@@ -156732,6 +156743,10 @@ function headlessChat(at, tell) {
         rows.push(row2);
       }
       const active = rows.filter((r6) => r6.status === "active").map((r6) => r6.id);
+      const last = state2.turn;
+      if (last?.items !== void 0 && last.items.length > 0 && !active.includes(last.thread)) {
+        return { rows, lost: { items: last.items, end: await endOf2(c5, last) }, ...active.length > 0 ? { busy: RUNNING } : {} };
+      }
       if (active.length === 0) {
         await endTurn();
         return { rows };
@@ -156772,8 +156787,8 @@ function headlessChat(at, tell) {
       log3(`started the headless chat ${thread}: ${why}`);
       return thread;
     },
-    starting: async (thread) => {
-      state2.turn = { thread, until: at.now() + TURN_MS };
+    starting: async (thread, items) => {
+      state2.turn = { thread, until: at.now() + TURN_MS, items };
       await save();
     },
     started: async (id3) => {
@@ -156783,15 +156798,23 @@ function headlessChat(at, tell) {
     },
     ended: endTurn,
     overdue: async () => {
-      state2.turn.until = at.now();
+      state2.turn = { ...state2.turn, until: at.now(), items: [] };
       await save();
     }
   };
 }
-async function runningTurn(c5, thread) {
+async function turnsOf(c5, thread) {
   const answer = await c5.request("thread/read", { threadId: thread, includeTurns: true }).catch(() => null);
   const turns = answer?.thread?.turns;
-  const running2 = (Array.isArray(turns) ? turns : []).filter((t2) => t2?.status === "inProgress");
+  return Array.isArray(turns) ? turns : [];
+}
+async function endOf2(c5, turn) {
+  if (turn.id === void 0) return void 0;
+  const status5 = (await turnsOf(c5, turn.thread)).find((t2) => t2?.id === turn.id)?.status;
+  return status5 === "failed" || status5 === "interrupted" ? status5 : void 0;
+}
+async function runningTurn(c5, thread) {
+  const running2 = (await turnsOf(c5, thread)).filter((t2) => t2?.status === "inProgress");
   const id3 = running2.length === 1 ? running2[0].id : void 0;
   return typeof id3 === "string" ? id3 : void 0;
 }

@@ -2094,7 +2094,9 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
   - *The sender is told.* When a turn fails, is stopped, or ends with the messages unread, wim answers each
     direct message or task that this wake announced, once, with a fixed line that says why. It holds
     nothing a peer or Codex wrote and is marked derived. A result, or a message that was itself derived,
-    gets no such answer, so two such sessions cannot keep waking each other with them.
+    gets no such answer, so two such sessions cannot keep waking each other with them. For a turn that ends
+    while no waker sees it (the connection was lost, or the waker stopped), the first check that finds it
+    over does the same, from the message ids in the turn's record.
   - *How it was checked.* With automated tests against a stand-in for the app-server, not with a real Codex.
 - **What it does not cover.** A woken turn in the panel runs with the panel's own permissions and sandbox, as a
   turn the person starts does. Codex's `wim inbox` can find the session busy for the moment a check
