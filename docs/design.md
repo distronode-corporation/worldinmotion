@@ -499,9 +499,11 @@ that turns them into what is shown, so every view says the same.
   the latest turn.
 - **The agent's words are marked as its own.** Every view writes `Agent says "..."`, with quotes in the line
   escaped, so a line cannot pass for a reason the board worked out. `wim board` cuts the quoted part to the
-  terminal's width and keeps the age; `--json` has it whole.
+  terminal's width and keeps the age, or leaves it out where fewer than 10 columns remain for it; `--json` has it whole.
 - **The record of sent tasks** has one writer at a time (`changeSentTasks`): a task goes out while
-  another's result comes in. A task the relay refused, or that no session took, leaves it.
+  another's result comes in. A task the relay refused, or that no session took, leaves it, unless the
+  connection dropped and it was sent again: the first try may have arrived. A record that cannot be read
+  is never written over: a new task is refused before it leaves, and one that left is not reported as failed.
 - **`wim events` reads only the sessions the relay lists**, since a directory is kept for every session
   this computer ever had, and after everything else in a pass. A UI says with `board-look` whether the
   person sees the board; while none does, the files are read every 5 seconds instead of at each pass.

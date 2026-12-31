@@ -145,8 +145,17 @@ describe("the rows of this computer", () => {
     expect(narrow).toMatch(/^ {2}web@desktop {2}Working {2}Agent says "see \\"x\\" 漢字.*…" \(3 min ago\)$/);
     expect([...narrow!].reduce((n, c) => n + (/[漢字]/.test(c) ? 2 : 1), 0)).toBeLessThanOrEqual(80);
     expect(boardLines(groups(long as never, "desktop", {}), 0, NOW, SET, "")[1]).toContain("漢字".repeat(20));
-    // However narrow, something of it stays.
-    expect(boardLines(groups(long as never, "desktop", {}), 0, NOW, SET, "", 20)[1]).toMatch(/Agent says "see .*…" \(3 min ago\)$/);
+    // Too narrow for both the attribution and the quote, down to a terminal narrower than the row: none of
+    // the agent's words. Where a quote is shown, the row fits.
+    const width = (row: string): number => [...row].reduce((n, c) => n + (/[漢字…]/.test(c) ? 2 : 1), 0);
+    for (let cols = 1; cols <= 80; cols++) {
+      const row = boardLines(groups(long as never, "desktop", {}), 0, NOW, SET, "", cols)[1]!;
+      if (row.includes("see")) expect(width(row), row).toBeLessThanOrEqual(cols);
+      else expect(row).toMatch(/^ {2}web@desktop {2}Working( {2}Agent says)?$/);
+      if (row.endsWith("Agent says")) expect(width(row)).toBeLessThanOrEqual(cols);
+    }
+    expect(boardLines(groups(long as never, "desktop", {}), 0, NOW, SET, "", 45)[1]).toBe("  web@desktop  Working  Agent says");
+    expect(boardLines(groups(long as never, "desktop", {}), 0, NOW, SET, "", 20)[1]).toBe("  web@desktop  Working");
   });
 });
 
@@ -430,6 +439,71 @@ describe("the record of sent tasks", () => {
     await until(async () => Object.keys(await record()).length === 2, 5000, "it is recorded");
     a.link!.close();
     await lost;
+    expect(Object.keys(await record())).toHaveLength(2);
+  });
+
+  it("keeps a task whose retry was refused, since the first try may have arrived, and takes its result as asked for", async () => {
+    const { relay, a, b, record } = await pair();
+    // Room for one message, which the first try takes: `b` gets nothing yet, and `a` never hears `sent`.
+    (relay.relay(a.mesh.dir.split(/[\\/]/).at(-1)!) as unknown as { limits: { queuePerSession: number } }).limits.queuePerSession = 1;
+    let sents = 0;
+    relay.toClient = (text) => {
+      if (text.startsWith('{"t":"deliver"')) return undefined;
+      if (!text.startsWith('{"t":"sent"') || ++sents > 1) return text;
+      setImmediate(() => a.link!.close());
+      return undefined;
+    };
+    const sent = await a.send("b@two", "please look", { kind: "task" });
+    expect(sents).toBe(2);
+    expect(sent.results).toMatchObject([{ to: "b@two", status: "full" }]);
+    expect(Object.keys(await record())).toEqual([sent.id]);
+
+    relay.toClient = undefined;
+    b.link!.close();
+    await until(async () => (await b.spool.unread()).length === 1, 5000, "the task, after all");
+    await b.reply(sent.id, "done", "looked");
+    await until(async () => (await a.spool.unread()).length === 1, 5000, "its result");
+    const history = (await fs.readFile(a.files.historyPath, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+    const result = history.filter((h) => h["kind"] === "result");
+    expect(result).toHaveLength(1);
+    expect(result[0]).not.toHaveProperty("unsolicited");
+  });
+
+  it("overwrites no record it cannot read, and fails no send that already left", async () => {
+    const { a, b, record } = await pair();
+    const inner = a as unknown as Inner;
+    await inner.recordSentTask("A", ["b@two"]);
+    const good = await fs.readFile(a.files.sentTasksPath, "utf8");
+    // Cannot be read: a directory in its place. Then damaged, or something else.
+    const aside = `${a.files.sentTasksPath}.aside`;
+    await fs.rename(a.files.sentTasksPath, aside);
+    await fs.mkdir(a.files.sentTasksPath);
+    await expect(a.send("b@two", "B", { kind: "task" })).rejects.toThrow();
+    await fs.rmdir(a.files.sentTasksPath);
+    await fs.rename(aside, a.files.sentTasksPath);
+    expect(await fs.readFile(a.files.sentTasksPath, "utf8")).toBe(good);
+    for (const text of ["{", "[]", "null", "7"]) {
+      await fs.writeFile(a.files.sentTasksPath, text);
+      await expect(a.send("b@two", "B", { kind: "task" }), text).rejects.toThrow();
+      expect(await fs.readFile(a.files.sentTasksPath, "utf8")).toBe(text);
+      // A result that comes meanwhile is delivered, as one that nobody can say was asked for.
+      expect(await inner.solicited("A", b.device.id, "b")).toBe(false);
+    }
+    // None of them left; an ordinary message needs no record.
+    await a.send("b@two", "hello");
+    await until(async () => (await b.spool.unread()).length === 1, 5000, "the message");
+    expect((await b.spool.unread())[0]).toMatchObject({ kind: "msg", rendered: expect.stringContaining("hello") });
+
+    // A fault once the task is out: the send says that it went, and the record stays as it was.
+    await fs.writeFile(a.files.sentTasksPath, good);
+    const read = inner.sentTasks.bind(a);
+    let reads = 0;
+    inner.sentTasks = () => (++reads === 1 ? read() : Promise.reject(Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" })));
+    expect((await a.send(["b@two", "nobody@two"], "C", { kind: "task" })).results).toContainEqual(expect.objectContaining({ to: "b@two", status: "routed" }));
+    expect(reads).toBe(2);
+    // A result waits for a fault that passes: the relay delivers it again.
+    await expect(inner.solicited("A", b.device.id, "b")).rejects.toThrow("EIO");
+    inner.sentTasks = read;
     expect(Object.keys(await record())).toHaveLength(2);
   });
 });
