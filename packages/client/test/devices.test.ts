@@ -66,10 +66,10 @@ async function inviteAndLeave(relay: RelayHarness, admin: TestDevice, mesh: stri
 }
 
 /** A device joining with `code`, waiting for an admin; resolves its comparison code once shown. */
-async function joining(relay: RelayHarness, name: string, code: string) {
+async function joining(relay: RelayHarness, name: string, code: string, shown?: (sas: string) => void) {
   const d = await newDevice(name);
   let sas = "";
-  const done = joinMesh({ home: d.home, device: d.device, code, dialer: relay.dialer, now: Date.now, showSas: (s) => (sas = s) });
+  const done = joinMesh({ home: d.home, device: d.device, code, dialer: relay.dialer, now: Date.now, showSas: (s) => (shown?.(s), (sas = s)) });
   done.catch(() => undefined);
   await until(() => sas !== "");
   return { d, sas, done };
@@ -120,6 +120,62 @@ describe("join requests kept on an admin device", () => {
     expect(await admitPending(s, "newbox", j.sas.toLowerCase(), Date.now)).toMatchObject({ outcome: "admitted", name: "newbox" });
     expect((await j.done).roster.devices.some((x) => x.name === "newbox")).toBe(true);
     expect(await pending.list(s.roster, invites, Date.now())).toEqual([]);
+  }, 20_000);
+
+  it("admit the newest request of a device that asked with two invites, so its invite and its trust are the ones used", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const s = await session(devices[0]!, mesh, relay, { name: "a" });
+    const pending = new PendingJoins(s.mesh, FS);
+    const invites = new Invites(s.mesh, FS, Date.now);
+    const issue = (own: boolean) => issueInvite(s, { ttlMs: 3_600_000, auto: false, own, now: Date.now });
+    const keys = generateDeviceKeys();
+    const ask = (code: string, fill: number): JoinBody => {
+      const { t: _t, ...rest } = createJoin(parseInvite(code), "newbox", keys, b64u.encode(new Uint8Array(32).fill(fill)));
+      return rest;
+    };
+    const [own, ordinary] = [await issue(true), await issue(false)];
+    const [first, second] = [ask(own.code, 1), ask(ordinary.code, 2)];
+    const order = async (): Promise<string[]> => (await pending.list(s.roster, invites, Date.now())).map((r) => r.invite);
+    // In the same millisecond, and with the clock set back between them.
+    const now = Date.now();
+    await pending.save(first, own.exp, now);
+    await pending.save(second, ordinary.exp, now);
+    expect(await order()).toEqual([own.inviteId, ordinary.inviteId]);
+    // Every admin session that connects gets both again, the older one also after the newer.
+    await pending.save(second, ordinary.exp, now + 1000);
+    await pending.save(first, own.exp, now + 2000);
+    expect(await order()).toEqual([own.inviteId, ordinary.inviteId]);
+    // A join sent again is a new one, also by a clock set back.
+    await pending.save(ask(own.code, 3), own.exp, now - 5000);
+    expect(await order()).toEqual([ordinary.inviteId, own.inviteId]);
+    await pending.save(ask(ordinary.code, 4), ordinary.exp, now);
+    expect(await order()).toEqual([own.inviteId, ordinary.inviteId]);
+
+    expect(await admitPending(s, "newbox", sasFor(first.device), Date.now)).toEqual({ outcome: "admitted", name: "newbox" });
+    expect((await invites.get(ordinary.inviteId))!.used).toBe(true);
+    expect((await invites.get(own.inviteId))!.used).toBe(false);
+    expect((await s.mesh.loadConfig()).policy[first.device.id]).toBeUndefined();
+  }, 20_000);
+
+  it("are left to `wim devices admit` by a `wim invite` that made another invite", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const early = await joining(relay, "early", await inviteAndLeave(relay, devices[0]!, mesh));
+    const a = term(devices[0]!.root, relay);
+    let code = "";
+    a.answers.push("n", () => code);
+    const inviting = run(a, "invite");
+    await until(() => said(a).includes("Waiting for the device to join"));
+    const late = await joining(relay, "late", inviteCodeOf(a), (sas) => void (code = sas));
+    expect(await inviting).toBe(0);
+    expect(said(a)).toContain("Admitted late.");
+    expect(said(a)).not.toContain("early");
+    await late.done;
+    const b = term(devices[0]!.root, relay);
+    b.answers.push("n");
+    expect(await run(b, "devices", "admit", "early", early.sas)).toBe(0);
+    await early.done;
   }, 20_000);
 
   it("drop what can no longer be admitted, keep at most 16, and skip what does not read", async () => {

@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { CLOSE, createInvite, createGenesisRoster, createJoin, generateDeviceKeys, hash, nextRoster, rosterRef, admitJoin } from "@worldinmotion/protocol";
+import { CLOSE, createInvite, createGenesisRoster, createJoin, generateDeviceKeys, hash, nextRoster, rosterRef, admitJoin, type Roster } from "@worldinmotion/protocol";
 import { describe, expect, it } from "vitest";
 import type { MeshStore } from "../src/index.ts";
 import { FORK_SWEEP_BATCH } from "../src/store.ts";
@@ -353,6 +353,92 @@ describe.each(KINDS)("invites and joins (%s store)", (kind) => {
     expect(stranger.of("joined")).toEqual([]);
     expect(w.h.store.getInvite(one.inviteId)!.joiner).toBe(newbox.id);
     expect(w.h.store.getInvite(two.inviteId)!.joiner).toBeNull();
+  });
+
+  /** A device, and joins of its own on new connections. */
+  function joiner(w: World, d = dev("newbox")) {
+    const joinWith = (inv: ReturnType<typeof invite>): FakeConn => {
+      const c = w.h.open();
+      w.h.sendFrame(c, createJoin(inv.parsed, d.name, d.keys, c.nonce));
+      return c;
+    };
+    return { d, joinWith };
+  }
+
+  it("uses no invite that expired before the roster came, also when no sweep ran in between", () => {
+    const w = world(kind);
+    const { d, joinWith } = joiner(w);
+    const [a, b] = [invite(w, { exp: w.h.now + 2 * HOUR }), invite(w, { exp: w.h.now + HOUR })];
+    const [onA, onB] = [joinWith(a), joinWith(b)];
+    w.h.now += HOUR;
+    publish(w, { add: [d.record] });
+    expect(w.h.store.getInvite(a.inviteId)!.joiner).toBe(d.id);
+    expect(w.h.store.getInvite(b.inviteId)!.joiner).toBeNull();
+    expect(onA.last()["t"]).toBe("joined");
+    expect(onB.of("joined")).toEqual([]);
+    // The sweep then ends the wait on the expired one, as it would have before the roster.
+    w.h.advance(0);
+    expect(onB.last()).toMatchObject({ code: "invite_expired" });
+  });
+
+  it("marks no invite used when the device's only one had expired", () => {
+    const w = world(kind);
+    const { d, joinWith } = joiner(w);
+    const a = invite(w, { exp: w.h.now + HOUR });
+    const onA = joinWith(a);
+    w.h.now += HOUR;
+    publish(w, { add: [d.record] });
+    expect(w.h.store.getInvite(a.inviteId)!.joiner).toBeNull();
+    expect(onA.of("joined")).toEqual([]);
+  });
+
+  it("answers a waiting connection that missed joined when it asks again with its own invite, and no admin is asked", () => {
+    const w = world(kind);
+    const { d, joinWith } = joiner(w);
+    const [a, b] = [invite(w), invite(w)];
+    const onA = joinWith(a);
+    joinWith(b);
+    const next = publish(w, { add: [d.record] });
+    w.h.drop(onA);
+    w.root.conn.take();
+    const again = joinWith(a);
+    expect(again.last()).toEqual({ t: "joined", chain: [w.chain[0], next], more: false });
+    expect(w.root.conn.of("join.request")).toEqual([]);
+    // Under the normal deadline for authenticating, as after the first answer.
+    w.h.advance(10_000);
+    expect(again.closed?.code).toBe(CLOSE.authTimeout);
+    // The invite stays that device's: another one is refused.
+    const rival = w.h.open();
+    w.h.sendFrame(rival, createJoin(a.parsed, "rival", dev("rival").keys, rival.nonce));
+    expect(rival.last()).toMatchObject({ code: "invite_used" });
+  });
+
+  it("asks an admin that connects later only about devices that can still be admitted", () => {
+    const w = world(kind);
+    const [admitted, gone, waiting] = [joiner(w), joiner(w, dev("gone")), joiner(w, dev("waiting"))];
+    for (const j of [admitted, gone]) for (let i = 0; i < 2; i++) j.joinWith(invite(w));
+    waiting.joinWith(invite(w));
+    publish(w, { add: [admitted.d.record] });
+    publish(w, { add: [gone.d.record] });
+    publish(w, { revoke: [gone.d.id] });
+    const later = new Client(w.h, w.admin, "later");
+    const asked = later.connect().filter((f) => f["t"] === "join.request");
+    expect(asked.map((f) => (f["join"] as { device: { id: string } }).device.id)).toEqual([waiting.d.id]);
+  });
+
+  it("gives each waiting connection the pages from its own invite's pin", () => {
+    const w = world(kind, ["laptop"]);
+    const { d, joinWith } = joiner(w);
+    const at = (pinned: Roster) => {
+      const pin = rosterRef(pinned);
+      const inv = createInvite({ relay: RELAY, mesh: MESH, pin, now: w.h.now });
+      expect(w.root.frame({ t: "invite.create", invite: inv.inviteId, exp: inv.exp, pin })[0]!["t"]).toBe("invite.created");
+      return { ...inv, parsed: { relay: RELAY, mesh: MESH, secret: inv.secret, pin, exp: inv.exp, inviteId: inv.inviteId } };
+    };
+    const [old, recent] = [joinWith(at(w.chain[0]!)), joinWith(at(w.chain[1]!))];
+    const next = publish(w, { add: [d.record] });
+    expect(old.last()).toEqual({ t: "joined", chain: [w.chain[0], w.chain[1], next], more: false });
+    expect(recent.last()).toEqual({ t: "joined", chain: [w.chain[1], next], more: false });
   });
 
   it("refuses a join signed for another connection's nonce (a replay)", () => {

@@ -6,7 +6,9 @@ hold a WebSocket and do the crypto below can be a peer.
 
 Version note, unreleased: section 5 says which join a relay answers when one device has more than one
 waiting, as after a join its admin refused: the newest one uses its invite, and every connection the
-device still waits on gets `joined`. Before, the answer could go to a join whose connection was gone.
+device still waits on gets `joined`, again when it asks again. Expired joins do not count. Before, the
+answer could go to a join whose connection was gone. An admin client should approve a device's newest
+request.
 No frame, kind or field changes, so every existing client and relay stays compatible. This is a `wim/1`
 change.
 
@@ -501,7 +503,16 @@ sends:
 - An admin's refusal is not sent to the relay, so a refused join stays with it until its invite
   expires, and the same device may have asked again with another invite. When a device with more than
   one waiting join is admitted, the relay MUST mark the invite of the newest one used (a join sent
-  again counts from then), and MUST send `joined` on every connection that waits on one of them.
+  again counts from then), and MUST send `joined` on every connection that waits on one of them. A
+  join whose invite has expired counts for neither, whether or not the relay has removed it yet.
+- A connection of that device that missed the answer MAY send its `join` again on the invite it waited
+  on: the relay answers `joined`, as for the used invite, and asks no admin. The invite stays that
+  device's. A relay sends no admin the waiting joins of a device the roster lists or has revoked.
+- The published roster does not name an invite. Which invite was approved, and what that approval
+  carries (own-device trust, section 6a), is the approving admin's local decision; which one the relay
+  marks used is its own count. An admin client SHOULD therefore approve the newest of a device's
+  requests it holds, since they all have the same short authentication string. With several admins, a
+  request on another admin's invite can be newer than any this one holds, and the two can then differ.
 
 **Finishing.**
 

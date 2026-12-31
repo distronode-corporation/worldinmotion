@@ -187,7 +187,9 @@ export async function admitPending(session: MeshSession, name: string, typed: st
   const invites = new Invites(session.mesh, session.files.env, now);
   const waiting = (await new PendingJoins(session.mesh, session.files.env).list(session.roster, invites, now())).filter((p) => p.name === name);
   if (waiting.length === 0) throw new ClientError(`no device named ${name} is waiting to join`, "not_found");
-  const match = waiting.find((p) => sameCode(typed, sasFor(p.body.device)));
+  // One device's requests all have the same code, whichever invite they came with. The newest is the
+  // one the relay counts as used, and its invite says whether the person called the device their own.
+  const match = waiting.filter((p) => sameCode(typed, sasFor(p.body.device))).at(-1);
   if (match === undefined) {
     throw new ClientError(
       `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,

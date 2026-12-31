@@ -141,11 +141,18 @@ export class PendingJoins {
     return join(this.files.joinsDir, `${invite}.${device}.json`);
   }
 
-  /** Keeps a screened request. True when it was not kept before. */
+  /**
+   * Keeps a screened request. True when it was not kept before. The relay hands every admin session
+   * the same requests again, so `at` stays what it was for one kept already (the same nonce), and a
+   * new one, or a join sent again, comes after all the others whatever the clock says.
+   */
   async save(body: JoinBody, exp: number, now: number): Promise<boolean> {
     const path = this.path(body.invite, body.device.id);
-    const fresh = (await readJson(path).catch(() => undefined)) === undefined;
-    await writeJson(path, { v: 1, at: now, exp, body } satisfies PendingFile, this.env);
+    const files = await this.entries();
+    const kept = files.find((e) => join(this.files.joinsDir, e.name) === path)?.file;
+    const at = kept?.body.nonce === body.nonce ? kept.at : Math.max(now, ...files.map((e) => e.file.at + 1));
+    const fresh = kept === undefined;
+    await writeJson(path, { v: 1, at, exp, body } satisfies PendingFile, this.env);
     const names = (await this.entries()).sort((x, y) => x.file.at - y.file.at).map((e) => e.name);
     for (const name of names.slice(0, Math.max(0, names.length - PENDING_MAX))) await tryRemove(join(this.files.joinsDir, name), this.env);
     return fresh;

@@ -109003,11 +109003,18 @@ var PendingJoins = class {
   path(invite2, device) {
     return join15(this.files.joinsDir, `${invite2}.${device}.json`);
   }
-  /** Keeps a screened request. True when it was not kept before. */
+  /**
+   * Keeps a screened request. True when it was not kept before. The relay hands every admin session
+   * the same requests again, so `at` stays what it was for one kept already (the same nonce), and a
+   * new one, or a join sent again, comes after all the others whatever the clock says.
+   */
   async save(body2, exp, now) {
     const path2 = this.path(body2.invite, body2.device.id);
-    const fresh = await readJson(path2).catch(() => void 0) === void 0;
-    await writeJson(path2, { v: 1, at: now, exp, body: body2 }, this.env);
+    const files = await this.entries();
+    const kept = files.find((e6) => join15(this.files.joinsDir, e6.name) === path2)?.file;
+    const at = kept?.body.nonce === body2.nonce ? kept.at : Math.max(now, ...files.map((e6) => e6.file.at + 1));
+    const fresh = kept === void 0;
+    await writeJson(path2, { v: 1, at, exp, body: body2 }, this.env);
     const names3 = (await this.entries()).sort((x2, y) => x2.file.at - y.file.at).map((e6) => e6.name);
     for (const name of names3.slice(0, Math.max(0, names3.length - PENDING_MAX))) await tryRemove(join15(this.files.joinsDir, name), this.env);
     return fresh;
@@ -143548,7 +143555,7 @@ async function admitPending(session, name, typed, now) {
   const invites = new Invites(session.mesh, session.files.env, now);
   const waiting3 = (await new PendingJoins(session.mesh, session.files.env).list(session.roster, invites, now())).filter((p4) => p4.name === name);
   if (waiting3.length === 0) throw new ClientError(`no device named ${name} is waiting to join`, "not_found");
-  const match2 = waiting3.find((p4) => sameCode(typed, sasFor(p4.body.device)));
+  const match2 = waiting3.filter((p4) => sameCode(typed, sasFor(p4.body.device))).at(-1);
   if (match2 === void 0) {
     throw new ClientError(
       `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,
@@ -161160,7 +161167,8 @@ var MeshRelay = class {
     for (const c5 of same.slice(0, Math.max(0, same.length - this.limits.pendingJoinsPerInvite + 1))) {
       this.shut(c5, this.host.getState(c5), CLOSE.replaced, "replaced by a newer join");
     }
-    if (inv.joiner !== null) {
+    const admitted = pending2 !== void 0 && this.roster().devices.some((d6) => d6.id === body2.device.id);
+    if (inv.joiner !== null || admitted) {
       this.host.setState(conn, { ...st, join: inv.id, deadline: now + this.limits.authDeadlineMs });
       return this.emit(conn, { t: "joined", ...this.page(inv.pinSeq) });
     }
@@ -161218,7 +161226,8 @@ var MeshRelay = class {
     this.sendCards(conn);
     for (const item of queued) conn.send(item.kind === "ci" ? ciDeliverText(item.cur, item.msg) : deliverText(item.cur, item.msg));
     if (device.role === "admin") {
-      for (const j5 of this.store.joins()) if (j5.exp > now) conn.send(`{"t":"join.request","join":${j5.body}}`);
+      const known = /* @__PURE__ */ new Set([...roster.devices.map((d6) => d6.id), ...roster.revoked]);
+      for (const j5 of this.store.joins()) if (j5.exp > now && !known.has(j5.device)) conn.send(`{"t":"join.request","join":${j5.body}}`);
     }
     this.pushPeer(row2);
     this.sendHeld(conn, row2.sid, now);
@@ -161730,7 +161739,7 @@ var MeshRelay = class {
     const known = new Set(prev.devices.map((d6) => d6.id));
     for (const d6 of next.devices) {
       if (known.has(d6.id)) continue;
-      const asked = this.store.joins().filter((j5) => j5.device === d6.id);
+      const asked = this.store.joins().filter((j5) => j5.device === d6.id && j5.exp > now);
       const newest = asked.at(-1);
       if (newest === void 0) continue;
       this.store.putInvite({ ...this.store.getInvite(newest.invite), joiner: d6.id });
@@ -165393,8 +165402,9 @@ async function invite(ctx) {
         });
         continue;
       }
-      const decision = await decideJoin(s3, body2, (p4) => typedCode(ctx, p4), ctx.io.now);
-      if (decision.outcome === "ignored") continue;
+      const request2 = body2;
+      if (request2.invite !== made.inviteId) continue;
+      const decision = await decideJoin(s3, request2, (p4) => typedCode(ctx, p4), ctx.io.now);
       if (decision.outcome === "admitted") {
         ctx.io.out(`Admitted ${decision.name}.`);
         ctx.io.out(admittedTrust(decision));

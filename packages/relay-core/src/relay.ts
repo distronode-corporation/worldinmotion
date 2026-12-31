@@ -497,7 +497,9 @@ export class MeshRelay {
     for (const c of same.slice(0, Math.max(0, same.length - this.limits.pendingJoinsPerInvite + 1))) {
       this.shut(c, this.host.getState(c)!, CLOSE.replaced, "replaced by a newer join");
     }
-    if (inv.joiner !== null) {
+    // Admitted while it waited on this invite too, though a newer one was used: no admin can add it again.
+    const admitted = pending !== undefined && this.roster().devices.some((d) => d.id === body.device.id);
+    if (inv.joiner !== null || admitted) {
       // The joined device missed `joined`: it gets the answer again, then authenticates.
       this.host.setState(conn, { ...st, join: inv.id, deadline: now + this.limits.authDeadlineMs });
       return this.emit(conn, { t: "joined", ...this.page(inv.pinSeq) });
@@ -564,7 +566,9 @@ export class MeshRelay {
     // CI notices go out in cursor order with the messages; a client that does not know them ignores them.
     for (const item of queued) conn.send(item.kind === "ci" ? ciDeliverText(item.cur, item.msg) : deliverText(item.cur, item.msg));
     if (device.role === "admin") {
-      for (const j of this.store.joins()) if (j.exp > now) conn.send(`{"t":"join.request","join":${j.body}}`);
+      // Not for a device the roster lists or revoked: what it asked for is decided.
+      const known = new Set([...roster.devices.map((d) => d.id), ...roster.revoked]);
+      for (const j of this.store.joins()) if (j.exp > now && !known.has(j.device)) conn.send(`{"t":"join.request","join":${j.body}}`);
     }
     this.pushPeer(row);
     this.sendHeld(conn, row.sid, now);
@@ -1163,7 +1167,8 @@ export class MeshRelay {
       if (known.has(d.id)) continue;
       // A refused join stays stored until its invite expires, so a device that asked again has more
       // than one: the newest is the one admitted, and each connection still waiting gets the answer.
-      const asked = this.store.joins().filter((j) => j.device === d.id);
+      // One that expired and waits for the sweep counts as swept.
+      const asked = this.store.joins().filter((j) => j.device === d.id && j.exp > now);
       const newest = asked.at(-1);
       if (newest === undefined) continue;
       this.store.putInvite({ ...this.store.getInvite(newest.invite)!, joiner: d.id });

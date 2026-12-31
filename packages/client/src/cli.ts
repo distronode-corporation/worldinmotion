@@ -1280,8 +1280,10 @@ async function invite(ctx: Ctx): Promise<number> {
         });
         continue;
       }
-      const decision = await decideJoin(s, body as Parameters<typeof decideJoin>[1], (p) => typedCode(ctx, p), ctx.io.now);
-      if (decision.outcome === "ignored") continue;
+      const request = body as Parameters<typeof decideJoin>[1];
+      // A request on another invite is kept for `wim devices admit`: this command's person is asked about this one.
+      if (request.invite !== made.inviteId) continue;
+      const decision = await decideJoin(s, request, (p) => typedCode(ctx, p), ctx.io.now);
       if (decision.outcome === "admitted") {
         ctx.io.out(`Admitted ${decision.name}.`);
         ctx.io.out(admittedTrust(decision));
