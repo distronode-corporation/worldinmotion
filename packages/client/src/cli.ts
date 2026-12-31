@@ -431,7 +431,7 @@ class Ctx {
       ...(notifier === undefined ? {} : { notifier }),
       legacyBoxesPath: pathJoin(this.home.root, LEGACY_BOXES_FILE),
       expiredCountPath: pathJoin(this.home.root, EXPIRED_COUNT_FILE),
-      sharesWork: () => sharesWork(files),
+      sharesWork: () => sharesWork(files, true),
       // A claim of an offline session's name is only ever asked for (design.md, taking a session back).
       ...(this.args.flags.get("take") === true || (this.env["WIM_TAKE"] === "1" && this.env["WIM_NAME"] === name) ? { take: true } : {}),
     };

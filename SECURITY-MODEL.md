@@ -991,7 +991,8 @@ agent wrote, and has boxes only for the device itself and those whose inbound po
 - The relay can show an older card again. The times in it are part of what is sealed, so it looks old. A card
   that cannot be opened drops the labels of an older one only after its signature verified.
 - Sharing is on for one mesh, the one whose devices the person was shown, and is saved in that mesh's
-  directory. The sessions of another mesh share nothing until the person says so there.
+  directory. The sessions of another mesh share nothing until the person says so there. While that file cannot
+  be read, a session sends no card, rather than the plain one that every device can open.
 - Turning sharing on or off, and the slots, are the person's commands, refused in an agent's shell. Any program
   that runs as the person can write `board-share.json` (section 5.8): it could turn sharing on, for the devices the person
   already trusts and no other.

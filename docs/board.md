@@ -106,9 +106,13 @@ server
 - **Older versions.** A device with wim 2.3 or older lists such a session with no folder, branch or line.
   Everything else works.
 - **Not shared.** A session that shares nothing with this device is listed with its presence and "not shared".
+- **If the file with this setting cannot be read** (`board-share.json` in the mesh's directory), your sessions send
+  nothing new about themselves to any device until it can, and say once which file it is.
+  `wim board share on` or `off` writes it again.
 - **If `share_cards` is `false`** in `mesh.json`, sharing stays off, and the command says so.
 - **Without the relay** the board shows this computer only, and says why. With `--watch` it tries again once a
-  minute, and shows your other devices again when the connection is back.
+  minute, and shows your other devices again when the connection is back. It also finds a device you add meanwhile
+  within a minute.
 - **Slots.** `wim board slots desktop 4` makes the heading count of 4 instead of the sessions that run; `0` goes
   back. It limits nothing, and only the device where you set it knows it.
 

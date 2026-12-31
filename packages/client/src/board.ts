@@ -29,7 +29,7 @@ export const SHARE_FILE = "board-share.json";
 export const OFFLINE_SHOWN_MS = 24 * 3_600_000;
 /** How often `--watch` looks again. */
 export const WATCH_MS = 2000;
-/** How often `--watch` tries again to reach the relay when it could not. */
+/** How often `--watch` reads the mesh's devices again, and tries again to reach the relay when it could not. */
 export const RELAY_AGAIN_MS = 60_000;
 
 /**
@@ -57,10 +57,22 @@ export async function readBoardSettings(root: string): Promise<BoardSettings> {
   return { lines: raw.lines === true, ...(raw.lines === true && isLanguage(raw.language) ? { language: raw.language } : {}), slots };
 }
 
-/** Whether this device's sessions of this mesh put what they do in their cards, for trusted devices. A file that is missing or cannot be read is off. */
-export async function sharesWork(mesh: MeshFiles): Promise<boolean> {
-  const raw = (await readJson(join(mesh.dir, SHARE_FILE)).catch(() => undefined)) as { v?: unknown; share?: unknown } | null | undefined;
-  return raw?.v === 1 && raw.share === true;
+/**
+ * Whether this device's sessions of this mesh put what they do in their cards, for trusted devices. A
+ * missing file is off. One that cannot be read is off for a view; for a session about to publish it is an
+ * error, since the card without sharing goes to every device, with the folder and branch.
+ */
+export async function sharesWork(mesh: MeshFiles, publishing = false): Promise<boolean> {
+  const path = join(mesh.dir, SHARE_FILE);
+  try {
+    const raw = (await readJson(path)) as { v?: unknown; share?: unknown } | null | undefined;
+    if (raw === undefined) return false;
+    if (raw?.v !== 1 || typeof raw.share !== "boolean") throw new Error("not a sharing setting");
+    return raw.share;
+  } catch (error) {
+    if (publishing) throw new SetupError(`the file that says whether this session shares what it does cannot be read: ${path}. Until it can, other devices get no news of this session's work. To write it again, run wim board share on or wim board share off in your own terminal.`, { cause: error });
+    return false;
+  }
 }
 
 /** One session of this computer on the board. */
@@ -221,13 +233,26 @@ export async function boardCommand(d: BoardDeps): Promise<number> {
 /** Prints the board once, or with `--watch` whenever it changed until the command is stopped. */
 async function show(d: BoardDeps, files: MeshFiles, device: string, devices: ReadonlyArray<{ id: string; name: string }>): Promise<number> {
   // Alone in the mesh, there is no one to ask the relay about.
-  const alone = devices.length < 2;
+  let alone = devices.length < 2;
+  let rosterAt = d.now();
   let others: Others | undefined;
   let why = alone ? "no other device is in the mesh." : "";
   let asked = -Infinity;
   let last = "";
   try {
     for (;;) {
+      if (d.now() - rosterAt >= RELAY_AGAIN_MS) {
+        const known = devices;
+        // A list that cannot be read now does not end the watch.
+        devices = await d.devices(files).catch(() => known);
+        rosterAt = d.now();
+        alone = devices.length < 2;
+        if (alone) {
+          await others?.stop();
+          others = undefined;
+          why = "no other device is in the mesh.";
+        }
+      }
       if (!alone && others === undefined && d.now() - asked >= RELAY_AGAIN_MS) {
         others = await d.others().catch((error: unknown) => void (why = sanitizeForDisplay((error as Error).message)));
         asked = d.now();

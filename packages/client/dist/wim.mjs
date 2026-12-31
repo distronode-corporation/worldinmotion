@@ -106805,13 +106805,6 @@ function noticeId(raw) {
   return typeof id3 === "string" && /^[0-9A-Z]{26}$/.test(id3) ? id3 : "(no id)";
 }
 
-// src/decisions.ts
-import { randomInt, sign as edSign3, verify as verify4 } from "node:crypto";
-
-// src/agentpath.ts
-import { promises as fs3 } from "node:fs";
-import { join as join8 } from "node:path";
-
 // src/errors.ts
 var SetupError = class extends Error {
   name = "SetupError";
@@ -106819,7 +106812,12 @@ var SetupError = class extends Error {
 var NotReadyYet = class extends SetupError {
 };
 
+// src/decisions.ts
+import { randomInt, sign as edSign3, verify as verify4 } from "node:crypto";
+
 // src/agentpath.ts
+import { promises as fs3 } from "node:fs";
+import { join as join8 } from "node:path";
 function agentDir(root5) {
   return join8(root5, "agent");
 }
@@ -110491,6 +110489,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * one-off command (`wim init`, `wim join`, `wim inbox`) must not stop before its card is sent.
    */
   carding = Promise.resolve();
+  /** Why the last card could not be made, as it was said: once, not at every pass, until one is made again. */
+  cardFault;
   /**
    * The `ready` of the connection under way (onReady), which `stop` waits for before the others:
    * it sets `carding`, so a stop that came while it ran (a tab closed as it connected) read the
@@ -112341,7 +112341,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
   card(link3, force) {
     this.carding = this.carding.then(() => this.sendCard(link3, force)).catch((error64) => {
       this.cardPk = void 0;
-      this.log(`wim: peer card not sent: ${error64.message}`);
+      const why = error64.message;
+      if (why === this.cardFault) return;
+      this.cardFault = why;
+      this.log(`wim: peer card not sent: ${why}`);
+      if (error64 instanceof SetupError) this.noticeLater(this.address, why, true);
     });
     return this.carding;
   }
@@ -112362,8 +112366,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const keyed2 = Object.keys(this.keysFor(this.roster.devices.map((d6) => d6.id), true).keys.prekeys);
     const widened = keyed2.some((id3) => !before.keyed.has(id3));
     this.cardKeyed = new Set(keyed2);
-    const asked = await this.o.sharesWork?.() === true;
-    if (asked) this.config = await this.o.mesh.loadConfig();
+    let asked = false;
+    if (this.o.sharesWork !== void 0) [asked, this.config] = await Promise.all([this.o.sharesWork(), this.o.mesh.loadConfig()]);
     const shared = this.config.share_cards;
     const sharing = asked && shared !== false;
     const poll = checks();
@@ -112416,6 +112420,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
    * the coverage gate reported a branch the tests do run as never taken.
    */
   publishCard(link3, card, frame, before, audience) {
+    this.cardFault = void 0;
     if (frame === void 0) return;
     try {
       if (frame instanceof Error) throw frame;
@@ -145106,9 +145111,17 @@ async function readBoardSettings(root5) {
   const slots = Object.fromEntries(Object.entries(raw.slots ?? {}).filter(([, n3]) => isSlots(n3)));
   return { lines: raw.lines === true, ...raw.lines === true && isLanguage(raw.language) ? { language: raw.language } : {}, slots };
 }
-async function sharesWork(mesh) {
-  const raw = await readJson(join23(mesh.dir, SHARE_FILE)).catch(() => void 0);
-  return raw?.v === 1 && raw.share === true;
+async function sharesWork(mesh, publishing = false) {
+  const path2 = join23(mesh.dir, SHARE_FILE);
+  try {
+    const raw = await readJson(path2);
+    if (raw === void 0) return false;
+    if (raw?.v !== 1 || typeof raw.share !== "boolean") throw new Error("not a sharing setting");
+    return raw.share;
+  } catch (error64) {
+    if (publishing) throw new SetupError(`the file that says whether this session shares what it does cannot be read: ${path2}. Until it can, other devices get no news of this session's work. To write it again, run wim board share on or wim board share off in your own terminal.`, { cause: error64 });
+    return false;
+  }
 }
 async function localRow(mesh, sid, device, env4, now) {
   const files = new SessionFiles(mesh, sid, env4);
@@ -145203,13 +145216,25 @@ async function boardCommand(d6) {
   return show(d6, files, device, await d6.devices(files));
 }
 async function show(d6, files, device, devices2) {
-  const alone = devices2.length < 2;
+  let alone = devices2.length < 2;
+  let rosterAt = d6.now();
   let others;
   let why = alone ? "no other device is in the mesh." : "";
   let asked = -Infinity;
   let last = "";
   try {
     for (; ; ) {
+      if (d6.now() - rosterAt >= RELAY_AGAIN_MS) {
+        const known2 = devices2;
+        devices2 = await d6.devices(files).catch(() => known2);
+        rosterAt = d6.now();
+        alone = devices2.length < 2;
+        if (alone) {
+          await others?.stop();
+          others = void 0;
+          why = "no other device is in the mesh.";
+        }
+      }
       if (!alone && others === void 0 && d6.now() - asked >= RELAY_AGAIN_MS) {
         others = await d6.others().catch((error64) => void (why = sanitizeForDisplay(error64.message)));
         asked = d6.now();
@@ -165386,7 +165411,7 @@ var Ctx = class {
       ...notifier === void 0 ? {} : { notifier },
       legacyBoxesPath: pathJoin(this.home.root, LEGACY_BOXES_FILE),
       expiredCountPath: pathJoin(this.home.root, EXPIRED_COUNT_FILE),
-      sharesWork: () => sharesWork(files),
+      sharesWork: () => sharesWork(files, true),
       // A claim of an offline session's name is only ever asked for (design.md, taking a session back).
       ...this.args.flags.get("take") === true || this.env["WIM_TAKE"] === "1" && this.env["WIM_NAME"] === name ? { take: true } : {}
     };

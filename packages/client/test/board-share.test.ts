@@ -10,13 +10,13 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { Peer, WorkInfo } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BOARD_FILE, busyText, groups, otherRows, readBoardSettings, RELAY_AGAIN_MS, SHARE_FILE, sharesWork, shareTerms } from "../src/board.ts";
+import { BOARD_FILE, boardCommand, busyText, groups, otherRows, readBoardSettings, RELAY_AGAIN_MS, SHARE_FILE, sharesWork, shareTerms } from "../src/board.ts";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { runEvents } from "../src/events.ts";
 import { createMesh, decideJoin, issueInvite, joinMesh } from "../src/admin.ts";
 import { MeshFiles, type Policy } from "../src/mesh.ts";
 import { beatDue, CARD_BEAT_MS, cardWork, sameWork, say, SILENT_COMMAND_MS, SILENT_MS, theirWork, turnBegan, WORK_FILE, type Shown, type Work } from "../src/work.ts";
-import { cardsSent, FS, knowsPrekey, makeMesh, openSession, RELAY, RelayHarness, run, said, sleep, term, until, type TestDevice } from "./helpers.ts";
+import { cardsSent, FS, knowsPrekey, makeMesh, newDevice, openSession, RELAY, RelayHarness, run, said, sleep, term, until, type TestDevice } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -119,6 +119,15 @@ describe("the groups", () => {
     expect(groups([row("a@constructor", "working")], "desk", {})[0]!.of).toBe(1);
   });
 });
+
+/** `admin` admits `joiner` to the mesh. */
+async function admit(relay: RelayHarness, mesh: string, admin: TestDevice, joiner: TestDevice): Promise<void> {
+  const inviter = await openSession(admin, mesh, relay, { name: "inviter", kind: "cli" });
+  const inv = await issueInvite(inviter, { ttlMs: 3_600_000, auto: true, now: relay.now });
+  const decided = new Promise<void>((resolve, reject) => inviter.once("join", (body) => void decideJoin(inviter, body, async () => true, relay.now).then(() => resolve(), reject)));
+  await Promise.all([joinMesh({ home: joiner.home, device: joiner.device, code: inv.code, dialer: relay.dialer, now: relay.now, showSas: () => undefined }), decided]);
+  await inviter.stop({ ended: true });
+}
 
 /** Three devices of one person's mesh; `one` trusts `two` and not `three`. */
 async function three() {
@@ -278,6 +287,69 @@ describe("sharing between real sessions", () => {
     await web.stop();
   });
 
+  it("sends no card while the sharing file cannot be read, says so once, and goes on when it can", async () => {
+    const w = await three();
+    let ahead = 0;
+    const now = (): number => Date.now() + ahead;
+    w.relay.now = now;
+    // Where the file is read: another place each time, so that no pass sees one half replaced.
+    const good = w.files(w.one);
+    await fs.writeFile(join(good.dir, SHARE_FILE), JSON.stringify({ v: 1, share: true }));
+    let at = good;
+    const near = await w.open(w.two, "near", { now });
+    const far = await w.open(w.third, "far", { now });
+    const log: string[] = [];
+    const web = await w.open(w.one, "web", { now, cwd: w.one.root, sharesWork: () => sharesWork(at, true), log: (l) => void log.push(l) });
+    await cardsSent(near, far, web);
+    await until(() => [w.two, w.third].every((d) => knowsPrekey(web, d.device.id)), 5000, "their prekeys");
+    await write(web, working());
+    const cards = (): string[][] => w.relay.sentByClients.filter((x) => x.startsWith('{"t":"card.set"') && x.includes('"session":"web"')).map((x) => Object.keys((JSON.parse(x) as { msg: { boxes: object } }).msg.boxes).sort());
+    const trusted = [w.one.device.id, w.two.device.id].sort();
+    ahead += 61_000;
+    await until(() => cards().at(-1)?.length === 2, 5000, "the shared card");
+    const told = async (): Promise<string[]> => (await web.spool.unread()).filter((i) => i.forPerson === true).map((i) => i.rendered);
+
+    let times = 0;
+    // A directory in its place cannot be read, on any platform; the others are damaged.
+    for (const text of [undefined, "{", "null", '{"v":2,"share":true}', '{"v":1,"share":"on"}']) {
+      const bad = new MeshFiles(join(w.one.root, `bad${times}`), FS);
+      const path = join(bad.dir, SHARE_FILE);
+      await fs.mkdir(text === undefined ? path : bad.dir, { recursive: true });
+      if (text !== undefined) await fs.writeFile(path, text);
+      at = bad;
+      times += 1;
+      await say(web.files, `Line ${times}`, false, now(), FS);
+      const [had, reads] = [cards().length, log.length];
+      ahead += 61_000;
+      await until(async () => (await told()).length === times, 5000, "the notice");
+      // Pass after pass: no card for anyone, and no second word about it.
+      for (let n = 0; n < 5; n++) await web.tick();
+      await cardsSent(web);
+      expect(cards(), text).toHaveLength(had);
+      expect(await told()).toHaveLength(times);
+      expect(log.slice(reads).filter((l) => l.includes("card not sent"))).toHaveLength(1);
+      expect((await told()).at(-1)).toContain(path);
+      at = good;
+      await until(() => cards().length > had, 5000, "the card it owed");
+      expect(cards().at(-1)).toEqual(trusted);
+    }
+  });
+
+  it("follows share_cards on a connected session that shares nothing", async () => {
+    const w = await three();
+    let ahead = 0;
+    const now = (): number => Date.now() + ahead;
+    w.relay.now = now;
+    const near = await w.open(w.two, "near", { now });
+    const web = await w.open(w.one, "web", { now, cwd: w.one.root, heldReviewMs: 24 * 60 * MIN, sharesWork: async () => false });
+    await cardsSent(near, web);
+    const row = () => near.knownPeers().find((p) => p.address === "web@one");
+    await until(() => row()?.card?.cwd !== undefined, 5000, "its folder");
+    await w.files(w.one).updateConfig((c) => ({ ...c, share_cards: false }));
+    ahead += 61_000;
+    await until(() => row()?.card?.cwd === undefined, 5000, "the folder to go");
+  });
+
   it("puts times in the relay's time, and leaves out a line that holds a secret or a session no agent runs in", async () => {
     const w = await three();
     const s = await w.open(w.one, "web");
@@ -402,11 +474,7 @@ describe("wim board with other devices", () => {
     const w = await three();
     // The same device in a second mesh, with `three`, which it does not trust there either.
     const { mesh: other } = await createMesh({ home: w.one.home, device: w.one.device, relay: RELAY, dialer: w.relay.dialer, now: Date.now });
-    const inviter = await openSession(w.one, other, w.relay, { name: "inviter", kind: "cli" });
-    const inv = await issueInvite(inviter, { ttlMs: 3_600_000, auto: true, now: Date.now });
-    const decided = new Promise<void>((resolve, reject) => inviter.once("join", (body) => void decideJoin(inviter, body, async () => true, Date.now).then(() => resolve(), reject)));
-    await Promise.all([joinMesh({ home: w.third.home, device: w.third.device, code: inv.code, dialer: w.relay.dialer, now: Date.now, showSas: () => undefined }), decided]);
-    await inviter.stop({ ended: true });
+    await admit(w.relay, other, w.one, w.third);
     // A card has boxes for devices whose prekey is known: each was there once.
     for (const [mesh, d] of [[w.mesh, w.two], [w.mesh, w.third], [other, w.third]] as const) {
       const [theirs, mine] = [await openSession(d, mesh, w.relay, { name: "there" }), await openSession(w.one, mesh, w.relay, { name: "here" })];
@@ -432,6 +500,94 @@ describe("wim board with other devices", () => {
     expect(await boxes(w.mesh, "first")).toEqual([w.one.device.id, w.two.device.id].sort());
     // The plain card, as with sharing off: for every device of that mesh.
     expect(await boxes(other, "second")).toEqual([w.one.device.id, w.third.device.id].sort());
+  });
+
+  it("publishes nothing from the command line while the sharing file cannot be read, and names the file", async () => {
+    const w = await three();
+    const path = join(w.files(w.one).dir, SHARE_FILE);
+    await fs.writeFile(path, "{");
+    const stop = new AbortController();
+    const t = term(w.one.root, w.relay, { signal: stop.signal });
+    const watching = run(t, "watch", "--as", "broken");
+    await until(() => said(t).includes(path), 5000, "what the person is told");
+    expect(w.relay.sentByClients.filter((x) => x.startsWith('{"t":"card.set"') && x.includes('"session":"broken"'))).toEqual([]);
+    // What it tells the person to do is what helps.
+    expect(said(t)).toContain("wim board share off");
+    expect(await run(term(w.one.root, w.relay, person), "board", "share", "off")).toBe(0);
+    await until(() => w.relay.sentByClients.some((x) => x.startsWith('{"t":"card.set"') && x.includes('"session":"broken"')), 5000, "its card");
+    stop.abort();
+    await watching;
+  });
+
+  it("--watch started alone finds a device that is admitted later", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["solo"]);
+    const laptop = await newDevice("laptop");
+    let ahead = 0;
+    const now = (): number => Date.now() + ahead;
+    relay.now = now;
+    const stop = new AbortController();
+    const scopes = (): string[] => t.out.map((l) => (JSON.parse(l) as { scope: string }).scope);
+    let looks = 0;
+    const t = term(devices[0]!.root, relay, {
+      isTTY: false,
+      now,
+      signal: stop.signal,
+      delay: async () => {
+        if (++looks === 1) await admit(relay, mesh, devices[0]!, laptop);
+        ahead += RELAY_AGAIN_MS;
+        if (scopes().includes("devices") || looks > 5) stop.abort();
+      },
+    });
+    expect(await run(t, "board", "--watch", "--json")).toBe(0);
+    expect(scopes()).toEqual(["computer", "devices"]);
+  });
+
+  it("--watch follows the roster: names, a list it cannot read, and being alone again", async () => {
+    const w = await three();
+    const files = w.files(w.one);
+    let clock = NOW;
+    let list: Array<{ id: string; name: string }> | undefined = [{ id: "1", name: "one" }, { id: "2", name: "two" }];
+    let stops = 0;
+    const out: string[] = [];
+    const stop = new AbortController();
+    const steps = [
+      () => void (list = [{ id: "1", name: "one" }, { id: "2", name: "renamed" }]),
+      () => void (list = undefined),
+      () => void (list = [{ id: "1", name: "one" }]),
+      () => stop.abort(),
+    ];
+    const row = { address: "web@renamed", sid: "s", kind: "k", status: "idle", since: NOW, rooms: [], work: { state: "idle", needs_person: false } };
+    await fs.writeFile(join(w.one.root, BOARD_FILE), JSON.stringify({ v: 1, slots: { 2: 7 } }));
+    const code = await boardCommand({
+      root: w.one.root,
+      positional: [],
+      flags: new Map([["watch", true]]),
+      mesh: async () => ({ files, device: "one", id: "1" }),
+      devices: async () => list ?? Promise.reject(new Error("EIO")),
+      others: async () => ({ rows: () => [row, { ...row, address: "web@three" }] as never, isOpen: () => true, stop: async () => void (stops += 1) }),
+      confirm: async () => false,
+      fsEnv: FS,
+      homedir: w.one.root,
+      now: () => clock,
+      out: (l) => void out.push(l),
+      columns: () => undefined,
+      signal: stop.signal,
+      pause: async () => {
+        clock += RELAY_AGAIN_MS;
+        steps.shift()!();
+      },
+      person: () => undefined,
+      usable: async () => undefined,
+    });
+    expect(code).toBe(0);
+    // The list that could not be read changed nothing: three prints for four looks.
+    expect(out).toHaveLength(3);
+    expect(out[0]).toContain("renamed  0 of 1 busy");
+    expect(out[1]).toContain("renamed  0 of 7 busy");
+    expect(out[2]).toContain("This computer only: no other device is in the mesh.");
+    expect(out[2]).not.toContain("web@renamed");
+    expect(stops).toBe(1);
   });
 
   it("--watch asks an unreachable relay again after a minute, and says when the connection drops and comes back", async () => {

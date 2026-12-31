@@ -74,6 +74,7 @@ import { beatDue, cardWork, theirWork, type Shown } from "./work.ts";
 import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciLabel, CiParked, ciPauseNotices, fetchJwks, jtiKey, noticeId } from "./cireceive.ts";
 import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
+import { SetupError } from "./errors.ts";
 import { ensureDir, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
@@ -208,6 +209,7 @@ export type SessionOptions = {
   /**
    * Whether the person turned sharing on in this mesh (`wim board share on`), read before each card: the card then says
    * what this session does, and is sealed for this device and those whose policy is `deliver` alone.
+   * A rejection means that nobody can say: then no card goes out, and the next pass asks again.
    */
   sharesWork?: () => Promise<boolean>;
   /** This process opens the session for a moment at this interval: its card says so (standby.ts). */
@@ -873,6 +875,8 @@ export class MeshSession extends EventEmitter {
    * one-off command (`wim init`, `wim join`, `wim inbox`) must not stop before its card is sent.
    */
   private carding: Promise<void> = Promise.resolve();
+  /** Why the last card could not be made, as it was said: once, not at every pass, until one is made again. */
+  private cardFault: string | undefined;
   /**
    * The `ready` of the connection under way (onReady), which `stop` waits for before the others:
    * it sets `carding`, so a stop that came while it ran (a tab closed as it connected) read the
@@ -3064,7 +3068,12 @@ export class MeshSession extends EventEmitter {
       // A file that cannot be read now ends neither the cards after it nor `stop`: owed again, as
       // with a prekey no card carried yet, so the next housekeeping pass sends it.
       this.cardPk = undefined;
-      this.log(`wim: peer card not sent: ${(error as Error).message}`);
+      const why = (error as Error).message;
+      if (why === this.cardFault) return;
+      this.cardFault = why;
+      this.log(`wim: peer card not sent: ${why}`);
+      // Also where the person looks, for what they can put right.
+      if (error instanceof SetupError) this.noticeLater(this.address, why, true);
     });
     return this.carding;
   }
@@ -3092,8 +3101,10 @@ export class MeshSession extends EventEmitter {
     this.cardKeyed = new Set(keyed);
     // With sharing on, no other device gets a box: it learns this device's prekey from the header, and no label.
     // Whom it is for, and whether a card may say anything, is read again then, past the check of the rate.
-    const asked = (await this.o.sharesWork?.()) === true;
-    if (asked) this.config = await this.o.mesh.loadConfig();
+    // Both at once: the first card brings this device's prekey, and a broadcast skips a device whose
+    // prekey is not known yet, so nothing may come before it that need not.
+    let asked = false;
+    if (this.o.sharesWork !== undefined) [asked, this.config] = await Promise.all([this.o.sharesWork(), this.o.mesh.loadConfig()]);
     const shared = this.config.share_cards;
     const sharing = asked && shared !== false;
     const poll = checks();
@@ -3151,6 +3162,7 @@ export class MeshSession extends EventEmitter {
    * the coverage gate reported a branch the tests do run as never taken.
    */
   private publishCard(link: Link, card: Card, frame: SendFrame | Error | undefined, before: { pk: string | undefined; keyed: Set<string> }, audience: string): void {
+    this.cardFault = undefined;
     if (frame === undefined) return;
     try {
       if (frame instanceof Error) throw frame;

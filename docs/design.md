@@ -523,7 +523,9 @@ that turns them into what is shown, so every view says the same.
 **Other devices.** Sharing is a decision for one mesh, since the question names that mesh's devices: it is in
 `board-share.json` in the mesh's directory (`{ v: 1, share }`; `wim board share on|off`, the person's, asked first).
 `board.json` holds `slots` by device id. A session reads its mesh's file before each card
-(`SessionOptions.sharesWork`), then `mesh.json` again: with sharing on and `share_cards` not `false`, `cardWork` puts the line in the card's `title` and the state in `work` (SPEC section 17),
+(`SessionOptions.sharesWork`), then `mesh.json` again: where the sharing file cannot be read or understood, no card goes out at all
+(the one without sharing is for every device, with folder and branch), the next pass tries again, and the person is
+told once. With sharing on and `share_cards` not `false`, `cardWork` puts the line in the card's `title` and the state in `work` (SPEC section 17),
 and the card gets boxes for this device and those whose policy is `deliver` alone. `deliver-relayed` is not among
 them: such a device passes on text from bots and CI, and the requirement names `deliver`.
 A card is compared without its last sign of life and activity; those alone send it again every 5 minutes of a
@@ -533,7 +535,8 @@ card. A line's `earlier` is known to a reader only while a turn runs, since the 
 when the latest turn began.
 
 `wim board` opens a session for that only when the mesh has another device, waits at most 5 seconds for the
-relay, and ends the session for good afterwards. With `--watch` it asks again once a minute if that failed, and
+relay, and ends the session for good afterwards. With `--watch` it reads the mesh's devices again once a minute, asks
+the relay again if that failed, and
 leaves the other devices' rows out while the connection is down, since they are of the past. An agent that
 runs it, or `wim events`, sees the cards of trusted devices only, as with the `peers` tool.
 
