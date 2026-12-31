@@ -98,7 +98,7 @@ jobs:
           {
             echo "list<<END_$GITHUB_RUN_ID"
             gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/comments" \
-              --jq '.[] | select(.user.login == "github-actions[bot]") | "- \(.path): \(.body | split("\n")[0])"'
+              --jq '.[] | select(.user.login == "github-actions[bot]") | "- \(.path):\(.line // .original_line): \(.body | split("\n")[0])"'
             echo "END_$GITHUB_RUN_ID"
           } >> "$GITHUB_OUTPUT"
 
@@ -128,7 +128,8 @@ jobs:
             problems in what `git diff <last reviewed> <head>` adds, leave out what came in
             from the base branch. When there is none, review the whole pull request.
 
-            Findings that earlier runs posted, resolved or not (do not post them again):
+            Findings that earlier runs posted, resolved or not. Do not post one again unless it
+            was fixed and has come back, or the same problem is in another place:
             ${{ steps.posted.outputs.list }}
 
             When a finding depends on how a library, API or tool behaves, look that up with
