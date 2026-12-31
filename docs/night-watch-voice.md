@@ -35,3 +35,35 @@ a wake decision. The [message protocol](https://www.twilio.com/docs/voice/conver
 has no unique ID for every spoken turn, so consequential operations also need their own
 deduplication. Verify the actual public URL, signature scheme, DTMF and interruption
 behavior in a separately authorized call before enabling traffic.
+
+## Human verification and speech
+
+Both directions announce AI. A trusted operator checks the person independently, then
+issues a random eight-digit code for the live call. Hand it to the person over a separate
+authenticated channel. Enter it on the keypad within 90 seconds. Pound clears the buffer.
+After three failed entries hang up and verify again. A star before verification does
+nothing. Neither caller ID nor a recording of someone's voice proves identity.
+
+The issuer associates each code with a workspace, region, demo flag and a person.
+Reading status requires a current access check. A separate single-use permit identifies
+each permitted action and incident, plus the device for an investigation. Display that
+scope to the human issuer before creating the code. Keep the issuer out of agent tools.
+Like [human approvals](approvals.md), this grants one decision with an expiry. The Claude
+Code tool-approval wire format cannot represent a phone incident, so phone verification
+does not forward, consume or manufacture a Claude approval. A revoked role, call end,
+restart or three-minute session expiry invalidates access.
+
+A caller can press a menu number, ask who is affected, request a shorter status, ask
+for agents or say “investigate on North”. To acknowledge, say “acknowledge this alert”
+or press star. Pound repeats, zero exits. An ambiguous agent needs a unique spoken
+name. Unsupported phrases and missing permissions leave paging alone. The fixed
+English prompts spell out UTC and AI. Check pronunciation over a real handset.
+
+A local or explicitly approved regional chat-completions model sees a limited vocabulary
+from the current verified turn only. The host supplies endpoint, credentials and model
+selection. It must refuse unsupported regions and disable provider training and logging.
+The model only classifies intent. No raw response, caller identity, PIN, agent text,
+incident label or free-form tool output is read aloud. A recognizable allowed word
+can still be sensitive. Keep this path synthetic until provider boundaries are reviewed.
+Speech uses local templates and streams sentence tokens. Timing counters measure
+application response and cancellation, not when audio actually reaches a phone.
