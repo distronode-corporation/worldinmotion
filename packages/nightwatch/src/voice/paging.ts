@@ -17,7 +17,7 @@ export type VoiceDialer = {
 /** Decorate only Night Watch's first attempt. Do not run a second retry scheduler.
  * The rest of the attempts (and every text) stay with the ordinary provider. */
 export function voicePaging(d: VoiceDialer): NonNullable<WatcherDeps["voice"]> {
-  return (standard, active, attempts): PhoneProvider => ({
+  return (standard, active, attempts, resumed): PhoneProvider => ({
     name: standard.name,
     ownedNumber: (number) => standard.ownedNumber(number),
     sendSms: (to, from, text) => standard.sendSms(to, from, text),
@@ -27,6 +27,9 @@ export function voicePaging(d: VoiceDialer): NonNullable<WatcherDeps["voice"]> {
       let wait: number;
       let ticket: string | undefined;
       try {
+        // Only a page a restart cut short goes on with the attempts it had left. Someone who asks to
+        // be called again, or an alert that comes back, gets every call the settings promise.
+        if (r.attempt === 1 && !resumed) d.budget.renew(ids);
         if (!d.budget.attempt(ids, attempts)) throw new ProviderError(409, undefined, "Retry budget exhausted");
         wait = Math.max(0, ...ids.map((id) => d.budget.remaining(id)));
         const [id] = ids;
@@ -46,8 +49,13 @@ export function voicePaging(d: VoiceDialer): NonNullable<WatcherDeps["voice"]> {
         const ref = await d.twilio.startVoice(r, d.origin + "/voice", d.budget.seconds);
         d.budget.bind(ticket, ref.id);
         return { ref, status: "queued" };
-      } catch {
-        // Including a voice-only provider refusal: keep the next conventional attempt.
+      } catch (error) {
+        // An HTTP refusal means no call was placed: ring the ordinary way now. Anything else may
+        // still be ringing, so the next attempt waits until that call must have ended.
+        if (error instanceof ProviderError && error.status !== undefined && error.status < 500) {
+          try { d.budget.release(ticket); } catch { /* Keep the conservative reservation. */ }
+          return standard.createCall(r);
+        }
         throw new ProviderError(undefined, undefined, "Conversation unavailable");
       }
     },

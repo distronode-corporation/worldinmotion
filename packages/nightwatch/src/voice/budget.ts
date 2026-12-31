@@ -63,8 +63,8 @@ export class Budget {
     return result.changes ? ticket : undefined;
   }
 
-  /** Count the shared voice and ordinary attempts even across watcher restarts.
-   * An incident that joins late still gets its own allowance. */
+  /** Count the shared voice and ordinary attempts of one page, even across a restart in the
+   * middle of it. An incident that joins late still gets its own allowance. */
   attempt(ids: string[], limit: number): boolean {
     const { db, scope, now } = this.d;
     const at = now();
@@ -74,9 +74,21 @@ export class Budget {
     return ids.map((id) => take.run(scope, id, at, limit).changes).some(Boolean);
   }
 
+  /** A new page starts with its full allowance, whatever an earlier one for the same incident used. */
+  renew(ids: string[]): void {
+    const { db, scope } = this.d;
+    for (const id of ids) db.prepare("DELETE FROM attempts WHERE scope=? AND incident=?").run(scope, id);
+  }
+
   dial(to: string, incident: string, ring: number): string | undefined {
     if (to !== this.d.destination) return;
     return this.book(null, incident, ring);
+  }
+
+  /** The provider refused this dial, so no phone rings and nothing waits for it. Its spend stays reserved. */
+  release(ticket: string): void {
+    const { db, scope, now } = this.d;
+    db.prepare("UPDATE calls SET until_ms=? WHERE scope=? AND ticket=?").run(now(), scope, ticket);
   }
 
   bind(ticket: string, sid: string): void {
