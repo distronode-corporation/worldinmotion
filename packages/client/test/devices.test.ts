@@ -212,6 +212,23 @@ describe("join requests kept on an admin device", () => {
     first.done.catch(() => undefined);
   }, 20_000);
 
+  it("leave a device untrusted while another one waits under its name, and say why", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const other = await joining(relay, "twin", await inviteAndLeave(relay, devices[0]!, mesh));
+    const a = term(devices[0]!.root, relay);
+    let code = "";
+    a.answers.push("y", () => code);
+    const inviting = run(a, "invite");
+    await until(() => said(a).includes("Waiting for the device to join"));
+    const mine = await joining(relay, "twin", inviteCodeOf(a), (sas) => void (code = sas));
+    expect(await inviting).toBe(0);
+    await mine.done;
+    expect(said(a)).toContain("twin is not trusted, because another device waits to join under the same name. If it is your own: wim devices trust twin");
+    expect((await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).loadConfig()).policy[mine.d.device.id]).toBeUndefined();
+    other.done.catch(() => undefined);
+  }, 20_000);
+
   it("are left to `wim devices admit` by a `wim invite` that made another invite", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);

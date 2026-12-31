@@ -110660,6 +110660,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   inbound = Promise.resolve();
   /** The join requests received so far, being kept: beside the inbound queue, whose file downloads can take minutes. */
   joins = Promise.resolve();
+  /** Those refused at once that wait for a second look (takeJoin). */
+  refusedJoins = /* @__PURE__ */ new Set();
   /** The person's notifications about them. */
   announcing = Promise.resolve();
   /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
@@ -111512,17 +111514,26 @@ var MeshSession = class _MeshSession extends EventEmitter {
   /**
    * Keeps a join request at once, beside the frames that came before it. One that is refused is checked
    * again after them: a roster among them can have freed its name. `settled` and `stop` wait for both.
+   * An admission meanwhile checks it too (recheckJoins).
    */
   takeJoin(body2) {
     const failed = (e6) => this.log(`wim: join request not kept: ${e6.message}`);
-    let again = false;
-    this.joins = this.joins.then(() => this.keepJoin(body2)).then((kept) => void (again = !kept), failed);
+    this.joins = this.joins.then(() => this.keepJoin(body2)).then((kept) => void (kept || this.refusedJoins.add(body2)), failed);
     const early = this.joins;
-    this.inbound = this.inbound.then(() => early).then(() => {
-      if (!again) return void 0;
-      this.joins = this.joins.then(() => this.keepJoin(body2)).then(ignore, failed);
-      return this.joins;
+    this.inbound = this.inbound.then(() => early).then(() => this.refusedJoins.has(body2) ? this.recheckJoins().then(() => void this.refusedJoins.delete(body2)) : void 0);
+  }
+  /**
+   * Checks the join requests that were refused at once and still wait for their second look, against the
+   * roster this session has by now, and keeps those that pass. Resolves as joinsKept, which it is part of.
+   */
+  recheckJoins() {
+    this.joins = this.joins.then(async () => {
+      for (const body2 of [...this.refusedJoins]) {
+        const kept = await this.keepJoin(body2).catch((e6) => this.log(`wim: join request not kept: ${e6.message}`));
+        if (kept === true) this.refusedJoins.delete(body2);
+      }
     });
+    return this.joins;
   }
   /**
    * Keeps a join request for the person (SPEC section 5): only one for an invite this device
@@ -144406,6 +144417,7 @@ async function decideJoin(session, body2, confirm, now) {
   if (!record2.auto && !await confirm({ name: device.name, id: device.id, sas, own: own2 })) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
   const pending2 = new PendingJoins(session.mesh, session.files.env);
   let others = [];
+  let namesake = false;
   let over;
   const stop = (why) => (over = why, new Error(why.reason));
   try {
@@ -144414,13 +144426,14 @@ async function decideJoin(session, body2, confirm, now) {
       const still = await screenJoin(invites, current, body2, now());
       if (still.outcome !== "ok") throw stop(still);
       for (let attempt = 0; attempt < 3; attempt++) {
-        const received = session.joinsKept();
+        const received = session.recheckJoins();
         await received;
         const rows = await pending2.list(current, invites, now());
         if (received !== session.joinsKept()) continue;
         const at = now();
         if (record2.exp <= at) throw stop(EXPIRED);
         others = rows.filter((p4) => p4.id === device.id && p4.invite !== record2.id && p4.exp > at);
+        namesake = rows.some((p4) => p4.id !== device.id && p4.name === device.name && p4.exp > at);
         return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
       }
       throw new Error("Join requests changed during admission. Try again.");
@@ -144435,6 +144448,7 @@ async function decideJoin(session, body2, confirm, now) {
     throw error64;
   }
   if (!own2 || !others.every((p4) => p4.own)) return { outcome: "admitted", name: device.name, ...own2 || others.some((p4) => p4.own) ? { withheld: true } : {} };
+  if (namesake) return { outcome: "admitted", name: device.name, withheld: true, namesake };
   await setDevicePolicy(session.mesh, device.id, "deliver");
   session.config = await session.mesh.loadConfig();
   return { outcome: "admitted", name: device.name, trusted: true };
@@ -166350,6 +166364,7 @@ function trustedLine(name) {
 }
 function admittedTrust(decision) {
   const name = decision.name;
+  if (decision.namesake === true) return `${name} is not trusted, because another device waits to join under the same name. If it is your own: wim devices trust ${name}`;
   if (decision.withheld === true) return `${name} is not trusted, because it also asked with an invite that was not for one of your own devices. If it is your own: wim devices trust ${name}`;
   return decision.trusted === true ? trustedLine(name) : `Messages from ${name} are held for your approval. If it is your own: wim devices trust ${name}`;
 }

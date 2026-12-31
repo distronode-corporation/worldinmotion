@@ -371,6 +371,70 @@ describe("invites and joining", () => {
     await joined;
   });
 
+  it.each([
+    ["with an ordinary invite", false, false, { withheld: true }],
+    ["with another own-device invite", true, false, { trusted: true }],
+    ["from another device of that name", true, true, { withheld: true, namesake: true }],
+  ])("counts a request %s that was refused at once and still waits behind a file download", async (_what, own, another, want) => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin", "peer", "box"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter", answerMs: 60_000, ...BY_HAND });
+    const other = await session(devices[0]!, mesh, relay, { name: "other" });
+    const peer = await session(devices[1]!, mesh, relay, { name: "peer" });
+    await setDevicePolicy(admin.mesh, devices[1]!.device.id, "deliver");
+    admin.config = await admin.mesh.loadConfig();
+    const early = await issueInvite(admin, { ttlMs: 60_000, auto: false, own, now: Date.now });
+    const late = await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now });
+    // The relay never answers for the file, so the roster and the request behind it wait.
+    const downloading = new Promise<void>((resolve) => (relay.toRelay = (text) => (text.startsWith('{"t":"blob.get"') ? resolve() as undefined : text)));
+    const file = join(await scratch("slow"), "f.txt");
+    await fs.writeFile(file, "slow");
+    await peer.sendFile("inviter@admin", file);
+    await downloading;
+    await revokeDevice(other, "box", Date.now);
+    await other.stop();
+    const box = await newDevice("box");
+    const first = another ? await newDevice("box") : box;
+    const ask = async (d: typeof box, code: string): Promise<JoinBody> => {
+      const came = new Promise<JoinBody>((resolve) => admin.once("join", resolve));
+      void joinMesh({ home: d.home, device: d.device, code, dialer: relay.dialer, now: Date.now, showSas: () => undefined }).catch(() => undefined);
+      return came;
+    };
+    await ask(first, early.code);
+    await admin.joinsKept();
+    const pending = new PendingJoins(admin.mesh, FS);
+    const invites = new Invites(admin.mesh, FS, Date.now);
+    expect(await pending.list(admin.roster, invites, Date.now())).toEqual([]);
+    // The session learns of the roster from disk, as housekeeping does, and the name is free.
+    await admin.book.reload();
+    expect(await decideJoin(admin, await ask(box, late.code), async () => true, Date.now)).toEqual({ outcome: "admitted", name: "box", ...want });
+    expect((await admin.mesh.loadConfig()).policy[box.device.id]).toBe("trusted" in want ? "deliver" : undefined);
+    // Another device's request is not this one's: it goes on waiting, and its invite is not used up.
+    expect((await invites.get(early.inviteId))!.used).toBe(!another);
+    expect((await pending.list(admin.roster, invites, Date.now())).map((p) => p.id)).toEqual(another ? [first.device.id] : []);
+  });
+
+  it("keeps a refused request for the next look when it could not be saved at this one", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const logs: string[] = [];
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter", log: (l) => logs.push(l) });
+    const inv = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
+    const { t: _t, ...body } = createJoin(parseInvite(inv.code), "newbox", generateDeviceKeys(), b64u.encode(new Uint8Array(32).fill(4)));
+    const refused = (admin as unknown as { refusedJoins: Set<JoinBody> }).refusedJoins.add(body);
+    const save = vi.spyOn(PendingJoins.prototype, "save").mockRejectedValueOnce(new Error("disk full"));
+    try {
+      await admin.recheckJoins();
+      expect(logs).toContain("wim: join request not kept: disk full");
+      expect(refused.size).toBe(1);
+      await admin.recheckJoins();
+      expect(refused.size).toBe(0);
+    } finally {
+      save.mockRestore();
+    }
+    expect((await new PendingJoins(admin.mesh, FS).list(admin.roster, new Invites(admin.mesh, FS, Date.now), Date.now())).map((p) => p.id)).toEqual([body.device.id]);
+  });
+
   it("does not wait for the notification of a request to admit it, and a stop does", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);

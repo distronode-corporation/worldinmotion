@@ -688,6 +688,8 @@ export class MeshSession extends EventEmitter {
   private inbound: Promise<void> = Promise.resolve();
   /** The join requests received so far, being kept: beside the inbound queue, whose file downloads can take minutes. */
   private joins: Promise<void> = Promise.resolve();
+  /** Those refused at once that wait for a second look (takeJoin). */
+  private readonly refusedJoins = new Set<JoinBody>();
   /** The person's notifications about them. */
   private announcing: Promise<void> = Promise.resolve();
   /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
@@ -1665,17 +1667,27 @@ export class MeshSession extends EventEmitter {
   /**
    * Keeps a join request at once, beside the frames that came before it. One that is refused is checked
    * again after them: a roster among them can have freed its name. `settled` and `stop` wait for both.
+   * An admission meanwhile checks it too (recheckJoins).
    */
   private takeJoin(body: JoinBody): void {
     const failed = (e: unknown): void => this.log(`wim: join request not kept: ${(e as Error).message}`);
-    let again = false;
-    this.joins = this.joins.then(() => this.keepJoin(body)).then((kept) => void (again = !kept), failed);
+    this.joins = this.joins.then(() => this.keepJoin(body)).then((kept) => void (kept || this.refusedJoins.add(body)), failed);
     const early = this.joins;
-    this.inbound = this.inbound.then(() => early).then(() => {
-      if (!again) return undefined;
-      this.joins = this.joins.then(() => this.keepJoin(body)).then(ignore, failed);
-      return this.joins;
+    this.inbound = this.inbound.then(() => early).then(() => (this.refusedJoins.has(body) ? this.recheckJoins().then(() => void this.refusedJoins.delete(body)) : undefined));
+  }
+
+  /**
+   * Checks the join requests that were refused at once and still wait for their second look, against the
+   * roster this session has by now, and keeps those that pass. Resolves as joinsKept, which it is part of.
+   */
+  recheckJoins(): Promise<void> {
+    this.joins = this.joins.then(async () => {
+      for (const body of [...this.refusedJoins]) {
+        const kept = await this.keepJoin(body).catch((e: unknown) => this.log(`wim: join request not kept: ${(e as Error).message}`));
+        if (kept === true) this.refusedJoins.delete(body);
+      }
     });
+    return this.joins;
   }
 
   /**

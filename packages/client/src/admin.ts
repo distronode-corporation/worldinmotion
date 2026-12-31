@@ -152,9 +152,10 @@ export type JoinPrompt = { name: string; id: string; sas: string; own: boolean }
 
 /**
  * `trusted` (only when true): the invite was an own-device one, so the device admitted is `deliver` here now.
- * `withheld` (only when true): one of its invites was, but not every one, so it is not trusted.
+ * `withheld` (only when true): one of its invites was, but not every one, or (`namesake`) another
+ * device waits under its name, so it is not trusted.
  */
-export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason?: string; name?: string; trusted?: boolean; withheld?: boolean };
+export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason?: string; name?: string; trusted?: boolean; withheld?: boolean; namesake?: boolean };
 
 /**
  * The admin's side of a join (SPEC section 5): only an invite this device issued, unused and
@@ -165,7 +166,7 @@ export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason
  *
  * One admission answers every request the device has waiting here, whatever invites they came with:
  * all of those invites are used, here and at the relay, and the device is trusted only when every
- * one of them was made for an own device.
+ * one of them was made for an own device, and no other device waits under its name.
  */
 export async function decideJoin(session: MeshSession, body: JoinBody, confirm: (p: JoinPrompt) => Promise<boolean>, now: () => number): Promise<JoinDecision> {
   const invites = new Invites(session.mesh, session.files.env, now);
@@ -176,6 +177,7 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
   if (!record.auto && !(await confirm({ name: device.name, id: device.id, sas, own }))) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
   const pending = new PendingJoins(session.mesh, session.files.env);
   let others: Awaited<ReturnType<typeof pending.list>> = [];
+  let namesake = false;
   let over: Exclude<Screened, { outcome: "ok" }> | undefined;
   const stop = (why: Exclude<Screened, { outcome: "ok" }>): Error => ((over = why), new Error(why.reason));
   try {
@@ -186,7 +188,8 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
       if (still.outcome !== "ok") throw stop(still);
       // Read last, just before signing, so whatever came until now counts: when one came during the read, again.
       for (let attempt = 0; attempt < 3; attempt++) {
-        const received = session.joinsKept();
+        // One this session refused under an older roster, and has yet to look at again, counts as well.
+        const received = session.recheckJoins();
         await received;
         const rows = await pending.list(current, invites, now());
         if (received !== session.joinsKept()) continue;
@@ -194,6 +197,7 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
         const at = now();
         if (record.exp <= at) throw stop(EXPIRED);
         others = rows.filter((p) => p.id === device.id && p.invite !== record.id && p.exp > at);
+        namesake = rows.some((p) => p.id !== device.id && p.name === device.name && p.exp > at);
         return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
       }
       throw new Error("Join requests changed during admission. Try again.");
@@ -209,6 +213,7 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
     throw error;
   }
   if (!own || !others.every((p) => p.own)) return { outcome: "admitted", name: device.name, ...(own || others.some((p) => p.own) ? { withheld: true } : {}) };
+  if (namesake) return { outcome: "admitted", name: device.name, withheld: true, namesake };
   await setDevicePolicy(session.mesh, device.id, "deliver");
   session.config = await session.mesh.loadConfig();
   return { outcome: "admitted", name: device.name, trusted: true };

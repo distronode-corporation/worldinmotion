@@ -523,10 +523,12 @@ sends:
 - The published roster names no invite, so one admission answers every request of that device that still
   waits. The admin client counts those that wait with it when it signs, treats all of their invites as used,
   and gives the device the smallest trust among them, so own-device trust (section 6a) only when every one of
-  those invites was made for a device of the person's own. A request the person refused no longer waits,
-  unless the relay hands it to the client again. A client that gives less than an invite promised SHOULD say so. A confirmation is for
-  the invite the person was shown: when that one is over by then, the client MUST NOT admit the device
-  on another in its place.
+  those invites was made for a device of the person's own. That includes a request the client refused
+  under an older roster and has yet to check again. While another device waits under the same name, it gives
+  no own-device trust. A request the person refused no longer waits, unless the relay hands it to the client
+  again. A client that gives less than an invite promised SHOULD say so. A confirmation is for the invite
+  the person was shown: when that one is over by then, the client MUST NOT admit the device on another in
+  its place.
 
 **Finishing.**
 
