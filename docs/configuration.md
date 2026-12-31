@@ -21,6 +21,14 @@ finds. An agent and a terminal are the same device only when they resolve the sa
 set the same `WIM_HOME` (and `CLAUDE_CONFIG_DIR`, when you use one) in both.
 [design.md](design.md#state-on-disk) lists every file in it.
 
+The directory holds this device's keys, so wim uses it only when no other account on the computer
+can open it. On Linux and macOS wim makes it with mode 700. On Windows the default directory is in
+your user profile, which Windows keeps from other users. For a `WIM_HOME` anywhere else, wim makes a
+new directory private, and checks an existing one with everything in it each time it starts. When
+another account can open it, wim says which file is open and prints two `icacls` commands that keep
+others out; run them and try again. If someone you do not trust could have read the directory before,
+revoke this device from another one (`wim devices revoke <name>`) and set it up again.
+
 ## Client variables
 
 | variable | meaning | default |

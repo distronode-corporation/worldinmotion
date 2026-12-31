@@ -606,17 +606,24 @@ It can reach any loopback TCP port, which matters for the A2A gateway (section 8
 requires a bearer token on every request for exactly this reason.
 
 It cannot reach the signer (section 5.8): its socket is in a 0700 directory of the user, and on
-Windows its pipe's name is a secret kept in the user's profile.
+Windows its pipe's name is a secret kept in the state directory.
+
+On Windows these file rules are access lists, which Node cannot set or read. The default state
+directory is in the user's profile, which Windows keeps from other users, and wim does not check it. A
+directory that `WIM_HOME` puts elsewhere, or that the default path only links to, is made for the
+user, SYSTEM and Administrators alone. One that exists is refused when it, or anything in it, is owned
+by or open to anyone else, or is a link (`packages/client/src/windows-acl.ts`, which asks Windows
+PowerShell; where that cannot run, the directory is refused). The check is made once for each process.
 
 It cannot collect a held recovery or invite code (sections 5.6 and 5.7). On POSIX the code waits
 on a socket in the 0700 state directory. On Windows it waits on a named pipe whose name can be
 derived from the state directory's path, and Node cannot restrict who opens a pipe, so the pipe is
 not what protects it: the waiting process writes a random proof (32 bytes) into the state
-directory, readable only by the user (the user profile's permissions), and hands the code only to
+directory, readable only by the user (the directory's permissions, above), and hands the code only to
 a connection that sends that proof first, compared in constant time. A connection with a wrong
 proof, no proof within five seconds, or too long a line is dropped without ending the window, so
 another user can neither take the code nor use up the one hand-over. The proof exists only while
-the code waits and is removed when the window ends. This holds only as far as the user profile's
+the code waits and is removed when the window ends. This holds only as far as the directory's
 permissions do: an administrator of the machine can read the proof, as they can read the key file.
 The Windows case is tested against a second connection, not against a second account.
 

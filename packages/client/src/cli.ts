@@ -158,6 +158,8 @@ export type CliIO = {
   delay?: (ms: number) => Promise<void>;
   /** The Codex app-server control socket `wim codex` uses, instead of the one under `$CODEX_HOME` (tests). */
   codexSocket?: string;
+  /** Checks the state directory instead of Windows PowerShell (a test that plays Windows on another system). */
+  secureWindowsState?: NonNullable<FsEnv["secureWindowsState"]>;
 };
 
 type Args = { positional: string[]; flags: Map<string, string | true> };
@@ -367,7 +369,7 @@ class Ctx {
     this.env = env;
     this.io = io;
     this.args = args;
-    this.fsEnv = { platform: io.platform, pid: io.pid };
+    this.fsEnv = { platform: io.platform, pid: io.pid, ...(io.secureWindowsState === undefined ? {} : { secureWindowsState: io.secureWindowsState }) };
     const choice = homeChoice(env, io.platform, io.homedir);
     this.homeWhy = choice.why;
     this.homeBase = choice.base;
@@ -394,6 +396,7 @@ class Ctx {
   }
 
   async notifier(): Promise<Notifier | undefined> {
+    await this.home.usable();
     const n = await loadNotifier(this.home.root, this.io.now);
     return n === undefined ? undefined : quiet(n, this.io.err);
   }
@@ -3259,6 +3262,7 @@ function idleLine(days: number | null | undefined): string {
 }
 
 async function notifyTest(ctx: Ctx): Promise<number> {
+  await ctx.home.usable();
   const n = await loadNotifier(ctx.home.root, ctx.io.now);
   if (n === undefined) throw new SetupError(`no notifier: write ${ctx.home.root}/notify.json as {"provider":"command","command":["<program>","<args>..."]}`);
   await n.notify("worldinmotion: test notification", true);

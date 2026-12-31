@@ -13,6 +13,14 @@ body line with a bracket.
 
 ## [Unreleased]
 
+### Security
+
+- **On Windows, a state directory you chose with `WIM_HOME` must be yours alone.** wim makes a new one
+  private, whatever the folder above it allows, and refuses an existing one that another account on the
+  computer can open. It then prints the two commands that keep others out. The default directory, in
+  your user profile, is used as before. If yours was open to someone you do not trust, revoke the
+  device and set it up again ([docs/configuration.md](docs/configuration.md#the-state-directory)).
+
 ## [2.3.0] - 2026-12-26
 
 ### Added
