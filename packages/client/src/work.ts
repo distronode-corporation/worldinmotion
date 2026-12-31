@@ -7,7 +7,7 @@
 // hold words of fixed lists, times and the agent's own line: never a command, a path, a prompt or
 // anything else of the conversation.
 
-import { findSecrets, sanitizeForDisplay } from "@worldinmotion/protocol";
+import { findSecrets, sanitizeForDisplay, type Card, type Peer, type WorkInfo } from "@worldinmotion/protocol";
 import { join } from "node:path";
 import { readJson, writeJson, type FsEnv } from "./fsx.ts";
 import type { SessionFiles } from "./session.ts";
@@ -124,9 +124,9 @@ export function say(files: SessionFiles, text: string, needsYou: boolean, now: n
 
 /** What a view shows of one session. `needs_person`: it goes first and is counted. */
 export type Shown = {
-  state: WorkState | "no_news" | "offline";
-  /** As in `work.json`; `said`: the agent said it needs the person; `session`: a task's result is due; `silent`: no sign of life to expect. */
-  why?: WorkWhy | "said" | "session" | "silent";
+  state: WorkState | "no_news" | "offline" | "standby";
+  /** As in `work.json`; `said`: the agent said it needs the person; `session`: a task's result is due; `silent`: no sign of life to expect; `not_shared`: its device tells nothing more. */
+  why?: WorkWhy | "said" | "session" | "silent" | "not_shared";
   doing?: WorkDoing;
   since?: number;
   seen?: number;
@@ -179,6 +179,85 @@ export function shown(f: Facts, now: number): Shown {
   });
 }
 
+/** The oldest task the session sent in the last 2 hours that has no result yet (client.ts `recordSentTask`). */
+export async function pendingTask(files: SessionFiles, now: number): Promise<{ to: string; at: number } | undefined> {
+  const raw = (await readJson(files.sentTasksPath).catch(() => undefined)) as Record<string, { at?: unknown; to?: unknown; answered?: unknown } | null> | null | undefined;
+  return Object.values(raw ?? {})
+    .flatMap((t) => (typeof t?.at === "number" && typeof t.to === "string" && t.answered === undefined && now - t.at <= TASK_WAIT_MS ? [{ to: t.to, at: t.at }] : []))
+    .sort((a, b) => a.at - b.at)[0];
+}
+
+/**
+ * What this session's card says of its work (SPEC section 17): the agent's line and `work`, with times in
+ * the relay's time (`skew`: how far that is ahead of this device's clock). Undefined in a session no
+ * agent runs in. The state is the one its files give; whether it fell silent is the reader's to say.
+ */
+export async function cardWork(files: SessionFiles, skew: number, now: number): Promise<Pick<Card, "title" | "work"> | undefined> {
+  const [work, line, pending] = await Promise.all([readWork(files), readSaid(files), pendingTask(files, now)]);
+  if (work === undefined) return undefined;
+  // Checked again here: any program of the person's can write the file.
+  const said = line !== undefined && sayRefusal(line.text) === undefined ? line : undefined;
+  const s = stateNow({ work: { ...work, seen: now }, said, live: true, gone: now, pending }, now);
+  const there = (t: number): number => Math.max(0, Math.round(t + skew));
+  return {
+    ...(said === undefined ? {} : { title: said.text }),
+    work: compact<WorkInfo>({
+      state: s.state,
+      why: s.why,
+      since: there(s.since!),
+      seen: work.beats === true ? there(Math.max(work.seen, said?.at ?? 0)) : undefined,
+      doing: s.doing,
+      said: said === undefined ? undefined : there(said.at),
+      needs_you: s.why === "said" ? true : undefined,
+    }),
+  };
+}
+
+/** A working session's card goes again for a new sign of life at most this often. */
+export const CARD_BEAT_MS = 5 * 60_000;
+
+/** Whether two cards say the same of a session's work, but for the last sign of life and the activity. */
+export function sameWork(a: WorkInfo | undefined, b: WorkInfo | undefined): boolean {
+  return a?.state === b?.state && a?.why === b?.why && a?.since === b?.since && a?.said === b?.said && a?.needs_you === b?.needs_you;
+}
+
+/** Whether a card is due for a new sign of life alone: the session works, and the last card is CARD_BEAT_MS old. */
+export function beatDue(last: WorkInfo | undefined, next: WorkInfo | undefined, age: number): boolean {
+  return next?.state === "working" && (next.seen ?? 0) > (last?.seen ?? 0) && age >= CARD_BEAT_MS;
+}
+
+/** Sessions of these kinds are wim's own: a terminal, a VS Code window, the approvals service. No agent runs in one. */
+const NO_AGENT: ReadonlySet<string> = new Set(["cli", "vscode", "approvals"]);
+const known = <T extends string>(list: readonly T[], x: string | undefined): T | undefined => list.find((w) => w === x);
+
+/**
+ * What to show of a session on another device: the relay's presence, which is newer, and what its card
+ * adds (SPEC section 17). `info` is undefined when its device shares nothing with this one. Undefined
+ * for a session no agent runs in.
+ */
+export function theirWork(p: Pick<Peer, "kind" | "status" | "since">, standby: boolean, info: (WorkInfo & { title?: string }) | undefined, skew: number, now: number): Shown | undefined {
+  if (info === undefined && NO_AGENT.has(p.kind)) return undefined;
+  const here = (t: number): number => t - skew;
+  const since = here(p.since);
+  const said: Said | undefined = info?.said === undefined || info.title === undefined || info.title === "" ? undefined : { v: 1, text: info.title, at: here(info.said), ...(info.needs_you === true ? { needs_you: true as const } : {}) };
+  const line = said === undefined ? {} : { said: { text: said.text, at: said.at } };
+  if (standby) return { state: "standby", ...line, needs_person: false };
+  if (p.status === "offline") return { state: "offline", since, ...line, needs_person: false };
+  if (info === undefined) return { state: p.status === "busy" ? "working" : "idle", why: "not_shared", since, needs_person: false };
+  const state = known(WORK_STATES, info.state) ?? "unknown";
+  const why = info.why === "session" ? undefined : known(WORK_WHYS, info.why);
+  const prompt = state === "needs_you" && info.needs_you !== true;
+  // The card is up to a minute behind the relay: its word on whether a turn runs goes first.
+  const work: Work =
+    p.status === "busy" && state !== "working" && !prompt
+      ? { v: 1, state: "working", since, seen: now }
+      : p.status === "idle" && (state === "working" || prompt)
+        ? { v: 1, state: "idle", since, seen: now }
+        : compact<Work>({ v: 1, state: prompt || state !== "needs_you" ? state : "unknown", why, doing: known(WORK_DOINGS, info.doing), since: here(info.since), seen: here(info.seen ?? info.since), turn: state === "working" ? here(info.since) : undefined, person: undefined, beats: info.seen === undefined ? undefined : true });
+  const { seen: _seen, ...s } = shown({ work, said, live: true, gone: now, pending: undefined }, now);
+  return { ...s, ...(info.why === "session" && s.state === "waiting" ? { why: "session" as const } : {}), ...(info.seen === undefined ? {} : { seen: here(info.seen) }) };
+}
+
 /** The words for each state. Every view names the state in words, never by color or icon alone. */
 export const STATE_LABEL: Readonly<Record<Shown["state"], string>> = {
   working: "Working",
@@ -188,6 +267,7 @@ export const STATE_LABEL: Readonly<Record<Shown["state"], string>> = {
   stopped: "Stopped",
   no_news: "No news",
   offline: "Offline",
+  standby: "Standby",
   unknown: "Unknown",
 };
 
@@ -228,7 +308,7 @@ export function whyText(s: Shown): string {
     case "wake":
       return "for a scheduled wake";
     case "session":
-      return `for ${line(s.waits_for!)}`;
+      return `for ${s.waits_for === undefined ? "another session" : line(s.waits_for)}`;
     case "error":
       return "ended in an error";
     case "limit":
@@ -239,6 +319,8 @@ export function whyText(s: Shown): string {
       return "interrupted";
     case "turn_ended":
       return "its last turn ended; this agent does not report when one starts";
+    case "not_shared":
+      return "not shared";
     case "silent":
       return "a turn started; this agent gives no sign of life during one";
     default:
@@ -281,7 +363,7 @@ export function wordsText(s: Shown, now: number): string {
   return (s.state === "working" || s.state === "no_news") && s.doing !== undefined ? DOES[s.doing] : "";
 }
 
-const ORDER: readonly Shown["state"][] = ["working", "waiting", "idle", "unknown", "offline"];
+const ORDER: readonly Shown["state"][] = ["working", "waiting", "idle", "standby", "unknown", "offline"];
 
 /** Rows in the order every view lists them: those that need the person, longest first, then by state and address. */
 export function byNeed<T extends { address: string; work: Shown }>(rows: readonly T[]): T[] {

@@ -8,7 +8,7 @@
 
 import * as vscode from "vscode";
 import { clock, deviceOf, duration, nameOf, noIcons, oneLine, size, stamp, visible } from "./display.ts";
-import { boardDetails, boardRows, needText, STATE, stateText, wordsText, type BoardSession } from "./board.ts";
+import { boardDetails, boardDevices, boardRows, busyText, needText, STATE, stateText, wordsText, type BoardSession } from "./board.ts";
 import type { Policy, SessionRow } from "./protocol.ts";
 import { heldKey, heldSetKey, presenceOf, type HeldSet, type Store } from "./state.ts";
 
@@ -27,8 +27,11 @@ export type CiRuleNode = { kind: "ciRule"; id: string };
 /** The Board group, first in the Mesh view, one session on it, and one line of that session's details. */
 export type BoardNode = { kind: "board" };
 export type BoardRowNode = { kind: "boardRow"; address: string };
+/** A device's sessions on the board, when it lists more than one device; and the row that turns sharing on or off. */
+export type BoardDeviceNode = { kind: "boardDevice"; name: string };
+export type BoardShareNode = { kind: "boardShare" };
 export type BoardLineNode = { kind: "boardLine"; address: string; line: number };
-export type Node = BoardNode | BoardRowNode | BoardLineNode | DeviceNode | SessionNode | OfflineNode | RoomNode | MemberNode | LeaseNode | HeldNode | HeldSetNode | CiRuleNode;
+export type Node = BoardNode | BoardDeviceNode | BoardShareNode | BoardRowNode | BoardLineNode | DeviceNode | SessionNode | OfflineNode | RoomNode | MemberNode | LeaseNode | HeldNode | HeldSetNode | CiRuleNode;
 
 /**
  * Every node handed to VS Code comes from here, and the same key always gives the same object.
@@ -51,6 +54,12 @@ export class Nodes {
 
   board(): BoardNode {
     return this.get("b", () => ({ kind: "board" }));
+  }
+  boardDevice(name: string): BoardDeviceNode {
+    return this.get(`bd\n${name}`, () => ({ kind: "boardDevice", name }));
+  }
+  boardShare(): BoardShareNode {
+    return this.get("bs", () => ({ kind: "boardShare" }));
   }
   boardRow(address: string): BoardRowNode {
     return this.get(`br\n${address}`, () => ({ kind: "boardRow", address }));
@@ -185,7 +194,13 @@ export class MeshView extends View {
   getChildren(node?: Node): Node[] {
     if (node === undefined) this.nodes.keepBoard(new Set(this.board().map((s) => s.address)));
     if (node === undefined) return [...(this.board().length === 0 ? [] : [this.nodes.board()]), ...this.store.deviceNames().map((d) => this.nodes.device(d))];
-    if (node.kind === "board") return this.board().map((s) => this.nodes.boardRow(s.address));
+    if (node.kind === "board") {
+      const devices = this.devices();
+      const rows: Node[] = devices.length > 1 ? devices.map((d) => this.nodes.boardDevice(d.device)) : this.board().map((s) => this.nodes.boardRow(s.address));
+      // Offered where another device could see it; a client that does not know sharing says nothing of it.
+      return this.store.board === undefined || this.store.devices.size < 2 ? rows : [...rows, this.nodes.boardShare()];
+    }
+    if (node.kind === "boardDevice") return this.board().filter((s) => deviceOf(s.address) === node.name).map((s) => this.nodes.boardRow(s.address));
     if (node.kind === "boardRow") return this.details(node.address).map((_, i) => this.nodes.boardLine(node.address, i));
     if (node.kind === "device") {
       const { live, offline, hidden } = this.split(node.name);
@@ -198,6 +213,38 @@ export class MeshView extends View {
 
   private board(): BoardSession[] {
     return boardRows(this.store.sessions.values());
+  }
+
+  private devices(): { device: string; busy: number; of: number }[] {
+    const here = [...this.store.devices.values()].find((d) => d.self)?.name;
+    return boardDevices(this.board(), here, this.store.board?.slots ?? {});
+  }
+
+  private boardDeviceItem(node: BoardDeviceNode): vscode.TreeItem {
+    const busy = this.devices().filter((d) => d.device === node.name).map(busyText).join("");
+    const need = needText(this.board().filter((s) => deviceOf(s.address) === node.name && s.work.needs_person).length);
+    const item = new vscode.TreeItem(noIcons(oneLine(node.name, 64)), vscode.TreeItemCollapsibleState.Expanded);
+    item.id = `board-device:${node.name}`;
+    item.contextValue = "boardDevice";
+    item.description = [busy, need].filter((x) => x !== "").join(", ");
+    item.iconPath = new vscode.ThemeIcon("vm");
+    item.tooltip = lines(`Sessions on ${oneLine(node.name, 64)}.`, `To count them of a number you choose: wim board slots ${oneLine(node.name, 64)} <n>. It limits nothing.`);
+    item.accessibilityInformation = { label: `${oneLine(node.name, 64)}, ${item.description === "" ? "nothing runs" : item.description}` };
+    return item;
+  }
+
+  private boardShareItem(): vscode.TreeItem {
+    const b = this.store.board;
+    const on = b?.share === true;
+    const item = new vscode.TreeItem(on ? "Shared with your trusted devices" : "Share with your other devices...", vscode.TreeItemCollapsibleState.None);
+    item.id = "board-share";
+    item.contextValue = "boardShare";
+    item.description = on ? "on" : b?.off === undefined ? "off" : "off: share_cards is false in mesh.json";
+    item.iconPath = new vscode.ThemeIcon(on ? "broadcast" : "circle-slash");
+    item.tooltip = lines(on ? "What the sessions on this device do is shared with the devices you trust. Click to turn that off, in a terminal." : "What the sessions on this device do stays on it. Click to share it with the devices you trust: a terminal shows what that means and asks first.");
+    item.accessibilityInformation = { label: `${item.label as string}, ${item.description}` };
+    if (b?.off === undefined) item.command = { command: "worldinmotion.boardShare", title: on ? "Stop Sharing" : "Share" };
+    return item;
   }
 
   /** What a board row says when it is opened: every detail that fits no line. */
@@ -214,7 +261,7 @@ export class MeshView extends View {
     item.description = need === "" ? undefined : need;
     item.iconPath = new vscode.ThemeIcon("dashboard");
     item.contextValue = "board";
-    item.tooltip = lines("What each agent session on this computer does. Open a row for its details. `wim board` shows the same in a terminal.", need === "" ? "No session needs you." : `${need}: they come first.`);
+    item.tooltip = lines("What each agent session does: on this computer, and on your other devices where sharing is on. Open a row for its details. `wim board` shows the same in a terminal.", need === "" ? "No session needs you." : `${need}: they come first.`);
     item.accessibilityInformation = { label: `Board, ${need === "" ? "no session needs you" : need}` };
     return item;
   }
@@ -255,7 +302,8 @@ export class MeshView extends View {
   }
 
   override getParent(node: Node): Node | undefined {
-    if (node.kind === "boardRow") return this.nodes.board();
+    if (node.kind === "boardDevice" || node.kind === "boardShare") return this.nodes.board();
+    if (node.kind === "boardRow") return this.devices().length > 1 ? this.nodes.boardDevice(deviceOf(node.address)) : this.nodes.board();
     if (node.kind === "boardLine") return this.nodes.boardRow(node.address);
     if (node.kind === "offline") return this.nodes.device(node.device);
     if (node.kind !== "session") return undefined;
@@ -265,6 +313,8 @@ export class MeshView extends View {
 
   getTreeItem(node: Node): vscode.TreeItem {
     if (node.kind === "board") return this.boardItem();
+    if (node.kind === "boardDevice") return this.boardDeviceItem(node);
+    if (node.kind === "boardShare") return this.boardShareItem();
     if (node.kind === "boardRow") return this.boardRowItem(node);
     if (node.kind === "boardLine") return this.boardLineItem(node);
     if (node.kind === "device") return this.deviceItem(node);

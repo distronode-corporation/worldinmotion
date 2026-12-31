@@ -11,7 +11,7 @@ import type {
   BreakerRow,
   CiList,
   DeviceRow,
-  ForgottenRow,
+  BoardSettings, ForgottenRow,
   HeldRow,
   JoinRow,
   KeysAt,
@@ -99,6 +99,8 @@ export class Store {
    * what Bring Back Forgotten Sessions... offers.
    */
   forgotten: ForgottenRow[] = [];
+  /** The board's settings, once a client that has them said so. */
+  board: BoardSettings | undefined;
   /** Live messages to this window's own session not yet seen: each one's sender, by `session\nid`. */
   private readonly unseen = new Map<string, string>();
   private readonly seen = new Set<string>();
@@ -141,6 +143,7 @@ export class Store {
     for (const m of [this.devices, this.sessions, this.rooms, this.leases, this.held, this.breakers, this.receipts, this.joins]) m.clear();
     this.messages = [];
     this.forgotten = [];
+    this.board = undefined;
     this.ci = undefined;
     this.seen.clear();
     this.unseen.clear();
@@ -178,6 +181,9 @@ export class Store {
         this.replace(this.breakers, ev.breakers, breakerKey);
         this.replace(this.joins, ev.joins, joinKey);
         this.forgotten = [...ev.forgotten];
+        break;
+      case "board":
+        this.board = ev.board;
         break;
       case "forgotten":
         this.forgotten = [...ev.entries];

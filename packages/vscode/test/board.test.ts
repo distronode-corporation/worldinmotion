@@ -22,7 +22,7 @@ describe("the words", () => {
   it("are the client's own, for every state, reason and activity, with and without a line", () => {
     for (const state of BOARD_STATES) {
       expect(STATE[state].label).toBe(STATE_LABEL[state]);
-      for (const why of [undefined, ...WORK_WHYS, "said", "session", "silent"] as const) {
+      for (const why of [undefined, ...WORK_WHYS, "said", "session", "silent", "not_shared"] as const) {
         for (const doing of [undefined, ...WORK_DOINGS]) {
           for (const said of [undefined, { text: "Fixing\u202e it", at: NOW - 3 * MIN }, { text: "Old", at: NOW - 90 * MIN, earlier: true as const }]) {
             const w: Shown = { state, needs_person: false, since: NOW - 125 * MIN, ...(why === undefined ? {} : { why }), ...(doing === undefined ? {} : { doing }), ...(said === undefined ? {} : { said }), ...(why === "session" ? { waits_for: "web\u202e@laptop" } : {}) };

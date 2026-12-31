@@ -26,7 +26,7 @@ import { resolveInvite, type BoxFetcher } from "./shortcode.ts";
 import { ASSIGNMENT_WHERE, decideHeld, listAllHeld, needsItsSession, resumeEverywhere, type HeldRow } from "./offline.ts";
 import { allRules, checkRule, honouredRules, isCiRuleId, loadCiRules, readCiRulesFile, ruleLine, type CiRule } from "./cirules.ts";
 import { addRule, allowBase, allowLines, countedRules, keptLine, publicIds, recipient, relayTakesPatterns, removeRule, roomFor, ruleOf, rulesNow, type SignedChange } from "./cicli.ts";
-import { localWork } from "./board.ts";
+import { localWork, type BoardSettings } from "./board.ts";
 import type { Shown } from "./work.ts";
 import type { Verdict } from "./held.ts";
 import { CI_NEEDS_SIGNER, CODE_RE, decisionCode, decisionFor, decisionsFor, NEEDS_SIGNER, type CiChangeRequest, type DecideRequest, type Decision, type DecisionVerdict, type SignedRules } from "./decisions.ts";
@@ -83,6 +83,8 @@ export type EventsDeps = {
   decide?: (req: DecideRequest, stop?: AbortSignal) => Promise<Decision>;
   /** Asks this device's signer to confirm and sign a change to the CI rules (decisions.ts requestCiChange). */
   ciChange?: (req: CiChangeRequest, stop?: AbortSignal) => Promise<SignedRules>;
+  /** The person's board settings (board.ts), for the `board` event. */
+  board?: () => Promise<BoardSettings>;
   /** For `ci-preview`: the provider's public API (a repository's ids) and the relay's `/v1/info`. */
   fetch: typeof fetch;
 };
@@ -241,22 +243,35 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   /** What the agent sessions of this computer do (board.ts), by session id, as the last pass read it. */
   let works = new Map<string, Shown>();
   /**
-   * A row's `work`: this computer's sessions only. The relay's `offline` goes before the files, and the
-   * last sign of life is told to the minute, so that a session that works is no event every 10 seconds.
+   * A row's `work`: from its files for a session of this computer, from its card for one of another
+   * device (`PeerRow.work`). The relay's `offline` goes before the files, and the last sign of life is
+   * told to the minute, so that a session that works is no event every 10 seconds.
    */
   const workOf = (p: PeerRow): { work?: Shown } => {
-    // A row from an older relay names no sid, and then matches none.
+    const minute = (t: number): number => Math.floor(t / 60_000) * 60_000;
+    // This device's rows have none here. A row from an older relay names no sid, and then matches none.
+    if (p.work !== undefined) return { work: { ...p.work, ...(p.work.seen === undefined ? {} : { seen: minute(p.work.seen) }) } };
     const w = works.get(p.sid!);
     if (w === undefined || !p.address.endsWith(`@${d.device.name}`)) return {};
     // A session with a work.json always has a last sign of life.
-    const seen = Math.floor(w.seen! / 60_000) * 60_000;
+    const seen = minute(w.seen!);
     if (p.status !== "offline") return { work: { ...w, seen } };
     const { why: _why, doing: _doing, waits_for: _waits, ...rest } = w;
-    return { work: { ...rest, seen, state: "offline", since: p.since, needs_person: false } };
+    return { work: { ...rest, seen, state: "offline", since: s.hereTime(p.since), needs_person: false } };
   };
+  let boardSaid = "";
+  /** The settings a UI shows with the board: whether this device shares, and the slots by device name. */
+  async function boardPass(set: BoardSettings): Promise<void> {
+    const off = (await d.mesh.loadConfig()).share_cards === false;
+    const slots = Object.fromEntries(s.roster.devices.flatMap((x) => (set.slots[x.id] === undefined ? [] : [[x.name, set.slots[x.id]!]])));
+    const row = { share: set.share && !off, ...(off ? { off: "share_cards" } : {}), slots };
+    if (boardSaid !== JSON.stringify(row)) emit("board", row);
+    boardSaid = JSON.stringify(row);
+  }
   /** Reads them again; a change comes as a `peer` event once a snapshot went out. */
   async function workPass(): Promise<void> {
     works = await localWork(d.mesh, d.device.name, d.env, d.now());
+    if (d.board !== undefined) await boardPass(await d.board());
     if (synced) peers = diff("peer", shownRows(s.knownPeers()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
   }
   const sessionRow = (p: PeerRow): Row => ({

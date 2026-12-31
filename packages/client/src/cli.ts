@@ -359,6 +359,9 @@ export function commandUsage(command: string): string | undefined {
   return lines.length === 0 ? undefined : lines.map((l) => l.trim()).join("\n");
 }
 
+/** How long `wim board` waits for the relay before it shows this computer alone. */
+const BOARD_CONNECT_MS = 5000;
+
 /** Shared context for the commands. */
 class Ctx {
   readonly home: Home;
@@ -428,6 +431,7 @@ class Ctx {
       ...(notifier === undefined ? {} : { notifier }),
       legacyBoxesPath: pathJoin(this.home.root, LEGACY_BOXES_FILE),
       expiredCountPath: pathJoin(this.home.root, EXPIRED_COUNT_FILE),
+      sharesWork: async () => (await readBoardSettings(this.home.root)).share,
       // A claim of an offline session's name is only ever asked for (design.md, taking a session back).
       ...(this.args.flags.get("take") === true || (this.env["WIM_TAKE"] === "1" && this.env["WIM_NAME"] === name) ? { take: true } : {}),
     };
@@ -438,7 +442,7 @@ class Ctx {
    * command with that name (or one taking over an earlier one's name) reads what arrived. Only
    * `wim watch` publishes a card and takes handed-over sends.
    */
-  async session(name: string, opts: { keyed?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean; polled?: (() => void) | undefined } = {}): Promise<MeshSession> {
+  async session(name: string, opts: { keyed?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean; polled?: (() => void) | undefined; connectMs?: number } = {}): Promise<MeshSession> {
     const base = await this.sessionOptions(name, "cli", false, opts.mesh);
     // `agent`: an agent reads this session (the Codex panel's), so it is not the person's own.
     if (opts.agent === true) delete base.asks;
@@ -464,7 +468,7 @@ class Ctx {
     if (ephemeral) this.ephemeral.add(s);
     s.start();
     try {
-      await s.ready(this.io.connectMs ?? 15_000);
+      await s.ready(opts.connectMs ?? this.io.connectMs ?? 15_000);
     } catch (error) {
       await s.stop();
       // A refusal for good already says why, once.
@@ -701,8 +705,17 @@ export async function main(argv: readonly string[], env: Record<string, string |
           mesh: async () => {
             const { device, files } = await ctx.mesh();
             device.keyring.close();
-            return { files, device: device.name };
+            return { files, device: device.name, id: device.id };
           },
+          devices: async (files) => (await RosterBook.open(files)).current.devices.filter((x) => !isRecoveryName(x.name)),
+          others: async () => {
+            const s = await ctx.session(nameFor(ctx, "cli"), { keyed: false, connectMs: Math.min(io.connectMs ?? BOARD_CONNECT_MS, BOARD_CONNECT_MS) });
+            // An agent that runs this sees the cards of trusted devices only, as in its own peer list.
+            const forPane = agentEnv(env) === undefined;
+            await s.listPeers();
+            return { rows: () => s.knownPeers({ forPane }), stop: () => s.stop({ ended: true }) };
+          },
+          confirm: (lines, question) => confirmed(ctx, lines, question),
           fsEnv: ctx.fsEnv,
           homedir: io.homedir,
           now: io.now,
@@ -2242,7 +2255,7 @@ async function events(ctx: Ctx): Promise<number> {
     const signer = { root: ctx.home.root, env: ctx.home.env, signPub: o.device.keyring.signPub };
     const decide = decider(signer);
     const ciChange = (req: CiChangeRequest, stop?: AbortSignal): Promise<SignedRules> => requestCiChange(signer, req, stop);
-    await runEvents({ session: s, mesh: o.mesh, env: ctx.fsEnv, device: o.device, version: VERSION, ...out, input: ctx.io.stdin, now: ctx.io.now, decide, ciChange, fetch: ctx.io.fetch, ...(agent === undefined ? {} : { agent }) });
+    await runEvents({ session: s, mesh: o.mesh, env: ctx.fsEnv, device: o.device, version: VERSION, ...out, input: ctx.io.stdin, now: ctx.io.now, decide, ciChange, fetch: ctx.io.fetch, board: () => readBoardSettings(ctx.home.root), ...(agent === undefined ? {} : { agent }) });
     await settled();
     return outputResult(ctx.io);
   } finally {

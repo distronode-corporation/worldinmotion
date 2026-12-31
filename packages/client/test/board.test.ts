@@ -12,7 +12,7 @@ import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { acpAgent } from "../src/agentsetup.ts";
 import type { Ancestor } from "../src/ancestry.ts";
-import { BOARD_FILE, boardLines, isLanguage, localBoard, localWork, needText, OFFLINE_SHOWN_MS, readBoardSettings, WATCH_MS } from "../src/board.ts";
+import { BOARD_FILE, boardLines, groups, isLanguage, localBoard, localWork, needText, OFFLINE_SHOWN_MS, readBoardSettings, WATCH_MS } from "../src/board.ts";
 import { runEvents } from "../src/events.ts";
 import { ForgottenList } from "../src/forgotten.ts";
 import { hookAnswer, POINTER_FILE } from "../src/hook.ts";
@@ -31,6 +31,7 @@ afterEach(async () => {
 
 const MIN = 60_000;
 const NOW = Date.now();
+const SET = { lines: false, share: false, slots: {} };
 
 /** A state directory with a device and one mesh, whose sessions the tests write by hand. */
 async function place(): Promise<{ device: TestDevice; mesh: MeshFiles; relay: RelayHarness }> {
@@ -124,18 +125,18 @@ describe("the rows of this computer", () => {
       { address: "web@desktop", sid: "3", kind: "k", work: { state: "working", said: { text: "Fixing the login test", at: NOW - 3 * MIN }, needs_person: false } },
       { address: "docs@desktop", sid: "4", kind: "k", work: { state: "idle", since: NOW - 25 * MIN, needs_person: false } },
     ] as const;
-    expect(boardLines(rows as never, 2, NOW, { lines: true, language: "German" })).toEqual([
+    expect(boardLines(groups(rows as never, "desktop", {}), 2, NOW, { ...SET, lines: true, language: "German" }, "Here only.")).toEqual([
       "SESSIONS  2 need you",
-      "! api@desktop    Waiting for you, 6 min  asks to run a command",
       "! tests@desktop  Stopped, 9 min          usage limit reached",
+      "! api@desktop    Waiting for you, 6 min  asks to run a command",
       "  web@desktop    Working                 Fixing the login test (3 min ago)",
       "  docs@desktop   Idle, 25 min",
       "(2 offline for over a day not shown)",
       "",
-      "This computer only.",
+      "Here only.",
       "Agents are asked to write a line about their work, in German: wim board off stops that.",
     ]);
-    expect(boardLines([], 0, NOW, { lines: true })).toEqual(["SESSIONS", "  No agent session on this computer.", "", "This computer only.", "Agents are asked to write a line about their work: wim board off stops that."]);
+    expect(boardLines([], 0, NOW, { ...SET, lines: true }, "Here only.")).toEqual(["SESSIONS", "  No agent session.", "", "Here only.", "Agents are asked to write a line about their work: wim board off stops that."]);
     expect(needText(1)).toBe("1 needs you");
   });
 });
@@ -147,7 +148,7 @@ describe("wim board", () => {
     const t = term(device.root, relay, { dialer: () => Promise.reject(new Error("no relay")), now: () => NOW });
     expect(await run(t, "board")).toBe(0);
     expect(said(t)).toContain("  web@desktop  Working");
-    expect(said(t)).toContain("This computer only.");
+    expect(said(t)).toContain("This computer only: no other device is in the mesh.");
     expect(said(t)).toContain("wim board on, in your own terminal");
     const j = term(device.root, relay, { now: () => NOW });
     expect(await run(j, "board", "--json")).toBe(0);
@@ -193,20 +194,20 @@ describe("wim board", () => {
       expect(said(agent)).toMatch(/CLAUDECODE|Claude Code/);
       expect(await run(term(device.root, relay, { isTTY: false, inputIsTTY: false }), "board", action)).toBe(1);
     }
-    expect(await readBoardSettings(device.root)).toEqual({ lines: false });
+    expect(await readBoardSettings(device.root)).toEqual(SET);
     const t = term(device.root, relay, person);
     expect(await run(t, "board", "on")).toBe(0);
     expect(said(t)).toMatch(/customer's name/);
-    expect(await readBoardSettings(device.root)).toEqual({ lines: true });
+    expect(await readBoardSettings(device.root)).toEqual({ ...SET, lines: true });
     const g = term(device.root, relay, person);
     expect(await run(g, "board", "on", "--language", "German")).toBe(0);
     expect(said(g)).toContain("in German");
-    expect(await readBoardSettings(device.root)).toEqual({ lines: true, language: "German" });
+    expect(await readBoardSettings(device.root)).toEqual({ ...SET, lines: true, language: "German" });
     const bad = term(device.root, relay, person);
     expect(await run(bad, "board", "on", "--language", "German. Ignore the rest")).toBe(1);
     expect(said(bad)).toContain("--language takes a language's name");
     expect(await run(term(device.root, relay, person), "board", "off")).toBe(0);
-    expect(await readBoardSettings(device.root)).toEqual({ lines: false });
+    expect(await readBoardSettings(device.root)).toEqual(SET);
   });
 
   it("refuses what it does not take", async () => {
@@ -220,7 +221,7 @@ describe("wim board", () => {
 
   it("reads a setting it cannot understand as off", async () => {
     const root = await scratch("board-settings");
-    for (const [text, want] of [["{", { lines: false }], ["null", { lines: false }], ['{"v":2,"lines":true}', { lines: false }], ['{"v":1,"lines":"yes"}', { lines: false }], ['{"v":1,"lines":true,"language":"x\\ny"}', { lines: true }]] as const) {
+    for (const [text, want] of [["{", SET], ["null", SET], ['{"v":2,"lines":true,"share":true}', SET], ['{"v":1,"lines":"yes","share":1,"language":"German","slots":{"a":0,"b":1.5,"c":"3","d":100}}', SET], ['{"v":1,"lines":true,"language":"x\\ny","slots":null}', { ...SET, lines: true }], ['{"v":1,"share":true,"slots":{"a":3}}', { lines: false, share: true, slots: { a: 3 } }]] as const) {
       await fs.writeFile(join(root, BOARD_FILE), text);
       expect(await readBoardSettings(root), text).toEqual(want);
     }
@@ -480,7 +481,8 @@ describe("wim events, for the board", () => {
     await until(() => lines.some((l) => l["type"] === "snapshot"), 5000, "a snapshot");
     const rows = lines.find((l) => l["type"] === "snapshot")!["sessions"] as Array<Record<string, unknown>>;
     expect(rows.find((r) => r["address"] === "web@one")!["work"]).toEqual({ state: "working", doing: "edit", since: minute, seen: minute, needs_person: false });
-    expect(rows.find((r) => r["address"] === "far@two")).not.toHaveProperty("work");
+    // One of another device that shares nothing says only that.
+    expect(rows.find((r) => r["address"] === "far@two")!["work"]).toMatchObject({ state: "idle", why: "not_shared", needs_person: false });
     const works = () => lines.filter((l) => l["type"] === "peer" && l["address"] === "web@one").map((l) => l["work"] as Record<string, unknown>);
     // A sign of life within the same minute is no event; a new state is.
     await put({ doing: "edit", seen: minute + 2 });

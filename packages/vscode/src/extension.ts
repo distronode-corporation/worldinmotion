@@ -11,7 +11,7 @@ import { VIEW_ID, ActivityView } from "./activity/view.ts";
 import { AgyWaker, agyWakeOn, localFolders, markTurn } from "./agywake.ts";
 import { notice, oneLine } from "./display.ts";
 import { homedir } from "node:os";
-import { clientCommand, clientCwd, crashReportsTerminal, EventsProcess, nightWatchCommand, nightWatchTerminal, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn, type TerminalSpec } from "./process.ts";
+import { boardTerminal, clientCommand, clientCwd, crashReportsTerminal, EventsProcess, nightWatchCommand, nightWatchTerminal, recoveryTerminal, selfTestCommand, signerTerminal, type SpawnFn, type TerminalSpec } from "./process.ts";
 import { NightWatchPanel, POLL_MS, VIEW as NIGHT_WATCH_VIEW, writeNewFile } from "./nightwatch/panel.ts";
 import { runCapture, systemStopperDeps, treeStopper } from "./nightwatch/run.ts";
 import { open as openFile, readFile, rename, rm } from "node:fs/promises";
@@ -463,6 +463,8 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     command("worldinmotion.showLog", () => out.show(true)),
     command("worldinmotion.restart", restartClient),
     command("worldinmotion.startSigner", startSigner),
+    // Run by a click on the board's own row, not listed in the palette: the terminal shows what sharing means and asks.
+    command("worldinmotion.boardShare", () => void personTerminal(() => boardTerminal({ ...terminalOptions(), args: ["share", store.board?.share === true ? "off" : "on"] }))),
     command("worldinmotion.crashReportsOn", () => crashReports(true)),
     command("worldinmotion.crashReportsOff", () => crashReports(false)),
     command("worldinmotion.runSelfTest", selfTest),

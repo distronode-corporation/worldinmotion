@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // `wim board` (docs/board.md): what the agent sessions on this computer do, read from their files
-// alone, and the person's setting that has agents write a line about it.
+// alone, what those on the person's other devices share in their cards, and the person's settings.
 
 import { sanitizeForDisplay } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
@@ -11,13 +11,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { cardFor } from "./cards.ts";
 import { SetupError } from "./errors.ts";
-import { ForgottenList } from "./forgotten.ts";
-import { readJson, writeJson, type FsEnv } from "./fsx.ts";
+import type { PeerRow } from "./client.ts";
+import { ForgottenList, isForgotten, type Forgotten } from "./forgotten.ts";
+import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
+import { isStalePeer, policyLevel } from "./render.ts";
 import { listSessions, SessionFiles } from "./session.ts";
-import { byNeed, readSaid, readWork, shown, stateText, TASK_WAIT_MS, wordsText, type Shown } from "./work.ts";
+import { byNeed, pendingTask, readSaid, readWork, shown, stateText, wordsText, type Shown } from "./work.ts";
 
-export const BOARD_USAGE = "wim board [--watch] [--json] | wim board on [--language <language>] | wim board off";
+export const BOARD_USAGE = "wim board [--watch] [--json] | wim board on [--language <language>] | wim board off | wim board share on|off | wim board slots <device> <n>";
 
 /** The person's setting, in the state directory. */
 export const BOARD_FILE = "board.json";
@@ -26,31 +28,33 @@ export const OFFLINE_SHOWN_MS = 24 * 3_600_000;
 /** How often `--watch` looks again. */
 export const WATCH_MS = 2000;
 
-/** `lines`: agents are asked for a line; `language`: the one to write it in, the session's own without it. */
-export type BoardSettings = { lines: boolean; language?: string };
+/**
+ * `lines`: agents are asked for a line; `language`: the one to write it in, the session's own without it.
+ * `share`: this device's sessions put what they do in their cards, for trusted devices. `slots`: how
+ * many sessions the person means a device to run, by device id: it changes a heading here, and nothing else.
+ */
+export type BoardSettings = { lines: boolean; language?: string; share: boolean; slots: Record<string, number> };
+
+/** The most slots a device can be said to have. */
+export const SLOTS_MAX = 99;
 
 /** A language's name goes into the tool's description, which an agent reads: letters, spaces, brackets and hyphens. */
 export function isLanguage(x: unknown): x is string {
   return typeof x === "string" && /^\p{L}[\p{L}\p{M} ()-]{0,39}$/u.test(x);
 }
 
-/** The setting as saved; one that is missing or cannot be read is off. */
+const isSlots = (n: unknown): boolean => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= SLOTS_MAX;
+
+/** The settings as saved; one that is missing or cannot be read is off. */
 export async function readBoardSettings(root: string): Promise<BoardSettings> {
-  const raw = (await readJson(join(root, BOARD_FILE)).catch(() => undefined)) as { v?: unknown; lines?: unknown; language?: unknown } | null | undefined;
-  if (raw?.v !== 1 || raw.lines !== true) return { lines: false };
-  return { lines: true, ...(isLanguage(raw.language) ? { language: raw.language } : {}) };
+  const raw = (await readJson(join(root, BOARD_FILE)).catch(() => undefined)) as { v?: unknown; lines?: unknown; language?: unknown; share?: unknown; slots?: unknown } | null | undefined;
+  if (raw?.v !== 1) return { lines: false, share: false, slots: {} };
+  const slots = Object.fromEntries(Object.entries(raw.slots ?? {}).filter(([, n]) => isSlots(n))) as Record<string, number>;
+  return { lines: raw.lines === true, ...(raw.lines === true && isLanguage(raw.language) ? { language: raw.language } : {}), share: raw.share === true, slots };
 }
 
 /** One session of this computer on the board. */
 export type BoardRow = { address: string; sid: string; kind: string; folder?: string; branch?: string; work: Shown };
-
-/** The oldest task the session sent in the last 2 hours that has no result yet (client.ts `recordSentTask`). */
-async function pendingTask(files: SessionFiles, now: number): Promise<{ to: string; at: number } | undefined> {
-  const raw = (await readJson(files.sentTasksPath).catch(() => undefined)) as Record<string, { at?: unknown; to?: unknown; answered?: unknown } | null> | null | undefined;
-  return Object.values(raw ?? {})
-    .flatMap((t) => (typeof t?.at === "number" && typeof t.to === "string" && t.answered === undefined && now - t.at <= TASK_WAIT_MS ? [{ to: t.to, at: t.at }] : []))
-    .sort((a, b) => a.at - b.at)[0];
-}
 
 /** What the board shows of the session `sid`, or undefined when no agent runs or ran in it, or it ended for good. */
 async function localRow(mesh: MeshFiles, sid: string, device: string, env: FsEnv, now: number): Promise<(BoardRow & { live: boolean; cwd?: string }) | undefined> {
@@ -104,18 +108,53 @@ export function needText(n: number): string {
   return n === 0 ? "" : `${n} ${n === 1 ? "needs" : "need"} you`;
 }
 
+/** One session of another device, from its peer row. Undefined for one no agent runs in. */
+function theirRow(p: PeerRow): BoardRow | undefined {
+  if (p.work === undefined) return undefined;
+  const { cwd, branch } = p.card ?? {};
+  return { address: p.address, sid: p.sid!, kind: p.kind, work: p.work, ...(cwd === undefined ? {} : { folder: cwd }), ...(branch === undefined ? {} : { branch }) };
+}
+
+/** The rows of the person's other devices: those a peer listing shows by default. */
+export function otherRows(peers: readonly PeerRow[], forgotten: readonly Forgotten[], now: number): BoardRow[] {
+  return peers.filter((p) => !isStalePeer(p, now) && !isForgotten(p, forgotten)).flatMap((p) => theirRow(p) ?? []);
+}
+
+export const deviceOf = (address: string): string => address.slice(address.indexOf("@") + 1);
+
+/** One device's rows, under a heading that says how many are busy, of its slots or its running sessions. */
+export type BoardGroup = { device: string; rows: BoardRow[]; busy: number; of: number };
+
+/** The rows by device: this one first, then the others by name. `slots`: by device name. */
+export function groups(rows: readonly BoardRow[], here: string, slots: Readonly<Record<string, number>>): BoardGroup[] {
+  const names = [...new Set(rows.map((r) => deviceOf(r.address)))].sort((a, b) => Number(b === here) - Number(a === here) || (a < b ? -1 : 1));
+  return names.map((device) => {
+    const own = byNeed(rows.filter((r) => deviceOf(r.address) === device));
+    const busy = own.filter((r) => r.work.state === "working" || r.work.state === "no_news").length;
+    return { device, rows: own, busy, of: (Object.hasOwn(slots, device) ? slots[device] : undefined) ?? own.filter((r) => r.work.state !== "offline").length };
+  });
+}
+
+/** `2 of 3 busy`; empty for a device where nothing runs and that has no slots. */
+export const busyText = (g: Pick<BoardGroup, "busy" | "of">): string => (g.of === 0 ? "" : `${g.busy} of ${g.of} busy`);
+
 /** The table a person reads. A `!` marks what needs them, beside the words that say so. */
-export function boardLines(rows: readonly BoardRow[], hidden: number, now: number, settings: BoardSettings): string[] {
+export function boardLines(all: readonly BoardGroup[], hidden: number, now: number, settings: BoardSettings, scope: string): string[] {
+  const rows = all.flatMap((g) => g.rows);
   const cells = rows.map((r) => ({ mark: r.work.needs_person ? "!" : " ", address: sanitizeForDisplay(r.address), state: stateText(r.work, now), words: wordsText(r.work, now) }));
   const wide = (key: "address" | "state"): number => Math.max(0, ...cells.map((c) => c[key].length));
   const [a, s] = [wide("address"), wide("state")];
   const need = needText(rows.filter((r) => r.work.needs_person).length);
   return [
     `SESSIONS${need === "" ? "" : `  ${need}`}`,
-    ...(rows.length === 0 ? ["  No agent session on this computer."] : cells.map((c) => `${c.mark} ${c.address.padEnd(a)}  ${c.state.padEnd(s)}  ${c.words}`.trimEnd())),
+    ...(rows.length === 0 ? ["  No agent session."] : []),
+    ...all.flatMap((g) => {
+      const lines = cells.splice(0, g.rows.length).map((c) => `${c.mark} ${c.address.padEnd(a)}  ${c.state.padEnd(s)}  ${c.words}`.trimEnd());
+      return all.length === 1 ? lines : [`${sanitizeForDisplay(g.device)}  ${busyText(g)}`.trimEnd(), ...lines];
+    }),
     ...(hidden === 0 ? [] : [`(${hidden} offline for over a day not shown)`]),
     "",
-    "This computer only.",
+    scope,
     settings.lines ? `Agents are asked to write a line about their work${settings.language === undefined ? "" : `, in ${settings.language}`}: wim board off stops that.` : "Agents are not asked to write a line about their work: wim board on, in your own terminal, turns that on.",
   ];
 }
@@ -125,7 +164,13 @@ export type BoardDeps = {
   root: string;
   positional: readonly string[];
   flags: ReadonlyMap<string, string | true>;
-  mesh: () => Promise<{ files: MeshFiles; device: string }>;
+  mesh: () => Promise<{ files: MeshFiles; device: string; id: string }>;
+  /** The mesh's devices, by id. */
+  devices: (files: MeshFiles) => Promise<Array<{ id: string; name: string }>>;
+  /** The peer rows of the mesh's other devices, now and at each later look; rejects when the relay cannot be reached. */
+  others: () => Promise<{ rows: () => PeerRow[]; stop: () => Promise<void> }>;
+  /** Shows the lines and asks; only a typed yes is one. */
+  confirm: (lines: readonly string[], question: string) => Promise<boolean>;
   fsEnv: FsEnv;
   homedir: string;
   now: () => number;
@@ -142,26 +187,46 @@ export type BoardDeps = {
 };
 
 export async function boardCommand(d: BoardDeps): Promise<number> {
-  const [action, extra] = d.positional;
+  const [action, extra, more] = d.positional;
   const look = d.flags.has("watch") || d.flags.has("json");
   const language = d.flags.get("language");
-  if (extra !== undefined || (action !== undefined && look) || (action !== "on" && language !== undefined)) throw usage();
+  if ((action !== undefined && look) || (action !== "on" && language !== undefined)) throw usage();
+  if (action === "share" && (extra === "on" || extra === "off") && more === undefined) return setShare(d, extra === "on");
+  if (action === "slots" && extra !== undefined && more !== undefined && d.positional.length === 3) return setSlots(d, extra, more);
+  if (extra !== undefined) throw usage();
   if (action === "on" || action === "off") return setLines(d, action, language);
   if (action !== undefined) throw usage();
   const { files, device } = await d.mesh();
+  const devices = await d.devices(files);
+  // Alone in the mesh, there is no one to ask the relay about.
+  const others = devices.length < 2 ? undefined : await d.others().catch((error: unknown) => (error as Error).message);
+  try {
+    return await show(d, files, device, devices, others);
+  } finally {
+    if (typeof others === "object") await others.stop();
+  }
+}
+
+/** Prints the board once, or with `--watch` whenever it changed until the command is stopped. */
+async function show(d: BoardDeps, files: MeshFiles, device: string, devices: ReadonlyArray<{ id: string; name: string }>, others: { rows: () => PeerRow[] } | string | undefined): Promise<number> {
+  const scope = others === undefined ? "This computer only: no other device is in the mesh." : typeof others === "string" ? `This computer only: ${sanitizeForDisplay(others)}` : "This computer, and what your other devices share with it.";
   let last = "";
   for (;;) {
     const now = d.now();
-    const { rows, hidden } = await localBoard(files, device, d.fsEnv, now, d.homedir);
+    const settings = await readBoardSettings(d.root);
+    const { rows: own, hidden } = await localBoard(files, device, d.fsEnv, now, d.homedir);
+    const forgotten = await new ForgottenList(files.forgottenPath, d.fsEnv, Date.now).read();
+    const theirs = typeof others === "object" ? otherRows(others.rows(), forgotten, now) : [];
+    const slots = Object.fromEntries(devices.flatMap((x) => (settings.slots[x.id] === undefined ? [] : [[x.name, settings.slots[x.id]!]])));
+    const all = groups([...own, ...theirs], device, slots);
     if (d.flags.has("json")) {
-      const sessions = rows.map((r) => ({ ...r }));
-      const line = (list: readonly BoardRow[]): string => JSON.stringify({ v: 1, at: now, scope: "computer", sessions: list });
+      const sessions = byNeed(all.flatMap((g) => g.rows));
       // The last sign of life moves all the time: with `--watch` it alone is no change to print.
-      const key = JSON.stringify(rows.map((r) => ({ ...r, work: { ...r.work, seen: undefined } })));
-      if (key !== last) d.out(line(sessions));
+      const key = JSON.stringify([sessions.map((r) => ({ ...r, work: { ...r.work, seen: undefined } })), slots]);
+      if (key !== last) d.out(JSON.stringify({ v: 1, at: now, scope: typeof others === "object" ? "devices" : "computer", devices: all.map(({ device: name, busy, of }) => ({ name, busy, of })), sessions }));
       last = key;
     } else {
-      const text = boardLines(rows, hidden, now, await readBoardSettings(d.root)).join("\n");
+      const text = boardLines(all, hidden, now, settings, scope).join("\n");
       if (text !== last) {
         d.clear?.();
         d.out(text);
@@ -176,17 +241,67 @@ export async function boardCommand(d: BoardDeps): Promise<number> {
 
 const usage = (): SetupError => new SetupError(`usage: ${BOARD_USAGE}`);
 
+/** Changes the settings under a lock, so that two commands at once lose nothing. */
+async function change(d: BoardDeps, to: (s: BoardSettings) => BoardSettings): Promise<void> {
+  await d.usable();
+  const path = join(d.root, BOARD_FILE);
+  await withLock(`${path}.lock`, async () => writeJson(path, { v: 1, ...to(await readBoardSettings(d.root)) }, d.fsEnv), d.fsEnv);
+}
+
+/** What a person turning sharing on is told before saying yes. */
+export function shareTerms(trusted: readonly string[]): string[] {
+  return [
+    `Your sessions on this device then tell what they do to the devices you trust from here: ${trusted.length === 0 ? "none yet" : trusted.map(sanitizeForDisplay).join(", ")}.`,
+    "That is the state, the kind of activity, and the line the agent wrote if you asked for lines (wim board on).",
+    "The other devices of the mesh no longer see the folder and branch of these sessions.",
+    "It is encrypted for those devices: the relay cannot read it. The relay does see how often it changes, which hints",
+    "at when you work, and which devices it is for.",
+    "A line that looks like it holds a password or key is not sent. That check cannot recognise every private",
+    "detail, for example a customer's name.",
+  ];
+}
+
+/** `wim board share on` and `off`: whether this device's sessions say in their cards what they do. */
+async function setShare(d: BoardDeps, on: boolean): Promise<number> {
+  d.person(`wim board share ${on ? "on" : "off"}`);
+  if (on) {
+    const { files, id } = await d.mesh();
+    const config = await files.loadConfig();
+    if (config.share_cards === false) throw new SetupError(`share_cards is false in ${files.configPath}: this device shares nothing about its sessions, so sharing stays off. Set it to true first if you want this`);
+    const trusted = (await d.devices(files)).filter((x) => x.id !== id && policyLevel(config, x.id) === "deliver").map((x) => x.name);
+    if (!(await d.confirm(shareTerms(trusted), "Share what your sessions do?"))) return 1;
+  }
+  await change(d, (s) => ({ ...s, share: on }));
+  d.out(on ? "Sharing is on. Your other devices see it within about a minute. Do the same on each device whose sessions you want to see." : "Sharing is off. What was shared is replaced within about a minute, for each session that is connected.");
+  return 0;
+}
+
+/** `wim board slots <device> <n>`: how many sessions the person means a device to run; 0 forgets it. */
+async function setSlots(d: BoardDeps, name: string, count: string): Promise<number> {
+  d.person(`wim board slots ${name} ${count}`);
+  const n = /^\d{1,3}$/.test(count) ? Number(count) : -1;
+  if (n < 0 || n > SLOTS_MAX) throw new SetupError(`slots takes a whole number from 0 to ${SLOTS_MAX}`);
+  const { files } = await d.mesh();
+  const device = (await d.devices(files)).find((x) => x.name === name);
+  if (device === undefined) throw new SetupError(`no device named ${name} in this mesh (wim devices list)`);
+  await change(d, (s) => {
+    const { [device.id]: _was, ...rest } = s.slots;
+    return { ...s, slots: n === 0 ? rest : { ...rest, [device.id]: n } };
+  });
+  d.out(n === 0 ? `The heading of ${name} counts its running sessions again.` : `The heading of ${name} counts of ${n}. It limits nothing, and only this device knows it.`);
+  return 0;
+}
+
 /** `wim board on` and `off`: whether new sessions offer their agent the `board` tool. */
 async function setLines(d: BoardDeps, action: "on" | "off", language: string | true | undefined): Promise<number> {
   d.person(`wim board ${action}`);
   if (language !== undefined && !isLanguage(language)) throw new SetupError("--language takes a language's name, such as German: letters and spaces, at most 40");
-  await d.usable();
-  await writeJson(join(d.root, BOARD_FILE), { v: 1, lines: action === "on", ...(language === undefined ? {} : { language }) }, d.fsEnv);
+  await change(d, ({ language: _language, ...s }) => ({ ...s, lines: action === "on", ...(language === undefined ? {} : { language }) }));
   if (action === "off") {
     d.out("Agents are no longer asked to write a line about their work. Sessions that run now keep the tool until they are started again. The states show either way.");
     return 0;
   }
   d.out(`Agents of new sessions are asked to write one short line about their work${language === undefined ? "" : `, in ${language}`}. Sessions that run now are not: start them again.`);
-  d.out("The line stays on this computer. One that looks like it holds a password or key is refused, but a filter cannot recognise every private detail, such as a customer's name.");
+  d.out("The line stays on this computer unless you share it (wim board share on). One that looks like it holds a password or key is refused, but a filter cannot recognise every private detail, such as a customer's name.");
   return 0;
 }
