@@ -198,7 +198,7 @@ export function dialogue(d: DialogueOptions): Conversation {
         }
         // This receipt belongs to the selected incident, fixed for the rest of this call.
         if (!pendingAck) {
-          if (!user.take({ action: "ack", incident: id })) return say(denied);
+          if (!user.allows({ action: "ack", incident: id })) return say(denied);
           pendingAck = tools.ack(user, id);
         }
         const saved = await bounded(() => pendingAck!, 3500);
@@ -212,7 +212,7 @@ export function dialogue(d: DialogueOptions): Conversation {
       const matches = peers.filter((p) => p.name === target);
       if (matches.length !== 1) return say(choices);
       const peer = matches[0]!;
-      if (!user.take({ action: "investigate", incident: id, peer: peer.id })) return say(denied);
+      if (!user.allows({ action: "investigate", incident: id, peer: peer.id })) return say(denied);
       say(reports[tools.investigate(user, id, peer)]);
     } catch {
       if (!signal.aborted) say(fallback, true);

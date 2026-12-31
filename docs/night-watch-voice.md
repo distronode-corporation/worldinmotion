@@ -101,3 +101,24 @@ Use a conservative combined cents-per-minute estimate and provider-side limits. 
 estimate excludes number rental, taxes, rejected inbound traffic, regular paging and
 any separately billed model usage. It is not a carrier billing limit. Keep the judge
 number, storage and spending account separate from operational alerts.
+
+## A check that can outlive the call
+
+The board binds a single trusted workspace, region, environment and person to a
+restricted mesh adapter. Instantiate it once on startup, not for every call. A worker
+receives only an opaque incident ID, a fresh receipt and one of three read-only questions.
+The adapter must check the signing device and match the reply to the task. A queued
+or routed message cannot be spoken as an observation. Unknown fields, wrong receipts
+and withdrawn peers are discarded. Observations expire after five minutes. Conflicting
+fresh responses are reported as disagreement. A release observation does not establish
+cause. Offline checks can be reassigned with another verified grant.
+
+Each authorized investigation persists a receipt, owner, state and timestamps in a
+private local database. A verified return call reads the current alert state, compares
+the result with the last checkpoint and reports changes. A restart marks unfinished
+work offline. A caller must verify again before hearing anything. Access changes take
+effect on the next read. Job and checkpoint rows expire after 24 hours at startup or
+next access. Run `Board.purge()` periodically in long-running hosts. Use `forget()`
+for immediate deletion of one person's rows. Other callers cannot see them. The
+independent cost ledger retains its replay guard through resets. Use encrypted local
+storage and exclude the demo directory from backups.
