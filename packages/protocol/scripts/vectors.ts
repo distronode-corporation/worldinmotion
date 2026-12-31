@@ -721,7 +721,7 @@ function cardVectors() {
   const writer = { session: "writer", sid: "01K700000000000000000005F1" };
   const atBob = { deviceId: id(bob), keys: bob, address: "reviewer@bob", sid: "01K700000000000000000005F2", prekey: (p: string) => (p === pks.bob.prekey.id ? pks.bob.secret : undefined) };
   return withRandomSource(stream("wim vectors card"), () => {
-    const seal = (msgId: string, at: number, card: object) =>
+    const seal = (msgId: string, at: number, card: object, recipients = [id(alice), id(bob)]) =>
       sealMessage({
         roster,
         sender: { deviceId: id(alice), keys: alice },
@@ -732,7 +732,7 @@ function cardVectors() {
         id: msgId,
         kind: "card",
         card: card as Card,
-        recipients: [id(alice), id(bob)],
+        recipients,
         prekeys: { [id(alice)]: pks.alice.prekey, [id(bob)]: pks.bob.prekey },
         prekey: pks.alice.prekey,
       });
@@ -747,6 +747,12 @@ function cardVectors() {
     const every = entry("01K700000000000000000006S1", T + 40, full);
     const unknown = entry("01K700000000000000000006S2", T + 80, { cwd: "billing", client: { name: "cli", version: "9.0.0", channel: "beta" }, later: { list: [1, null] } });
     const longest = entry("01K700000000000000000006S3", T + 120, { client: { name: "\u{1f600}".repeat(32), version: "\u{1f600}".repeat(64) } });
+    const doing = { state: "needs_you", why: "permission", since: T + 100_000, seen: T + 100_000, doing: "command", said: T + 90_000, needs_you: true };
+    const working = entry("01K700000000000000000006S4", T + 160, { title: "Fixing the refund test", work: doing });
+    const later = entry("01K700000000000000000006S5", T + 200, { work: { state: "dreaming", why: "tired", since: T, mood: 1 } });
+    const own = seal("01K700000000000000000006S6", T + 240, { title: "For this device only" }, [id(alice)]);
+    const shut = openMessage(own, { roster, me: atBob, now: T + 260, history: true });
+    check(!shut.ok && shut.reason === "no_box", "a card without a box for bob");
     const one = { ...base, id: every.frame.id, at: T + 40 };
     const invalid = [
       { why: "a card with text", plaintext: { ...one, card: full, text: "hello" } },
@@ -760,17 +766,26 @@ function cardVectors() {
       { why: "a client without a version", plaintext: { ...one, card: { client: { name: "cli" } } } },
       { why: "a client name over 32 characters", plaintext: { ...one, card: { client: { name: "x".repeat(33), version: "1" } } } },
       { why: "a client name of 33 characters outside the Basic Multilingual Plane", plaintext: { ...one, card: { client: { name: "\u{1f600}".repeat(33), version: "1" } } } },
+      { why: "a work without a state", plaintext: { ...one, card: { work: { since: T } } } },
+      { why: "a work without since", plaintext: { ...one, card: { work: { state: "idle" } } } },
+      { why: "a state that is no word", plaintext: { ...one, card: { work: { state: "npm test", since: T } } } },
+      { why: "a word over 24 characters", plaintext: { ...one, card: { work: { state: "idle", why: "x".repeat(25), since: T } } } },
+      { why: "a seen that is no time", plaintext: { ...one, card: { work: { state: "idle", since: T, seen: -1 } } } },
+      { why: "needs_you that is false", plaintext: { ...one, card: { work: { state: "idle", since: T, needs_you: false } } } },
       { why: "an empty client version", plaintext: { ...one, card: { client: { name: "cli", version: "" } } } },
       { why: "a client version over 64 characters", plaintext: { ...one, card: { client: { name: "cli", version: "x".repeat(65) } } } },
     ];
     for (const v of invalid) check(!plaintextSchema.safeParse(v.plaintext).success, `card invalid ${v.why}`);
     return {
       description:
-        "Peer cards (SPEC section 17), with the roster and prekeys of prekey.json. writer@alice's cards, each sealed to both devices' prekeys and opened by bob as history: `every_field` holds each field, and `unknown_fields` holds fields this version does not define, in the card and in its `client`. `longest_client` holds a name and a version of the most code points allowed, each two UTF-16 code units. `plaintext` is what the box holds, whose canonical bytes a reader checks whole; `read` is the card a reader takes from it, without what it does not know. Each `invalid_plaintexts` entry MUST be refused (reason `plaintext_malformed` when it arrives sealed). `older_card_fields` are the fields a client up to 2.3 knows: its schema refuses a card with any other, so it MUST refuse all three, and lists the session without labels.",
+        "Peer cards (SPEC section 17), with the roster and prekeys of prekey.json. writer@alice's cards, each sealed to both devices' prekeys and opened by bob as history: `every_field` holds each field, and `unknown_fields` holds fields this version does not define, in the card and in its `client`. `longest_client` holds a name and a version of the most code points allowed, each two UTF-16 code units. `work` holds the agent's line in `title` and what it does, and `unknown_words` a state and a reason no version defines, which are read as words. `own_device_only` has no box for bob, who fails with its `reason` and still takes its `pk`. `plaintext` is what the box holds, whose canonical bytes a reader checks whole; `read` is the card a reader takes from it, without what it does not know. Each `invalid_plaintexts` entry MUST be refused (reason `plaintext_malformed` when it arrives sealed). `older_card_fields` are the fields a client up to 2.3 knows: its schema refuses a card with any other, so it MUST refuse each that opens, and lists the session without labels.",
       roster,
       every_field: every,
       unknown_fields: unknown,
       longest_client: longest,
+      work: working,
+      unknown_words: later,
+      own_device_only: { receiver: { device: "bob", address: atBob.address, sid: atBob.sid }, now: T + 260, frame: own, reason: "no_box" },
       invalid_plaintexts: invalid,
       older_card_fields: OLDER_CARD_FIELDS,
     };

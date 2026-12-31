@@ -91,6 +91,7 @@ export { createRecoveryIdentity, createRecoveryKeys, parseRecoveryCode, recovery
 export {
   cardSchema,
   clientInfoSchema,
+  workInfoSchema,
   openMessage,
   openMessageWith,
   PAUSE_MAX_MS,
@@ -105,6 +106,7 @@ export {
   type SealOptions,
   type Card,
   type ClientInfo,
+  type WorkInfo,
   type MessageKind,
   type PauseInfo,
   type Plaintext,
