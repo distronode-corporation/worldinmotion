@@ -155,6 +155,13 @@ describe("admitting a device", () => {
     expect(messages()).toEqual(["worldinmotion: admitted newbox. It is not trusted, because it also asked with an invite that was not for one of your own devices. Its messages are held for your approval; Trust on it in the Mesh view if it is your own."]);
   });
 
+  it("says so when another device waits under the same name, not that the invite was the reason", async () => {
+    const { d } = deps(mesh(), async () => ({ device: "newbox", trusted: false, namesake: true }));
+    fake.state.inputAnswers.push("ABCDE-FGHJK");
+    await actions.admitRequest(d, { ...request, own: true });
+    expect(messages()).toEqual(["worldinmotion: admitted newbox. It is not trusted, because another device waits to join under the same name. Its messages are held for your approval; Trust on it in the Mesh view if it is your own."]);
+  });
+
   it("offers a request on someone else's invite, and admits it only when the person asks", async () => {
     const { d, calls } = deps();
     await actions.joinRequested(d, request);

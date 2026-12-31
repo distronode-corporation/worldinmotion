@@ -192,6 +192,8 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
         const received = session.recheckJoins();
         await received;
         const rows = await pending.list(current, invites, now());
+        // So does one it could not save, unless its invite is used by now.
+        for (const row of session.unsavedJoins.values()) if ((await invites.get(row.invite))?.used === false) rows.push(row);
         if (received !== session.joinsKept()) continue;
         // Nothing is awaited between this look at the clock and the new roster.
         const at = now();

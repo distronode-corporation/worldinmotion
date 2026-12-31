@@ -125,10 +125,10 @@ describe("adding a device through wim events", () => {
       await until(() => sas !== "");
       return { sas, done };
     };
-    const one = await twin(((await e.request("invite"))["result"] as { code: string }).code);
+    const one = await twin(((await e.request("invite", { own: true }))["result"] as { code: string }).code);
     const two = await twin(((await e.request("invite"))["result"] as { code: string }).code);
     await until(() => e.of("join").filter((j) => j["op"] === "add").length === 2);
-    expect(await e.request("admit", { device: "twin", code: one.sas })).toMatchObject({ ok: true });
+    expect(await e.request("admit", { device: "twin", code: one.sas })).toMatchObject({ ok: true, result: { device: "twin", trusted: false, namesake: true } });
     await one.done;
     expect(await e.request("admit", { device: "twin", code: two.sas })).toMatchObject({ ok: false, error: { code: "refused", message: "could not admit twin: the name twin is taken" } });
     // The requests' folder becomes a file: each poll's join pass fails, and the next one still runs.

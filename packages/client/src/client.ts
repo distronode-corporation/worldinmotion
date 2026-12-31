@@ -91,7 +91,7 @@ import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles,
 import { checkIn, endHeard, openPoll, pollFile, pollNow, type CheckIn, type PollFile } from "./standby.ts";
 import { NeedsSigner } from "./keyring.ts";
 import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
-import { Invites, PendingJoins, screenJoin } from "./joins.ts";
+import { Invites, ownInvite, PendingJoins, screenJoin, type PendingRow } from "./joins.ts";
 import { SignerError } from "./signer.ts";
 import { keptInBox, mayStartTurn, Spool, type SpoolItem } from "./spool.ts";
 import { Watches, type Armed } from "./watches.ts";
@@ -690,6 +690,8 @@ export class MeshSession extends EventEmitter {
   private joins: Promise<void> = Promise.resolve();
   /** Those refused at once that wait for a second look (takeJoin). */
   private readonly refusedJoins = new Set<JoinBody>();
+  /** Those that passed but could not be saved, by invite and device: an admission counts them as if they were (decideJoin). */
+  readonly unsavedJoins = new Map<string, PendingRow & { body: JoinBody }>();
   /** The person's notifications about them. */
   private announcing: Promise<void> = Promise.resolve();
   /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
@@ -1684,7 +1686,7 @@ export class MeshSession extends EventEmitter {
     this.joins = this.joins.then(async () => {
       for (const body of [...this.refusedJoins]) {
         const kept = await this.keepJoin(body).catch((e: unknown) => this.log(`wim: join request not kept: ${(e as Error).message}`));
-        if (kept === true) this.refusedJoins.delete(body);
+        if (kept !== false) this.refusedJoins.delete(body);
       }
     });
     return this.joins;
@@ -1699,10 +1701,19 @@ export class MeshSession extends EventEmitter {
     // Chained rather than awaited, so each decision sits in a plain function (see publishCard).
     return screenJoin(new Invites(this.o.mesh, this.o.env, this.now), this.roster, body, this.now()).then((screened) => {
       if (screened.outcome !== "ok") return false;
-      return new PendingJoins(this.o.mesh, this.o.env).save(body, screened.record.exp, this.now()).then((fresh) => {
-        this.announceJoin(fresh, screened.device.name);
-        return true;
-      });
+      const { record, device } = screened;
+      const key = `${record.id}.${device.id}`;
+      return new PendingJoins(this.o.mesh, this.o.env).save(body, record.exp, this.now()).then(
+        (fresh) => {
+          this.unsavedJoins.delete(key);
+          this.announceJoin(fresh, device.name);
+          return true;
+        },
+        (e: unknown) => {
+          this.unsavedJoins.set(key, { name: device.name, id: device.id, invite: record.id, at: this.now(), exp: record.exp, own: ownInvite(record), body });
+          throw e;
+        },
+      );
     });
   }
 

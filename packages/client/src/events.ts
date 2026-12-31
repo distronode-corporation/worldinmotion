@@ -887,7 +887,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         await joinsPass();
         devices = diff("device", await deviceRows(), (r) => r["id"] as string, devices, deviceGone);
         // `trusted`: an own-device invite set `deliver` for it (the UI says how to undo that).
-        return { device: i.device, trusted: decision.trusted === true };
+        // `namesake`: why an own-device invite did not, when it is not one of the invites.
+        return { device: i.device, trusted: decision.trusted === true, ...(decision.namesake === true ? { namesake: true } : {}) };
       }
     }
   }

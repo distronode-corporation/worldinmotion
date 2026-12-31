@@ -414,7 +414,7 @@ describe("invites and joining", () => {
     expect((await pending.list(admin.roster, invites, Date.now())).map((p) => p.id)).toEqual(another ? [first.device.id] : []);
   });
 
-  it("keeps a refused request for the next look when it could not be saved at this one", async () => {
+  it("looks no more at a refused request that passed but could not be saved: it counts as it is", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);
     const logs: string[] = [];
@@ -426,13 +426,63 @@ describe("invites and joining", () => {
     try {
       await admin.recheckJoins();
       expect(logs).toContain("wim: join request not kept: disk full");
-      expect(refused.size).toBe(1);
-      await admin.recheckJoins();
       expect(refused.size).toBe(0);
+      expect([...admin.unsavedJoins.values()]).toMatchObject([{ id: body.device.id, invite: inv.inviteId, own: false }]);
+      await admin.recheckJoins();
+      expect(save).toHaveBeenCalledTimes(1);
     } finally {
       save.mockRestore();
     }
-    expect((await new PendingJoins(admin.mesh, FS).list(admin.roster, new Invites(admin.mesh, FS, Date.now), Date.now())).map((p) => p.id)).toEqual([body.device.id]);
+  });
+
+  it("counts a request that could not be saved: the device gets no own-device trust, and its invite is used", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const logs: string[] = [];
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter", log: (l) => logs.push(l) });
+    const joiner = await newDevice("newbox");
+    const [ordinary, used, mine] = [await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now }), await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now }), await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now })];
+    const ask = async (code: string): Promise<JoinBody> => {
+      const came = new Promise<JoinBody>((resolve) => admin.once("join", resolve));
+      void joinMesh({ home: joiner.home, device: joiner.device, code, dialer: relay.dialer, now: Date.now, showSas: () => undefined }).catch(() => undefined);
+      const body = await came;
+      await admin.joinsKept();
+      return body;
+    };
+    const save = vi.spyOn(PendingJoins.prototype, "save").mockRejectedValueOnce(new Error("disk full")).mockRejectedValueOnce(new Error("disk full"));
+    await ask(ordinary.code);
+    await ask(used.code);
+    save.mockRestore();
+    expect(logs.filter((l) => l === "wim: join request not kept: disk full")).toHaveLength(2);
+    const invites = new Invites(admin.mesh, FS, Date.now);
+    await invites.markUsed(used.inviteId);
+    expect(admin.unsavedJoins.size).toBe(2);
+    expect(await decideJoin(admin, await ask(mine.code), async () => true, Date.now)).toEqual({ outcome: "admitted", name: "newbox", withheld: true });
+    expect((await admin.mesh.loadConfig()).policy[joiner.device.id]).toBeUndefined();
+    expect((await invites.get(ordinary.inviteId))!.used).toBe(true);
+  });
+
+  it("does not count a request as unsaved once it was saved after all, or whose invite was used", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const admin = await session(devices[0]!, mesh, relay, { name: "inviter" });
+    const inner = admin as unknown as { keepJoin: (b: JoinBody) => Promise<boolean> };
+    const keys = generateDeviceKeys();
+    const body = (code: string, name = "newbox", k = keys): JoinBody => {
+      const { t: _t, ...b } = createJoin(parseInvite(code), name, k, b64u.encode(new Uint8Array(32).fill(4)));
+      return b;
+    };
+    const [a, b, mine] = [await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now }), await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now }), await issueInvite(admin, { ttlMs: 60_000, auto: false, own: true, now: Date.now })];
+    const save = vi.spyOn(PendingJoins.prototype, "save").mockRejectedValueOnce(new Error("disk full")).mockRejectedValueOnce(new Error("disk full"));
+    await expect(inner.keepJoin(body(a.code))).rejects.toThrow("disk full");
+    // Another device of that name, on an invite that is used by now.
+    await expect(inner.keepJoin(body(b.code, "newbox", generateDeviceKeys()))).rejects.toThrow("disk full");
+    save.mockRestore();
+    await new Invites(admin.mesh, FS, Date.now).markUsed(b.inviteId);
+    expect(admin.unsavedJoins.size).toBe(2);
+    expect(await inner.keepJoin(body(a.code))).toBe(true);
+    expect(admin.unsavedJoins.size).toBe(1);
+    expect(await decideJoin(admin, body(mine.code), async () => true, Date.now)).toEqual({ outcome: "admitted", name: "newbox", trusted: true });
   });
 
   it("does not wait for the notification of a request to admit it, and a stop does", async () => {

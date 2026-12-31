@@ -110662,6 +110662,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   joins = Promise.resolve();
   /** Those refused at once that wait for a second look (takeJoin). */
   refusedJoins = /* @__PURE__ */ new Set();
+  /** Those that passed but could not be saved, by invite and device: an admission counts them as if they were (decideJoin). */
+  unsavedJoins = /* @__PURE__ */ new Map();
   /** The person's notifications about them. */
   announcing = Promise.resolve();
   /** The connection on which a delivered frame waits (for the signer, say); nothing more is acked on it. */
@@ -111530,7 +111532,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     this.joins = this.joins.then(async () => {
       for (const body2 of [...this.refusedJoins]) {
         const kept = await this.keepJoin(body2).catch((e6) => this.log(`wim: join request not kept: ${e6.message}`));
-        if (kept === true) this.refusedJoins.delete(body2);
+        if (kept !== false) this.refusedJoins.delete(body2);
       }
     });
     return this.joins;
@@ -111543,10 +111545,19 @@ var MeshSession = class _MeshSession extends EventEmitter {
   keepJoin(body2) {
     return screenJoin(new Invites(this.o.mesh, this.o.env, this.now), this.roster, body2, this.now()).then((screened) => {
       if (screened.outcome !== "ok") return false;
-      return new PendingJoins(this.o.mesh, this.o.env).save(body2, screened.record.exp, this.now()).then((fresh) => {
-        this.announceJoin(fresh, screened.device.name);
-        return true;
-      });
+      const { record: record2, device } = screened;
+      const key3 = `${record2.id}.${device.id}`;
+      return new PendingJoins(this.o.mesh, this.o.env).save(body2, record2.exp, this.now()).then(
+        (fresh) => {
+          this.unsavedJoins.delete(key3);
+          this.announceJoin(fresh, device.name);
+          return true;
+        },
+        (e6) => {
+          this.unsavedJoins.set(key3, { name: device.name, id: device.id, invite: record2.id, at: this.now(), exp: record2.exp, own: ownInvite(record2), body: body2 });
+          throw e6;
+        }
+      );
     });
   }
   /** Tells the person about a join request kept for the first time; one kept before is not news. Its command can take a while: only `stop` waits for it. */
@@ -144429,6 +144440,7 @@ async function decideJoin(session, body2, confirm, now) {
         const received = session.recheckJoins();
         await received;
         const rows = await pending2.list(current, invites, now());
+        for (const row2 of session.unsavedJoins.values()) if ((await invites.get(row2.invite))?.used === false) rows.push(row2);
         if (received !== session.joinsKept()) continue;
         const at = now();
         if (record2.exp <= at) throw stop(EXPIRED);
@@ -146178,7 +146190,7 @@ async function runEvents(d6) {
         if (decision.outcome !== "admitted") throw new RequestError("refused", `could not admit ${sanitizeForDisplay(i6.device)}: ${decision.reason}`);
         await joinsPass();
         devices2 = diff("device", await deviceRows2(), (r6) => r6["id"], devices2, deviceGone);
-        return { device: i6.device, trusted: decision.trusted === true };
+        return { device: i6.device, trusted: decision.trusted === true, ...decision.namesake === true ? { namesake: true } : {} };
       }
     }
   }
