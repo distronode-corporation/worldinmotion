@@ -5,6 +5,7 @@
 // The board of this computer's sessions (docs/board.md): the files, `wim board`, the `board` tool,
 // `wim hook`, `wim run` and `wim events`.
 
+import { getEventListeners } from "node:events";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -13,13 +14,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { acpAgent } from "../src/agentsetup.ts";
 import type { Ancestor } from "../src/ancestry.ts";
 import { BOARD_FILE, boardLines, isLanguage, localBoard, localWork, needText, OFFLINE_SHOWN_MS, readBoardSettings, WATCH_MS } from "../src/board.ts";
-import { runEvents } from "../src/events.ts";
+import { LOOK_AWAY_MS, runEvents } from "../src/events.ts";
 import { ForgottenList } from "../src/forgotten.ts";
 import { hookAnswer, POINTER_FILE } from "../src/hook.ts";
 import { boardTool, HOSTED_TOOLS, PUBLIC_TOOLS, WimMcp, type McpOptions } from "../src/mcp.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { runHosted } from "../src/run.ts";
-import { SessionFiles, SessionKeys } from "../src/session.ts";
+import { listSessions, SessionFiles, SessionKeys } from "../src/session.ts";
 import { readSaid, readWork, say, sessionOpened, turnBegan, turnGoesOn, turnOver, WORK_FILE, type Work } from "../src/work.ts";
 import { Clock, FakeAgent, type Step } from "./acp-fake.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice } from "./helpers.ts";
@@ -31,6 +32,7 @@ afterEach(async () => {
 
 const MIN = 60_000;
 const NOW = Date.now();
+const SET = { lines: false };
 
 /** A state directory with a device and one mesh, whose sessions the tests write by hand. */
 async function place(): Promise<{ device: TestDevice; mesh: MeshFiles; relay: RelayHarness }> {
@@ -76,7 +78,7 @@ describe("the rows of this computer", () => {
     expect(rows[0]).toEqual({ address: "api-2@desktop", sid: asks.sid, kind: "claude-code", work: { state: "needs_you", why: "permission", doing: "command", since: NOW - 6 * MIN, seen: NOW, needs_person: true } });
     expect(rows[1]).toMatchObject({ folder: work.split(/[\\/]/).at(-1), branch: "fix" });
     expect(hidden).toBe(0);
-    expect([...(await localWork(mesh, "desktop", FS, NOW)).keys()]).toHaveLength(3);
+    expect([...(await localWork(mesh, await listSessions(mesh), "desktop", FS, NOW)).keys()]).toHaveLength(3);
     // The home directory's name says who the person is: not shown.
     expect((await localBoard(mesh, "desktop", FS, NOW, work)).rows[1]).not.toHaveProperty("folder");
   });
@@ -106,7 +108,7 @@ describe("the rows of this computer", () => {
     const idle = { state: "idle" as const };
     const of = async (tasks: unknown) => {
       const files = await put(mesh, { work: idle, tasks });
-      const w = (await localWork(mesh, "desktop", FS, NOW)).get(files.sid)!;
+      const w = (await localWork(mesh, await listSessions(mesh), "desktop", FS, NOW)).get(files.sid)!;
       return [w.state, w.waits_for];
     };
     expect(await of({ a: { at: NOW - MIN, to: "b@x" }, b: { at: NOW - 2 * MIN, to: "a@x" } })).toEqual(["waiting", "a@x"]);
@@ -128,7 +130,7 @@ describe("the rows of this computer", () => {
       "SESSIONS  2 need you",
       "! api@desktop    Waiting for you, 6 min  asks to run a command",
       "! tests@desktop  Stopped, 9 min          usage limit reached",
-      "  web@desktop    Working                 Fixing the login test (3 min ago)",
+      "  web@desktop    Working                 Agent says \"Fixing the login test\" (3 min ago)",
       "  docs@desktop   Idle, 25 min",
       "(2 offline for over a day not shown)",
       "",
@@ -137,6 +139,14 @@ describe("the rows of this computer", () => {
     ]);
     expect(boardLines([], 0, NOW, { lines: true })).toEqual(["SESSIONS", "  No agent session on this computer.", "", "This computer only.", "Agents are asked to write a line about their work: wim board off stops that."]);
     expect(needText(1)).toBe("1 needs you");
+    // In a terminal of 80 columns the quoted part gives way, never the words around it or the age.
+    const long = [{ ...rows[2], work: { ...rows[2].work, said: { text: `see "x" ${"漢字".repeat(20)}`, at: NOW - 3 * MIN } } }];
+    const [, narrow] = boardLines(long as never, 0, NOW, SET, 80);
+    expect(narrow).toMatch(/^ {2}web@desktop {2}Working {2}Agent says "see \\"x\\" 漢字.*…" \(3 min ago\)$/);
+    expect([...narrow!].reduce((n, c) => n + (/[漢字]/.test(c) ? 2 : 1), 0)).toBeLessThanOrEqual(80);
+    expect(boardLines(long as never, 0, NOW, SET)[1]).toContain("漢字".repeat(20));
+    // However narrow, something of it stays.
+    expect(boardLines(long as never, 0, NOW, SET, 20)[1]).toMatch(/Agent says "see .*…" \(3 min ago\)$/);
   });
 });
 
@@ -176,12 +186,24 @@ describe("wim board", () => {
     }
   });
 
-  it("--watch stops while it waits for its next look", async () => {
+  it("--watch leaves no listener behind for a look that is over", async () => {
     const { device, relay } = await place();
     const stop = new AbortController();
-    const t = term(device.root, relay, { signal: stop.signal, out: (l) => { t.out.push(l); stop.abort(); } });
+    const counts: number[] = [];
+    const t = term(device.root, relay, { signal: stop.signal, delay: async () => { counts.push(getEventListeners(stop.signal, "abort").length); if (counts.length === 6) stop.abort(); } });
     expect(await run(t, "board", "--watch")).toBe(0);
-    expect(t.out).toHaveLength(1);
+    expect(new Set(counts).size).toBe(1);
+  });
+
+  it("--watch stops while it waits for its next look", async () => {
+    const { device, relay } = await place();
+    // Stopped before the wait begins, and while it runs; stdout is a pipe here, which has no width.
+    for (const when of [(f: () => void) => f(), (f: () => void) => void setImmediate(() => setImmediate(f))]) {
+      const stop = new AbortController();
+      const t = term(device.root, relay, { isTTY: false, signal: stop.signal, out: (l) => { t.out.push(l); when(() => stop.abort()); } });
+      expect(await run(t, "board", "--watch")).toBe(0);
+      expect(t.out).toHaveLength(1);
+    }
   });
 
   it("on and off are the person's: refused in an agent's shell and without a terminal", async () => {
@@ -326,7 +348,7 @@ describe("a task and its result", () => {
     const state = async () => {
       // This process runs the session itself; the board is read by another.
       await fs.writeFile(a.files.liveLock, String(LIVE_PID));
-      const w = (await localWork(a.mesh, "one", FS, Date.now())).get(a.sid)!;
+      const w = (await localWork(a.mesh, [a.sid], "one", FS, Date.now())).get(a.sid)!;
       return [w.state, w.waits_for];
     };
     expect(await state()).toEqual(["idle", undefined]);
@@ -336,6 +358,79 @@ describe("a task and its result", () => {
     await b.reply((await b.spool.unread())[0]!.id, "done", "looked");
     expect((await asked).result?.status).toBe("done");
     expect(await state()).toEqual(["idle", undefined]);
+  });
+});
+
+describe("the record of sent tasks", () => {
+  async function pair() {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const a = await openSession(devices[0]!, mesh, relay, { name: "a" });
+    const b = await openSession(devices[1]!, mesh, relay, { name: "b" });
+    cleanup.push(() => a.stop(), () => b.stop());
+    const record = async () => JSON.parse(await fs.readFile(a.files.sentTasksPath, "utf8").catch(() => "{}")) as Record<string, { to: string; answered?: number }>;
+    return { relay, a, b, record };
+  }
+  type Inner = { taskSent(id: string, taken: string[]): Promise<void>; recordSentTask(id: string, to: string[]): Promise<void>; taskAnswered(id: string): Promise<void>; solicited(id: string, device: string, session: string): Promise<boolean>; sentTasks(): Promise<unknown> };
+
+  it("loses no task when one is sent while another's result comes, in either order", async () => {
+    for (const resultFirst of [true, false]) {
+      const { a, b, record } = await pair();
+      const inner = a as unknown as Inner;
+      await inner.recordSentTask("A", ["b@two"]);
+      // Both have read the file before either writes, unless one waits for the other.
+      const read = inner.sentTasks.bind(a);
+      let reads = 0;
+      let both!: () => void;
+      const met = new Promise<void>((resolve) => (both = resolve));
+      inner.sentTasks = async () => {
+        const tasks = await read();
+        if (++reads === 2) both();
+        await Promise.race([met, new Promise((resolve) => setImmediate(() => setImmediate(resolve)))]);
+        return tasks;
+      };
+      const steps = [() => inner.taskAnswered("A"), () => inner.recordSentTask("B", ["b@two"])];
+      await Promise.all((resultFirst ? steps : steps.reverse()).map((f) => f()));
+      inner.sentTasks = read;
+      expect(await record()).toMatchObject({ A: { answered: expect.any(Number) }, B: { to: "b@two" } });
+      expect(await inner.solicited("B", b.device.id, "b")).toBe(true);
+    }
+  });
+
+  it("notes a first answer only, of a task it knows, and delivers a result it cannot note", async () => {
+    const { a, b, record } = await pair();
+    const inner = a as unknown as Inner;
+    await inner.taskAnswered("unknown");
+    await inner.taskSent("unknown", []);
+    expect(await record()).toEqual({});
+    await inner.recordSentTask("A", ["b@two"]);
+    await inner.taskAnswered("A");
+    const first = (await record())["A"]!.answered;
+    await inner.taskAnswered("A");
+    expect((await record())["A"]!.answered).toBe(first);
+    inner.taskAnswered = () => Promise.reject(new Error("disk full"));
+    const asked = a.ask("b@two", "please look", 5000);
+    await until(async () => (await b.spool.unread()).length === 1, 5000, "the task");
+    await b.reply((await b.spool.unread())[0]!.id, "done", "looked");
+    expect((await asked).result?.status).toBe("done");
+  });
+
+  it("keeps no task that the relay refused or no session took, and names one that did", async () => {
+    const { relay, a, record } = await pair();
+    await a.send("nobody@two", "do it", { kind: "task" }).catch(() => undefined);
+    expect(await record()).toEqual({});
+    await a.send(["nobody@two", "b@two"], "do it", { kind: "task" });
+    expect(Object.values(await record())).toMatchObject([{ to: "b@two" }]);
+    relay.toClient = (text) => (text.startsWith('{"t":"sent"') ? JSON.stringify({ t: "error", code: "limited", message: "slow down", ref: (JSON.parse(text) as { id: string }).id }) : text);
+    await expect(a.send("b@two", "again", { kind: "task" })).rejects.toThrow(/refused/);
+    expect(Object.values(await record())).toHaveLength(1);
+    // A connection lost before the answer says nothing about the task: it stays.
+    relay.toClient = (text) => (text.startsWith('{"t":"sent"') ? undefined : text);
+    const lost = a.send("b@two", "once more", { kind: "task" }).catch(() => undefined);
+    await until(async () => Object.keys(await record()).length === 2, 5000, "it is recorded");
+    a.link!.close();
+    await lost;
+    expect(Object.keys(await record())).toHaveLength(2);
   });
 });
 
@@ -459,6 +554,55 @@ describe("wim run, for the board", () => {
 });
 
 describe("wim events, for the board", () => {
+  it("reads the current sessions' files only, and those less often while nobody looks", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const viewer = await openSession(devices[0]!, mesh, relay, { name: "vscode" });
+    const live = [await openSession(devices[0]!, mesh, relay, { name: "web" }), await openSession(devices[0]!, mesh, relay, { name: "api" })];
+    cleanup.push(() => viewer.stop(), ...live.map((s) => () => s.stop()));
+    for (const s of live) await fs.writeFile(join(s.files.dir, WORK_FILE), JSON.stringify({ v: 1, state: "idle", since: NOW, seen: NOW }));
+    for (let i = 0; i < 40; i++) await put(viewer.mesh, { name: `old${i}`, work: {}, live: false, ...(i % 2 === 0 ? { ended: true as const } : {}) });
+    const read = vi.spyOn(fs, "readFile");
+    const works = () => read.mock.calls.map(([p]) => String(p)).filter((p) => p.endsWith(WORK_FILE));
+    let clock = Date.now();
+    let polls = 0;
+    const count = viewer.knownPeers.bind(viewer);
+    viewer.knownPeers = () => (polls++, count());
+    const input = new PassThrough();
+    const stop = new AbortController();
+    const lines: Array<{ type: string; id?: string; ok?: boolean }> = [];
+    const running = runEvents({ session: viewer, mesh: viewer.mesh, env: FS, device: devices[0]!.device, version: "test", write: (l) => void lines.push(JSON.parse(l) as never), input, signal: stop.signal, now: () => clock, pollMs: 5, leasePollMs: 1000, fetch: (async () => Promise.reject(new Error("none"))) as typeof fetch });
+    cleanup.push(async () => {
+      stop.abort();
+      await running;
+    });
+    const passes = async (n: number): Promise<void> => {
+      const from = polls;
+      await until(() => polls >= from + n, 5000, `${n} polls`);
+    };
+    await until(() => lines.some((l) => l.type === "snapshot"), 5000, "a snapshot");
+    clock += LOOK_AWAY_MS;
+    await until(() => works().length >= 2, 5000, "both read");
+    await passes(10);
+    // Each pass reads two files, never one of the forty; and with the clock still, there is no second pass.
+    expect(new Set(works())).toEqual(new Set(live.map((s) => join(s.files.dir, WORK_FILE))));
+    const away = works().length;
+    await passes(20);
+    expect(works().length).toBe(away);
+    const look = async (id: string, looking: boolean) => {
+      input.write(`${JSON.stringify({ v: 1, id, op: "board-look", args: { looking } })}\n`);
+      await until(() => lines.some((l) => l.id === id && l.ok === true), 5000, "the answer");
+    };
+    await look("1", true);
+    await until(() => works().length >= away + 6, 5000, "read at every pass");
+    await look("2", false);
+    await passes(5);
+    const after = works().length;
+    await passes(20);
+    expect(works().length).toBe(after);
+    read.mockRestore();
+  });
+
   it("adds work to this computer's agent sessions, tells a change as a peer event, and goes by the relay's offline", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
@@ -471,13 +615,15 @@ describe("wim events, for the board", () => {
     await put({ doing: "edit" });
     await fs.writeFile(agent.files.liveLock, String(LIVE_PID));
     const lines: Array<Record<string, unknown>> = [];
+    const input = new PassThrough();
     const stop = new AbortController();
-    const running = runEvents({ session: viewer, mesh: viewer.mesh, env: FS, device: devices[0]!.device, version: "test", write: (l) => void lines.push(JSON.parse(l) as Record<string, unknown>), input: new PassThrough(), signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40, fetch: (async () => Promise.reject(new Error("none"))) as typeof fetch });
+    const running = runEvents({ session: viewer, mesh: viewer.mesh, env: FS, device: devices[0]!.device, version: "test", write: (l) => void lines.push(JSON.parse(l) as Record<string, unknown>), input, signal: stop.signal, now: Date.now, pollMs: 20, leasePollMs: 40, fetch: (async () => Promise.reject(new Error("none"))) as typeof fetch });
     cleanup.push(async () => {
       stop.abort();
       await running;
     });
     await until(() => lines.some((l) => l["type"] === "snapshot"), 5000, "a snapshot");
+    input.write(`${JSON.stringify({ v: 1, id: "look", op: "board-look", args: { looking: true } })}\n`);
     const rows = lines.find((l) => l["type"] === "snapshot")!["sessions"] as Array<Record<string, unknown>>;
     expect(rows.find((r) => r["address"] === "web@one")!["work"]).toEqual({ state: "working", doing: "edit", since: minute, seen: minute, needs_person: false });
     expect(rows.find((r) => r["address"] === "far@two")).not.toHaveProperty("work");

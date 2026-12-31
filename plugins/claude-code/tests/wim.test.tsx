@@ -3272,8 +3272,7 @@ test("only the person's own prompt counts as theirs", async ($, on) => {
 
 test('a turn of 5 minutes with no new line is reminded once, in a tool result, and only when the person asked for lines', async ($, on) => {
   const clock = mock.clock(on)
-  let board = true
-  const w = world(on, { tools: { _hello: () => json({ spool: SPOOL, sid: 's1', address: 'builder@desk', token: TOKEN, ...(board ? { board: true } : {}) }) } })
+  const w = world(on, { tools: { _hello: () => json({ spool: SPOOL, sid: 's1', address: 'builder@desk', token: TOKEN, board: true }) } })
   const appended = mock.session(on)
   on('tool.call', { tool: 'Read' }, () => ({ result: 'x', context: ['theirs'] }) as never)
   await $.session.start(START)
@@ -3287,16 +3286,10 @@ test('a turn of 5 minutes with no new line is reminded once, in a tool result, a
   const now = (workOf(w)!.turn as number) + 5 * 60_000
   w.files.set(`${SESSION}/said.json`, JSON.stringify({ v: 1, text: 'Reading', at: now - 60_000 }))
   expect(await said()).toEqual(['theirs'])
-  await clock.advance(4 * 60_000)
-  expect(await said()).toEqual(['theirs', expect.stringContaining('board tool with action say')])
-  await clock.advance(5 * 60_000)
-  expect(await said()).toEqual(['theirs'])
-  await $.turn.complete(COMPLETE)
-  // The next turn may be reminded again; a damaged line file is no line.
+  // A damaged line file is no line.
   w.files.set(`${SESSION}/said.json`, '{')
-  await $.turn.start(turn(2))
-  await clock.advance(5 * 60_000)
-  expect(await said()).toHaveLength(2)
+  expect(await said()).toEqual(['theirs', expect.stringContaining('board tool with action say')])
+  expect(await said()).toEqual(['theirs'])
   await $.turn.complete(COMPLETE)
   // It never started a turn and appended no row.
   expect(w.submitted).toEqual([])
@@ -3309,8 +3302,25 @@ test('without wim board on, no turn is reminded', async ($, on) => {
   on('tool.call', { tool: 'Read' }, () => ({ result: 'x' }) as never)
   await $.session.start(START)
   await $.turn.start(turn(1))
-  await clock.advance(6 * 60_000)
+  await clock.advance(5 * 60_000)
   expect(((await $.tool.call({ tool: 'Read', file_path: '/x', tool_use_id: 'toolu_r' } as never)) as { context?: string[] }).context).toBeUndefined()
+})
+
+test('a line counts for 5 minutes, and each long turn has its own one reminder', () => {
+  const t = new WorkTracker()
+  const span = 5 * 60_000
+  expect(t.mayRemind(span)).toBe(false)
+  t.turnStarted(true, 1000)
+  expect(t.mayRemind(1000 + span - 1)).toBe(false)
+  expect(t.mayRemind(1000 + span)).toBe(true)
+  expect(t.remind(1000 + span - 60_000, 1000 + span)).toBeUndefined()
+  // Not used up by the line that was new enough.
+  expect(t.mayRemind(1000 + 2 * span - 60_000)).toBe(true)
+  expect(t.remind(1000 + span - 60_000, 1000 + 2 * span - 60_000)).toContain('board tool with action say')
+  expect(t.mayRemind(1000 + 9 * span)).toBe(false)
+  t.turnStarted(false, 50 * span)
+  expect(t.mayRemind(51 * span)).toBe(true)
+  expect(t.remind(undefined, 51 * span)).toContain('board tool with action say')
 })
 
 test('the tracker goes on from a file it wrote, and from nothing else', () => {

@@ -699,6 +699,8 @@ export class MeshSession extends EventEmitter {
   /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
   private learning: Promise<void> = Promise.resolve();
   /** Sends from seal to wire, one at a time, so frames leave in seq order (SPEC section 6). */
+  /** Changes to the record of sent tasks (changeSentTasks). */
+  private sentTasksChanged: Promise<void> = Promise.resolve();
   private sending: Promise<void> = Promise.resolve();
   /** Spool writes, one at a time, so items are numbered and announced in order. */
   private delivering: Promise<void> = Promise.resolve();
@@ -2301,7 +2303,7 @@ export class MeshSession extends EventEmitter {
       return;
     }
     const unsolicited = p.kind === "result" && !(await this.solicited(p.reply_to, p.from.device, p.from.session));
-    if (p.kind === "result" && !unsolicited) await this.taskAnswered(p.reply_to);
+    if (p.kind === "result" && !unsolicited) await this.taskAnswered(p.reply_to).catch(ignore);
     // Addressed by name, not only through a room or `*`: the one kind of item a `read` receipt is for.
     const direct = p.to.includes(this.address);
     const entry: HistoryEntry = { ...entryOf(p, from), ...(unsolicited ? { unsolicited: true as const } : {}), ...(direct ? { direct: true as const } : {}) };
@@ -3630,8 +3632,37 @@ export class MeshSession extends EventEmitter {
       } else if (a !== "*") addressees.add(this.pairOf(a));
     }
     const cutoff = this.now() - 2 * LIMITS.taskDeadlineMaxMs;
-    const kept = Object.fromEntries(Object.entries(await this.sentTasks()).filter(([, t]) => t.at > cutoff));
-    await writeJson(this.files.sentTasksPath, { ...kept, [id]: { at: this.now(), any: to.includes("*"), addressees: [...addressees], to: to[0]! } }, this.o.env);
+    const task: SentTask = { at: this.now(), any: to.includes("*"), addressees: [...addressees], to: to[0]! };
+    await this.changeSentTasks((all) => ({ ...Object.fromEntries(Object.entries(all).filter(([, t]) => t.at > cutoff)), [id]: task }));
+  }
+
+  /**
+   * Changes the record of sent tasks, one change after the other: a task goes out while another's
+   * result comes in, and each writes the whole file. A queue of its own, not `serially`: a send there
+   * can wait for the relay, and what comes in would wait behind it. `change` gives undefined for none.
+   */
+  private changeSentTasks(change: (all: Record<string, SentTask>) => Record<string, SentTask> | undefined): Promise<void> {
+    const run = this.sentTasksChanged.then(async () => {
+      const next = change(await this.sentTasks());
+      if (next !== undefined) await writeJson(this.files.sentTasksPath, next, this.o.env);
+    });
+    this.sentTasksChanged = run.catch(ignore);
+    return run;
+  }
+
+  /**
+   * The relay answered for a sent task. One it refused, or that no session took, has no result to come:
+   * its record goes. Else the board names a session that did take it. A send with no answer keeps its
+   * record, since the task may have gone out.
+   */
+  private taskSent(id: string, taken: readonly string[]): Promise<void> {
+    return this.changeSentTasks((all) => {
+      const { [id]: task, ...rest } = all;
+      if (task === undefined) return undefined;
+      if (taken.length === 0) return rest;
+      // A room or `*` stands for whoever took it.
+      return task.to === undefined || !task.to.includes("@") || taken.includes(task.to) ? undefined : { ...all, [id]: { ...task, to: taken[0]! } };
+    });
   }
 
   private pairOf(address: string): string {
@@ -3648,8 +3679,7 @@ export class MeshSession extends EventEmitter {
 
   /** A result came for a task this session sent: the board no longer shows the session as waiting for it. */
   private async taskAnswered(taskId: string): Promise<void> {
-    const tasks = await this.sentTasks();
-    await writeJson(this.files.sentTasksPath, { ...tasks, [taskId]: { ...tasks[taskId]!, answered: this.now() } }, this.o.env);
+    await this.changeSentTasks((all) => (all[taskId] === undefined || all[taskId].answered !== undefined ? undefined : { ...all, [taskId]: { ...all[taskId], answered: this.now() } }));
   }
 
   // ---- sending ----
@@ -3889,6 +3919,7 @@ export class MeshSession extends EventEmitter {
       return { frame: sealed.frame!, missing: sealed.missing, answer: this.sendFrame(link, sealed.frame!, id) };
     });
     const answer = await answering;
+    if (opts.kind === "task") await this.taskSent(id, answer.t === "error" ? [] : (answer as SentFrame).results.filter((r) => accepted(r.status)).map((r) => r.to)).catch(ignore);
     if (answer.t === "error") throw relayRefusal("the relay refused the send", answer);
     return { id, local, routed, frame, missing, sent: answer as SentFrame };
   }

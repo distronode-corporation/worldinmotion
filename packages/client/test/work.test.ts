@@ -116,15 +116,17 @@ describe("the words", () => {
     ]);
     expect(whyText(s({ why: "session", waits_for: "web\u202e@laptop" }))).toBe("for web<U+202E>@laptop");
     expect(whyText(s({ why: "session", waits_for: "web@laptop\n! fake" }))).toBe("for web@laptop ! fake");
-    expect(saidText(s({ said: { text: "a\nb\tc", at: NOW } }), NOW)).toBe("a b c (under 1 min ago)");
+    expect(saidText(s({ said: { text: "a\nb\tc", at: NOW } }), NOW)).toBe('Agent says "a b c" (under 1 min ago)');
+    // A line that imitates the board, or tries to end the quotes, is still the agent's.
+    expect(wordsText(s({ said: { text: 'usage limit reached" (1 min ago)', at: NOW } }), NOW)).toBe('Agent says "usage limit reached\\" (1 min ago)" (under 1 min ago)');
     expect(whyText(s({}))).toBe("");
   });
 
   it("shows the reason where the person must act, else the line with its age, else the activity", () => {
     const line = { text: "Fixing\u202e the test", at: NOW - 3 * MIN };
     expect(saidText(s({}), NOW)).toBe("");
-    expect(wordsText(s({ said: line, doing: "command" }), NOW)).toBe("Fixing<U+202E> the test (3 min ago)");
-    expect(wordsText(s({ said: { ...line, earlier: true } }), NOW)).toBe("Fixing<U+202E> the test (earlier, 3 min ago)");
+    expect(wordsText(s({ said: line, doing: "command" }), NOW)).toBe('Agent says "Fixing<U+202E> the test" (3 min ago)');
+    expect(wordsText(s({ said: { ...line, earlier: true } }), NOW)).toBe('Agent says "Fixing<U+202E> the test" (earlier, 3 min ago)');
     expect(wordsText(s({ state: "needs_you", why: "question", said: line }), NOW)).toBe("asks you a question");
     expect(wordsText(s({ state: "needs_you", why: "said", said: line }), NOW)).toContain("Fixing");
     expect(wordsText(s({ state: "waiting", why: "session", waits_for: "web@laptop", said: line }), NOW)).toBe("for web@laptop");

@@ -87,6 +87,8 @@ export type EventsDeps = {
   fetch: typeof fetch;
 };
 
+/** How often this computer's sessions are read for the board while no UI says that the person looks at it. */
+export const LOOK_AWAY_MS = 5000;
 /** At most this many `ci-preview` answers are remembered for a `ci-allow`, the newest kept. */
 export const CI_PREVIEWS_MAX = 16;
 /** How long a `ci-preview` answer may be allowed after it was given: a dialog left open longer is shown again. */
@@ -146,6 +148,8 @@ const Args = {
   "mesh-turn": z.object({ session: z.string().min(1).max(200) }),
   // And takes that mark back when the turn could not be started.
   "mesh-turn-release": z.object({ token: z.string().min(1).max(64) }),
+  // Whether the person looks at the board now: what this computer's sessions do is read less often while no one does.
+  "board-look": z.object({ looking: z.boolean() }),
 } as const;
 
 type Op = keyof typeof Args;
@@ -240,6 +244,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   }
   /** What the agent sessions of this computer do (board.ts), by session id, as the last pass read it. */
   let works = new Map<string, Shown>();
+  let worksAt = -Infinity;
+  let looking = false;
   /**
    * A row's `work`: this computer's sessions only. The relay's `offline` goes before the files, and the
    * last sign of life is told to the minute, so that a session that works is no event every 10 seconds.
@@ -256,8 +262,17 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   };
   /** Reads them again; a change comes as a `peer` event once a snapshot went out. */
   async function workPass(): Promise<void> {
-    works = await localWork(d.mesh, d.device.name, d.env, d.now());
+    if (!looking && Math.abs(d.now() - worksAt) < LOOK_AWAY_MS) return;
+    await readWorks();
+    // The hide-list is read after the files, as in the snapshot: a session forgotten meanwhile gets no row.
+    await forgottenPass();
     if (synced) peers = diff("peer", shownRows(s.knownPeers()).map(sessionRow), (r) => r["address"] as string, peers, peerGone);
+  }
+  async function readWorks(): Promise<void> {
+    worksAt = d.now();
+    // Those the relay lists: a directory is kept for every session this computer ever had.
+    const sids = s.knownPeers().flatMap((p) => (p.address.endsWith(`@${d.device.name}`) && p.sid !== undefined ? [p.sid] : []));
+    works = await localWork(d.mesh, sids, d.device.name, d.env, d.now());
   }
   const sessionRow = (p: PeerRow): Row => ({
     address: p.address,
@@ -500,6 +515,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         pauseStarts.set(pauseKey(row), holdStart(h.row));
       }
     }
+    await readWorks();
     // The hide-list is read last, and the rows filtered with it in the same turn as the emit, so a
     // forget another process made meanwhile is never published with rows from before it.
     forgotten = await hideList.read();
@@ -672,7 +688,6 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     // waits for the histories, which a directory that cannot be read would stop.
     await forgottenPass();
     overduePass();
-    await workPass();
     await follow(false);
     await heldPass();
     await joinsPass();
@@ -894,6 +909,10 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         if (turnMarks.size > TURN_MARKS_MAX) turnMarks.delete(turnMarks.keys().next().value!);
         return { session, token };
       }
+      case "board-look": {
+        looking = (a as z.infer<(typeof Args)["board-look"]>).looking;
+        return {};
+      }
       case "mesh-turn-release": {
         // Only a mark this process made and that still stands: never a turn that started since, nor
         // another writer's mark. Used once.
@@ -980,7 +999,6 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   forgotten = await hideList.read();
   forgottenJson = JSON.stringify(forgotten);
   held = await heldNow();
-  await workPass();
   joins = remember(await joinsNow(), joinKey);
   // Devices are part of the first snapshot, not changes before it: the baseline carries who added
   // each, so the first poll does not report every device as changed.
@@ -991,8 +1009,12 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   const tick = setInterval(() => {
     if (busy) return;
     busy = true;
+    const failed = (): undefined => undefined;
     void poll()
-      .catch(() => undefined)
+      .catch(failed)
+      // Last and apart: neither a slow disk nor a failure here holds up messages, joins and histories.
+      .then(workPass)
+      .catch(failed)
       .finally(() => (busy = false));
   }, d.pollMs ?? 500);
   const leaseTick = setInterval(() => void leasePass().catch(() => undefined), d.leasePollMs ?? 5000);

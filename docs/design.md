@@ -497,6 +497,14 @@ that turns them into what is shown, so every view says the same.
   result (`sent-tasks.json`, where the result's arrival is noted as `answered`); `needs_you` while the
   agent's line says so and the person has started no turn since; and `earlier` for a line older than
   the latest turn.
+- **The agent's words are marked as its own.** Every view writes `Agent says "..."`, with quotes in the line
+  escaped, so a line cannot pass for a reason the board worked out. `wim board` cuts the quoted part to the
+  terminal's width and keeps the age; `--json` has it whole.
+- **The record of sent tasks** has one writer at a time (`changeSentTasks`): a task goes out while
+  another's result comes in. A task the relay refused, or that no session took, leaves it.
+- **`wim events` reads only the sessions the relay lists**, since a directory is kept for every session
+  this computer ever had, and after everything else in a pass. A UI says with `board-look` whether the
+  person sees the board; while none does, the files are read every 5 seconds instead of at each pass.
 - **No guess.** An agent with a turn-end hook only (Antigravity), or one whose turn-start entry is not
   installed, is `unknown` after a turn end too: nothing would say that the next turn began.
 - **Asking for the line** is one setting of the person's, `board.json` in the state directory

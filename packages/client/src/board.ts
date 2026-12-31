@@ -55,8 +55,11 @@ async function pendingTask(files: SessionFiles, now: number): Promise<{ to: stri
 /** What the board shows of the session `sid`, or undefined when no agent runs or ran in it, or it ended for good. */
 async function localRow(mesh: MeshFiles, sid: string, device: string, env: FsEnv, now: number): Promise<(BoardRow & { live: boolean; cwd?: string }) | undefined> {
   const files = new SessionFiles(mesh, sid, env);
-  const [state, work, said] = await Promise.all([files.load(), readWork(files), readSaid(files)]);
-  if (state === undefined || state.ended === true || work === undefined) return undefined;
+  // The state first: most directories are of sessions that ended, and nothing else of those is read.
+  const state = await files.load();
+  if (state === undefined || state.ended === true) return undefined;
+  const [work, said] = await Promise.all([readWork(files), readSaid(files)]);
+  if (work === undefined) return undefined;
   const live = await files.isLiveElsewhere();
   // Its files say when it was last there: every item it took and every state it wrote touches one.
   const saved = await fs.stat(files.statePath).then((s) => s.mtimeMs, () => 0);
@@ -68,10 +71,10 @@ async function localRow(mesh: MeshFiles, sid: string, device: string, env: FsEnv
 /** localRow; a session whose files cannot be read has no row, and hides no other. */
 const readRow = (...of: Parameters<typeof localRow>): ReturnType<typeof localRow> => localRow(...of).catch(() => undefined);
 
-/** What each agent session on this computer does, by session id: for the `work` object of `wim events`. */
-export async function localWork(mesh: MeshFiles, device: string, env: FsEnv, now: number): Promise<Map<string, Shown>> {
+/** What the sessions `sids` of this computer do, by session id: for the `work` object of `wim events`. */
+export async function localWork(mesh: MeshFiles, sids: readonly string[], device: string, env: FsEnv, now: number): Promise<Map<string, Shown>> {
   const out = new Map<string, Shown>();
-  for (const sid of await listSessions(mesh)) {
+  for (const sid of sids) {
     const row = await readRow(mesh, sid, device, env, now);
     if (row !== undefined) out.set(sid, row.work);
   }
@@ -104,15 +107,15 @@ export function needText(n: number): string {
   return n === 0 ? "" : `${n} ${n === 1 ? "needs" : "need"} you`;
 }
 
-/** The table a person reads. A `!` marks what needs them, beside the words that say so. */
-export function boardLines(rows: readonly BoardRow[], hidden: number, now: number, settings: BoardSettings): string[] {
-  const cells = rows.map((r) => ({ mark: r.work.needs_person ? "!" : " ", address: sanitizeForDisplay(r.address), state: stateText(r.work, now), words: wordsText(r.work, now) }));
+/** The table a person reads. A `!` marks what needs them, beside the words that say so. `columns`: the terminal's width. */
+export function boardLines(rows: readonly BoardRow[], hidden: number, now: number, settings: BoardSettings, columns = Infinity): string[] {
+  const cells = rows.map((r) => ({ mark: r.work.needs_person ? "!" : " ", address: sanitizeForDisplay(r.address), state: stateText(r.work, now), work: r.work }));
   const wide = (key: "address" | "state"): number => Math.max(0, ...cells.map((c) => c[key].length));
   const [a, s] = [wide("address"), wide("state")];
   const need = needText(rows.filter((r) => r.work.needs_person).length);
   return [
     `SESSIONS${need === "" ? "" : `  ${need}`}`,
-    ...(rows.length === 0 ? ["  No agent session on this computer."] : cells.map((c) => `${c.mark} ${c.address.padEnd(a)}  ${c.state.padEnd(s)}  ${c.words}`.trimEnd())),
+    ...(rows.length === 0 ? ["  No agent session on this computer."] : cells.map((c) => `${c.mark} ${c.address.padEnd(a)}  ${c.state.padEnd(s)}  ${wordsText(c.work, now, columns - a - s - 6)}`.trimEnd())),
     ...(hidden === 0 ? [] : [`(${hidden} offline for over a day not shown)`]),
     "",
     "This computer only.",
@@ -130,6 +133,8 @@ export type BoardDeps = {
   homedir: string;
   now: () => number;
   out: (line: string) => void;
+  /** How wide the terminal is now; undefined when stdout is none. */
+  columns: () => number | undefined;
   /** Clears the screen before a `--watch` table; absent when stdout is no terminal. */
   clear?: () => void;
   signal: AbortSignal;
@@ -161,7 +166,7 @@ export async function boardCommand(d: BoardDeps): Promise<number> {
       if (key !== last) d.out(line(sessions));
       last = key;
     } else {
-      const text = boardLines(rows, hidden, now, await readBoardSettings(d.root)).join("\n");
+      const text = boardLines(rows, hidden, now, await readBoardSettings(d.root), d.columns()).join("\n");
       if (text !== last) {
         d.clear?.();
         d.out(text);

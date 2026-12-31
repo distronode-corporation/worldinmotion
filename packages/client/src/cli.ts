@@ -709,7 +709,14 @@ export async function main(argv: readonly string[], env: Record<string, string |
           out: io.out,
           ...(io.isTTY ? { clear: () => void io.stdout.write("\u001b[H\u001b[2J") } : {}),
           signal: io.signal,
-          pause: (ms) => Promise.race([(io.delay ?? delay)(ms), ctx.untilStopped()]),
+          columns: () => (io.isTTY ? (io.stdout as { columns?: number }).columns : undefined),
+          pause: async (ms) => {
+            // The listener goes with the look it is for: a board left open for a day makes thousands of looks.
+            const over = new AbortController();
+            const stopped = new Promise<void>((resolve) => io.signal.addEventListener("abort", () => resolve(), { once: true, signal: over.signal }));
+            if (!io.signal.aborted) await Promise.race([(io.delay ?? delay)(ms), stopped]);
+            over.abort();
+          },
           person: (command) => personHere(ctx, command),
           usable: () => ctx.home.usable(true),
         });

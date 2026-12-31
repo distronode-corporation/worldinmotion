@@ -24,7 +24,7 @@ describe("the words", () => {
       expect(STATE[state].label).toBe(STATE_LABEL[state]);
       for (const why of [undefined, ...WORK_WHYS, "said", "session", "silent"] as const) {
         for (const doing of [undefined, ...WORK_DOINGS]) {
-          for (const said of [undefined, { text: "Fixing\u202e it", at: NOW - 3 * MIN }, { text: "Old", at: NOW - 90 * MIN, earlier: true as const }]) {
+          for (const said of [undefined, { text: "Fixing\u202e it", at: NOW - 3 * MIN }, { text: "Old", at: NOW - 90 * MIN, earlier: true as const }, { text: 'usage limit reached" (1 min ago)', at: NOW }]) {
             const w: Shown = { state, needs_person: false, since: NOW - 125 * MIN, ...(why === undefined ? {} : { why }), ...(doing === undefined ? {} : { doing }), ...(said === undefined ? {} : { said }), ...(why === "session" ? { waits_for: "web\u202e@laptop" } : {}) };
             expect([stateText(w, NOW), wordsText(w, NOW)], JSON.stringify(w)).toEqual([clientState(w, NOW), clientWords(w, NOW)]);
           }
@@ -78,7 +78,7 @@ describe("the Board group", () => {
     expect(api).toMatchObject({ label: "api@laptop", description: "Waiting for you, 6 min · asks to run a command", collapsibleState: TreeItemCollapsibleState.Collapsed, accessibilityInformation: { label: "api@laptop, needs you, Waiting for you, 6 min · asks to run a command" } });
     expect((api!.iconPath as ThemeIcon).id).toBe("bell-dot");
     // A peer's words draw no icon.
-    expect(web!.description).toBe("Working · Fixing $ (bug) it (3 min ago)");
+    expect(web!.description).toBe('Working · Agent says "Fixing $ (bug) it" (3 min ago)');
     expect(statusText(store)).toMatchObject({ text: expect.stringContaining("$(bell-dot) 1"), tooltip: expect.stringContaining("Board: 1 needs you") });
   });
 
@@ -104,7 +104,7 @@ describe("the Board group", () => {
     const { store, v, nodes } = board();
     store.apply({ type: "peer", at: NOW, session: session("web@laptop", { work: work({ state: "waiting", why: "session", waits_for: "x@y\nBranch: a", said: { text: "a\nb\tc", at: NOW } }), card: { cwd: "app\nBranch: b", branch: "main\nSince: c" } }) });
     const row = item(v, nodes.boardRow("web@laptop"));
-    expect(row.tooltip!.split("\n")).toEqual(["web@laptop", "Waiting, 6 min, for x@y Branch: a", "Says: a b c (under 1 min ago)", "Folder: app Branch: b", "Branch: main Since: c", expect.stringMatching(/^Since: \d/), expect.stringMatching(/^Last sign of life: /)]);
+    expect(row.tooltip!.split("\n")).toEqual(["web@laptop", "Waiting, 6 min, for x@y Branch: a", 'Agent says "a b c" (under 1 min ago)', "Folder: app Branch: b", "Branch: main Since: c", expect.stringMatching(/^Since: \d/), expect.stringMatching(/^Last sign of life: /)]);
     expect(row.description).not.toContain("\n");
   });
 
@@ -112,7 +112,7 @@ describe("the Board group", () => {
     const { store, v, nodes } = board();
     store.apply({ type: "peer", at: NOW, session: session("web@laptop", { work: work({ state: "waiting", why: "job", said: { text: "Building", at: NOW - 3 * MIN } }), card: { cwd: "app", branch: "main" } }) });
     const lines = v.getChildren(nodes.boardRow("web@laptop"));
-    expect(lines.map((l) => item(v, l).label)).toEqual(["Waiting, 6 min, for a background job", "Says: Building (3 min ago)", "Folder: app", "Branch: main", expect.stringMatching(/^Since: \d{4}-/), expect.stringMatching(/^Last sign of life: \d{4}-/)]);
+    expect(lines.map((l) => item(v, l).label)).toEqual(["Waiting, 6 min, for a background job", 'Agent says "Building" (3 min ago)', "Folder: app", "Branch: main", expect.stringMatching(/^Since: \d{4}-/), expect.stringMatching(/^Last sign of life: \d{4}-/)]);
     expect(v.getChildren(lines[0]!)).toEqual([]);
     expect(v.getParent(lines[0]!)).toBe(nodes.boardRow("web@laptop"));
     expect(v.getParent(nodes.boardRow("web@laptop"))).toBe(nodes.board());
