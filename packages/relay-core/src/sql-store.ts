@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { canonicalFork } from "./store.ts";
+import { FORK_SWEEP_BATCH } from "./store.ts";
 import type {
   BucketRow,
   ChunkRow,
@@ -164,7 +164,24 @@ const MIGRATIONS: { reader: number; sql: string[] }[] = [
       `CREATE INDEX expiry_notices_age ON expiry_notices (mesh, at)`,
     ],
   },
+  // Finds one mesh's fork rows, which every sweep counts (SPEC section 4). Only an index, so its
+  // reader stays 1: an older relay reads and writes the table as it did.
+  {
+    reader: 1,
+    sql: [`CREATE INDEX forks_mesh_kind ON forks (mesh, kind)`],
+  },
 ];
+
+/**
+ * The oldest fork rows of one kind (`?2`), as many as one sweep looks at (`?3`), and the first of
+ * each alike row among them (`MeshStore.addFork`): `MIN(a, b), MAX(a, b)` is a pair in either order.
+ */
+const OLD_FORKS = {
+  evidence: `WITH old AS (SELECT rowid AS r, seq, a, b FROM forks WHERE mesh = ?1 AND kind = ?2 ORDER BY rowid LIMIT ?3),
+    firsts AS (SELECT MIN(r) AS r FROM old WHERE seq > 1 GROUP BY seq, MIN(a, b), MAX(a, b))`,
+  pin: `WITH old AS (SELECT rowid AS r, signer FROM forks WHERE mesh = ?1 AND kind = ?2 ORDER BY rowid LIMIT ?3),
+    firsts AS (SELECT MIN(r) AS r FROM old GROUP BY signer)`,
+} as const;
 
 /** The schema version this code writes. */
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -361,27 +378,27 @@ export class SqlStore implements MeshStore {
     return this.count("SELECT COUNT(*) AS n FROM rosters WHERE mesh = ? AND seq = ?", seq);
   }
 
-  addFork(candidate: ForkRow, limit: number): boolean {
-    const row = canonicalFork(candidate);
-    const duplicate =
+  addFork(row: ForkRow, limit: number): boolean {
+    const alike =
       row.kind === "evidence"
-        ? this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ? AND seq = ? AND a = ? AND b = ?", row.kind, row.seq, row.a, row.b)
-        : this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ? AND signer = ?", row.kind, row.signer);
-    if (duplicate > 0 || this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ?", row.kind) >= limit) return false;
+        ? this.one("SELECT 1 FROM forks WHERE mesh = ?1 AND kind = ?2 AND seq = ?3 AND ((a = ?4 AND b = ?5) OR (a = ?5 AND b = ?4)) LIMIT 1", row.kind, row.seq, row.a, row.b)
+        : this.one("SELECT 1 FROM forks WHERE mesh = ? AND kind = ? AND signer = ? LIMIT 1", row.kind, row.signer);
+    // Counted among the rows a sweep looks at, so a long run of old repeats is not read each time.
+    if (alike !== undefined || this.count(`${OLD_FORKS[row.kind]} SELECT COUNT(*) AS n FROM firsts`, row.kind, limit + FORK_SWEEP_BATCH) >= limit) return false;
     this.run("INSERT INTO forks (mesh, at, seq, kind, signer, a, b) VALUES (?, ?, ?, ?, ?, ?, ?)", row.at, row.seq, row.kind, row.signer, row.a, row.b);
     return true;
   }
 
   trimForks(limit: number): void {
-    this.run("DELETE FROM forks WHERE mesh = ? AND kind = 'evidence' AND seq = 1");
-    this.run(
-      "DELETE FROM forks WHERE mesh = ?1 AND kind = 'pin' AND rowid NOT IN (SELECT MIN(rowid) FROM forks WHERE mesh = ?1 AND kind = 'pin' GROUP BY signer)",
-    );
-    for (const kind of ["evidence", "pin"]) {
-      this.run(
-        "DELETE FROM forks WHERE mesh = ?1 AND rowid IN (SELECT rowid FROM forks WHERE mesh = ?1 AND kind = ?2 ORDER BY rowid LIMIT -1 OFFSET ?3)",
+    for (const kind of ["evidence", "pin"] as const) {
+      const held = this.count("SELECT COUNT(*) AS n FROM (SELECT 1 FROM forks WHERE mesh = ? AND kind = ? LIMIT ?)", kind, limit + 1);
+      if (held <= limit) continue;
+      return this.run(
+        `${OLD_FORKS[kind]} DELETE FROM forks WHERE rowid IN (SELECT r FROM old WHERE r NOT IN (SELECT r FROM firsts ORDER BY r LIMIT ?4) ORDER BY r LIMIT ?5)`,
         kind,
+        limit + FORK_SWEEP_BATCH,
         limit,
+        FORK_SWEEP_BATCH,
       );
     }
   }

@@ -23,10 +23,8 @@ export type RosterRow = { seq: number; hash: string; json: string };
  */
 export type ForkRow = { at: number; seq: number; kind: "evidence" | "pin"; signer: string; a: string; b: string };
 
-/** Evidence with its two rosters in one fixed order: which branch came first does not make a new fork. */
-export function canonicalFork(row: ForkRow): ForkRow {
-  return row.kind === "evidence" && row.a > row.b ? { ...row, a: row.b, b: row.a } : row;
-}
+/** The most fork rows one sweep of a mesh removes (`MeshStore.trimForks`). */
+export const FORK_SWEEP_BATCH = 1000;
 
 /**
  * A registered invite. The relay knows only its id and expiry. `pinSeq` is the relay's newest
@@ -141,15 +139,19 @@ export interface MeshStore {
   /** Stores a roster only if none exists at its seq yet (the compare-and-swap). */
   insertRoster(row: RosterRow): boolean;
   /**
-   * Stores a row unless one like it, or `limit` rows of its kind, are kept already; false then.
-   * Evidence is alike when it holds the same two rosters, whoever reports them. A pin mismatch is
-   * only the device's own word, so a device has one row, its first.
+   * Stores a row unless one like it, or `limit` different ones of its kind, are kept already; false
+   * then. Evidence is alike when it holds the same two rosters, in either order and whoever reports
+   * them; a roster is always stored as the same text (its schema's field order). A pin mismatch is
+   * only the device's own word, so a device has one row, its first. Rows an older relay stored more
+   * than once count once.
    */
   addFork(row: ForkRow, limit: number): boolean;
   /**
-   * Trims a store from before the cap: evidence at seq 1 goes (the relay takes none, see
-   * `forkEvidence`), and a device's pin rows after its first, then all but the oldest `limit` of
-   * each kind.
+   * One step of trimming what a relay from before the limit kept, for a kind with more than `limit`
+   * rows; nothing to do costs a look at an index. From the oldest row on it keeps the first of each
+   * alike row, up to `limit`, and removes the others, at most FORK_SWEEP_BATCH a call. So a row goes
+   * only when an older one is alike, or `limit` older ones are different, however many calls it
+   * takes. Evidence at seq 1 is never kept then (the relay takes none, see `forkEvidence`).
    */
   trimForks(limit: number): void;
   forks(): ForkRow[];

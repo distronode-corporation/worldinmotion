@@ -160532,8 +160532,6 @@ var MeshRelay = class {
    * mesh makes the next upload read the store again. No upload sums every chunk.
    */
   blobUsed;
-  /** Whether fork rows kept from before the cap have been trimmed to it. Once per process is enough. */
-  forksTrimmed = false;
   constructor(config2, host) {
     if (config2.relayUrls.length === 0) throw new TypeError("MeshRelay: at least one relay URL");
     for (const url2 of config2.relayUrls) relayDialUrl(url2, config2.meshId);
@@ -160652,7 +160650,7 @@ var MeshRelay = class {
     this.store.pruneWatches(now);
     this.store.pruneHistory(now - L2.roomHistoryLifetimeMs, HISTORY_SWEEP_BATCH);
     this.store.pruneRooms();
-    this.enforceForkCap();
+    this.store.trimForks(L2.forksPerMesh);
     const freed = this.store.pruneChunks(now - L2.blobLifetimeMs);
     if (this.blobUsed !== void 0) this.blobUsed -= freed;
     this.store.pruneBuckets(now - DAY3);
@@ -161321,7 +161319,7 @@ var MeshRelay = class {
       const held2 = this.store.getRoster(next.seq);
       if (held2.hash === h6) return this.emit(conn, { t: "roster", ...this.page(next.seq) });
       this.recordFork(
-        { at: now, seq: next.seq, kind: "evidence", signer: next.by, a: canon(JSON.parse(held2.json)), b: canon(next) },
+        { at: now, seq: next.seq, kind: "evidence", signer: next.by, a: held2.json, b: JSON.stringify(next) },
         { seq: next.seq, signer: next.by, source: "roster.publish" }
       );
       return this.error(conn, "roster_conflict", "a different roster holds that seq", "roster.publish");
@@ -161393,19 +161391,13 @@ var MeshRelay = class {
       return this.error(conn, "malformed", "not evidence of a fork in this mesh", "roster.fork");
     }
     this.recordFork(
-      { at: now, seq: a5.seq, kind: "evidence", signer: s3.device, a: canon(a5), b: canon(b6) },
+      { at: now, seq: a5.seq, kind: "evidence", signer: s3.device, a: JSON.stringify(a5), b: JSON.stringify(b6) },
       { seq: a5.seq, signer: s3.device, source: "roster.fork" }
     );
   }
   /** Keeps a fork and logs it, once each and only while the mesh is under its cap (`MeshStore.addFork`). */
   recordFork(row2, fields2) {
-    this.enforceForkCap();
     if (this.store.addFork(row2, this.limits.forksPerMesh)) this.host.log("fork", fields2);
-  }
-  enforceForkCap() {
-    if (this.forksTrimmed) return;
-    this.store.trimForks(this.limits.forksPerMesh);
-    this.forksTrimmed = true;
   }
   // ---- rooms ----
   roomJoin(conn, s3, room, now) {
@@ -162008,9 +162000,7 @@ function healthz(problem2) {
 }
 
 // ../relay-core/src/store.ts
-function canonicalFork(row2) {
-  return row2.kind === "evidence" && row2.a > row2.b ? { ...row2, a: row2.b, b: row2.a } : row2;
-}
+var FORK_SWEEP_BATCH = 1e3;
 
 // ../relay-core/src/rdv.ts
 var HOUR4 = 36e5;
@@ -162176,8 +162166,20 @@ var MIGRATIONS = [
         last INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mesh, device, name, role, peer))`,
       `CREATE INDEX expiry_notices_age ON expiry_notices (mesh, at)`
     ]
+  },
+  // Finds one mesh's fork rows, which every sweep counts (SPEC section 4). Only an index, so its
+  // reader stays 1: an older relay reads and writes the table as it did.
+  {
+    reader: 1,
+    sql: [`CREATE INDEX forks_mesh_kind ON forks (mesh, kind)`]
   }
 ];
+var OLD_FORKS = {
+  evidence: `WITH old AS (SELECT rowid AS r, seq, a, b FROM forks WHERE mesh = ?1 AND kind = ?2 ORDER BY rowid LIMIT ?3),
+    firsts AS (SELECT MIN(r) AS r FROM old WHERE seq > 1 GROUP BY seq, MIN(a, b), MAX(a, b))`,
+  pin: `WITH old AS (SELECT rowid AS r, signer FROM forks WHERE mesh = ?1 AND kind = ?2 ORDER BY rowid LIMIT ?3),
+    firsts AS (SELECT MIN(r) AS r FROM old GROUP BY signer)`
+};
 var SCHEMA_VERSION = MIGRATIONS.length;
 function migrate(db2) {
   const meta3 = "INSERT INTO wim_meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v";
@@ -162335,23 +162337,22 @@ var SqlStore = class {
   rosterCountAt(seq2) {
     return this.count("SELECT COUNT(*) AS n FROM rosters WHERE mesh = ? AND seq = ?", seq2);
   }
-  addFork(candidate, limit2) {
-    const row2 = canonicalFork(candidate);
-    const duplicate = row2.kind === "evidence" ? this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ? AND seq = ? AND a = ? AND b = ?", row2.kind, row2.seq, row2.a, row2.b) : this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ? AND signer = ?", row2.kind, row2.signer);
-    if (duplicate > 0 || this.count("SELECT COUNT(*) AS n FROM forks WHERE mesh = ? AND kind = ?", row2.kind) >= limit2) return false;
+  addFork(row2, limit2) {
+    const alike = row2.kind === "evidence" ? this.one("SELECT 1 FROM forks WHERE mesh = ?1 AND kind = ?2 AND seq = ?3 AND ((a = ?4 AND b = ?5) OR (a = ?5 AND b = ?4)) LIMIT 1", row2.kind, row2.seq, row2.a, row2.b) : this.one("SELECT 1 FROM forks WHERE mesh = ? AND kind = ? AND signer = ? LIMIT 1", row2.kind, row2.signer);
+    if (alike !== void 0 || this.count(`${OLD_FORKS[row2.kind]} SELECT COUNT(*) AS n FROM firsts`, row2.kind, limit2 + FORK_SWEEP_BATCH) >= limit2) return false;
     this.run("INSERT INTO forks (mesh, at, seq, kind, signer, a, b) VALUES (?, ?, ?, ?, ?, ?, ?)", row2.at, row2.seq, row2.kind, row2.signer, row2.a, row2.b);
     return true;
   }
   trimForks(limit2) {
-    this.run("DELETE FROM forks WHERE mesh = ? AND kind = 'evidence' AND seq = 1");
-    this.run(
-      "DELETE FROM forks WHERE mesh = ?1 AND kind = 'pin' AND rowid NOT IN (SELECT MIN(rowid) FROM forks WHERE mesh = ?1 AND kind = 'pin' GROUP BY signer)"
-    );
     for (const kind of ["evidence", "pin"]) {
-      this.run(
-        "DELETE FROM forks WHERE mesh = ?1 AND rowid IN (SELECT rowid FROM forks WHERE mesh = ?1 AND kind = ?2 ORDER BY rowid LIMIT -1 OFFSET ?3)",
+      const held2 = this.count("SELECT COUNT(*) AS n FROM (SELECT 1 FROM forks WHERE mesh = ? AND kind = ? LIMIT ?)", kind, limit2 + 1);
+      if (held2 <= limit2) continue;
+      return this.run(
+        `${OLD_FORKS[kind]} DELETE FROM forks WHERE rowid IN (SELECT r FROM old WHERE r NOT IN (SELECT r FROM firsts ORDER BY r LIMIT ?4) ORDER BY r LIMIT ?5)`,
         kind,
-        limit2
+        limit2 + FORK_SWEEP_BATCH,
+        limit2,
+        FORK_SWEEP_BATCH
       );
     }
   }

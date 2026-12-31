@@ -2,7 +2,9 @@
 
 How a release reaches each install channel. Every channel carries the same client build: the
 `wim.mjs` that `release.yml` builds from the tag, compares with the committed bundle in a separate
-job (`verify-client`), and attests. Each publishing job checks the digest that job accepted.
+job (`verify-client`), and attests. A job that downloads the client checks the digest `verify-client`
+accepted. The two extension marketplaces' jobs check the digest of the whole `.vsix` instead, from
+`verify-vsix`, which also compares the client inside it with the committed bundle.
 For users, [docs/install.md](../docs/install.md) shows how to install from each one.
 
 | Channel | What users run | Built from | Published by |

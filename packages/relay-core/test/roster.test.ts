@@ -157,6 +157,17 @@ describe.each(KINDS)("roster.get and fork evidence (%s store)", (kind) => {
     expect(other.frame({ t: "roster.fork", a: perDevice.chain[1], b: d })[0]).toMatchObject({ code: "limited" });
   });
 
+  it("knows a fork an older relay kept, whatever order a report's rosters and fields come in", () => {
+    const w = world(kind, ["a"]);
+    const rival = nextRoster(w.chain[0]!, { add: [dev("z").record] }, w.admin, T0 + 9);
+    const flipped = (r: object) => Object.fromEntries(Object.entries(r).reverse());
+    w.h.store.addFork({ at: 1, seq: 2, kind: "evidence", signer: "x", a: JSON.stringify(w.chain[1]), b: JSON.stringify(rival) }, 9);
+    expect(w.root.frame({ t: "roster.fork", a: flipped(rival), b: flipped(w.chain[1]!) })).toEqual([]);
+    expect(w.root.frame({ t: "roster.publish", roster: flipped(rival) })[0]).toMatchObject({ code: "roster_conflict" });
+    expect(w.h.store.forks()).toHaveLength(1);
+    expect(w.h.logs.filter((l) => l.event === "fork")).toEqual([]);
+  });
+
   it("trims fork rows kept from before the cap on the first sweep", () => {
     const w = world(kind, ["a"], { limits: { forksPerMesh: 1 } });
     const old = { at: 1, seq: 2, kind: "evidence" as const, signer: "x", a: "a", b: "b" };

@@ -5,7 +5,6 @@
 import {
   b64u,
   bytesEqual,
-  canon,
   ciAtFresh,
   ciNoticeOf,
   gitlabCountingKey,
@@ -225,8 +224,6 @@ export class MeshRelay {
    * mesh makes the next upload read the store again. No upload sums every chunk.
    */
   private blobUsed: number | undefined;
-  /** Whether fork rows kept from before the cap have been trimmed to it. Once per process is enough. */
-  private forksTrimmed = false;
 
   constructor(config: RelayConfig, host: RelayHost) {
     if (config.relayUrls.length === 0) throw new TypeError("MeshRelay: at least one relay URL");
@@ -372,7 +369,7 @@ export class MeshRelay {
 
     this.store.pruneHistory(now - L.roomHistoryLifetimeMs, HISTORY_SWEEP_BATCH);
     this.store.pruneRooms();
-    this.enforceForkCap();
+    this.store.trimForks(L.forksPerMesh);
     const freed = this.store.pruneChunks(now - L.blobLifetimeMs);
     if (this.blobUsed !== undefined) this.blobUsed -= freed;
     // The slowest bucket (blob bytes per device) refills completely within a day.
@@ -1147,7 +1144,7 @@ export class MeshRelay {
       if (held.hash === h) return this.emit(conn, { t: "roster", ...this.page(next.seq) });
       // A second valid roster for a held seq is a fork, and the relay is the first to see it.
       this.recordFork(
-        { at: now, seq: next.seq, kind: "evidence", signer: next.by, a: canon(JSON.parse(held.json)), b: canon(next) },
+        { at: now, seq: next.seq, kind: "evidence", signer: next.by, a: held.json, b: JSON.stringify(next) },
         { seq: next.seq, signer: next.by, source: "roster.publish" },
       );
       return this.error(conn, "roster_conflict", "a different roster holds that seq", "roster.publish");
@@ -1229,21 +1226,14 @@ export class MeshRelay {
       return this.error(conn, "malformed", "not evidence of a fork in this mesh", "roster.fork");
     }
     this.recordFork(
-      { at: now, seq: a.seq, kind: "evidence", signer: s.device, a: canon(a), b: canon(b) },
+      { at: now, seq: a.seq, kind: "evidence", signer: s.device, a: JSON.stringify(a), b: JSON.stringify(b) },
       { seq: a.seq, signer: s.device, source: "roster.fork" },
     );
   }
 
   /** Keeps a fork and logs it, once each and only while the mesh is under its cap (`MeshStore.addFork`). */
   private recordFork(row: ForkRow, fields: Record<string, unknown>): void {
-    this.enforceForkCap();
     if (this.store.addFork(row, this.limits.forksPerMesh)) this.host.log("fork", fields);
-  }
-
-  private enforceForkCap(): void {
-    if (this.forksTrimmed) return;
-    this.store.trimForks(this.limits.forksPerMesh);
-    this.forksTrimmed = true;
   }
 
   // ---- rooms ----

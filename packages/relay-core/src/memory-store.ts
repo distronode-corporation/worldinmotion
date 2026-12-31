@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { canonicalFork } from "./store.ts";
+import { FORK_SWEEP_BATCH } from "./store.ts";
 import type {
   BucketRow,
   ChunkRow,
@@ -34,10 +34,15 @@ const pair = (a: string, b: string | number): string => `${a} ${b}`;
 // allows, so the expiry key is JSON, which no two different tuples share.
 const expiryKey = (device: string, name: string, role: string, peer: string): string => JSON.stringify([device, name, role, peer]);
 
+/** What makes two fork rows of a kind alike (`MeshStore.addFork`). */
+const forkKey = (row: ForkRow): string => (row.kind === "pin" ? row.signer : `${row.seq} ${[row.a, row.b].sort().join(" ")}`);
+/** Evidence at seq 1 proves no fork in this mesh, so what an older relay kept of it counts for nothing. */
+const countsAsFork = (row: ForkRow): boolean => row.kind === "pin" || row.seq > 1;
+
 /** An in-memory `MeshStore` for tests and for embedding a relay that needs no durability. */
 export class MemoryStore implements MeshStore {
   private readonly rosters = new Map<number, RosterRow>();
-  private readonly forkRows: ForkRow[] = [];
+  private forkRows: ForkRow[] = [];
   private readonly invites = new Map<string, InviteRow>();
   private readonly joinRows = new Map<string, JoinRow>();
   private readonly sessionRows = new Map<string, SessionRow>();
@@ -82,19 +87,23 @@ export class MemoryStore implements MeshStore {
     return true;
   }
 
-  addFork(candidate: ForkRow, limit: number): boolean {
-    const row = canonicalFork(candidate);
-    const kept = this.forkRows.filter((held) => held.kind === row.kind);
-    const alike = (held: ForkRow): boolean =>
-      row.kind === "pin" ? held.signer === row.signer : held.seq === row.seq && held.a === row.a && held.b === row.b;
-    if (kept.length >= limit || kept.some(alike)) return false;
+  addFork(row: ForkRow, limit: number): boolean {
+    const held = new Set(this.forkRows.filter((r) => r.kind === row.kind && countsAsFork(r)).map(forkKey));
+    if (held.size >= limit || held.has(forkKey(row))) return false;
     this.forkRows.push(copy(row));
     return true;
   }
 
   trimForks(limit: number): void {
-    const rows = this.forkRows.splice(0);
-    for (const row of rows) if (row.kind === "pin" || row.seq > 1) this.addFork(row, limit);
+    // Nothing here is from an older relay, so no two rows are alike.
+    for (const kind of ["evidence", "pin"] as const) {
+      const rows = this.forkRows.filter((r) => r.kind === kind);
+      if (rows.length <= limit) continue;
+      const kept = new Set(rows.filter(countsAsFork).slice(0, limit));
+      const surplus = new Set(rows.filter((r) => !kept.has(r)).slice(0, FORK_SWEEP_BATCH));
+      this.forkRows = this.forkRows.filter((r) => !surplus.has(r));
+      return;
+    }
   }
 
   forks(): ForkRow[] {
