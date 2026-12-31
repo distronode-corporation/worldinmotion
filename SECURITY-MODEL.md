@@ -2066,15 +2066,19 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
     network included. Codex need not apply new settings to a chat that is loaded, so the answer
     counts, not the request.
   - *Nothing else runs outside the sandbox.* Under `never`, Codex still runs what its rules allow, and MCP
-    tools, apps, hooks and web search work outside the sandbox. So the home holds wim's one rules file and
-    wim's settings, which turn web search and apps off. Each check compares both with what wim prints and
-    starts nothing when they differ, or when there is another rules file or a `hooks.json`. Codex reads them
-    when it starts, so a file changed and changed back between two checks is not seen, nor is a
-    system-wide Codex configuration.
+    tools, apps, plugins, hooks and web search work outside the sandbox, and image generation can write
+    files outside it. So the home holds wim's one rules file and wim's settings, which turn web search,
+    apps, image generation and plugins off: Codex would fetch the account's own plugins, with their MCP
+    servers and hooks. Each check compares both with what wim prints and starts nothing when they differ,
+    or when there is another rules file, a `hooks.json` or an `environments.toml` (it names other places
+    to run commands). Codex reads them when it starts, so a file changed and changed back between two
+    checks is not seen, nor is what a system-wide Codex configuration, device management or an
+    organization's Codex account adds.
   - *The two commands it needs.* `wim inbox` and `wim send` for one session and one mesh run outside the
-    sandbox. Codex matches a rule by a command's first words and, for a full path, by its last name, so
-    the `host_executable` line limits it to the real `wim`, and `wim` refuses `--as` or `--mesh` given
-    twice: the last one would otherwise name another session past the rule.
+    sandbox. Codex matches a rule by a command's first words and, for a full path, by its last name: the
+    `host_executable` line limits a full path to the real `wim`. The bare word `wim` runs the first one on
+    the PATH of the person's login shell, which must be this one, with no relative directory before it.
+    `wim` refuses `--as` or `--mesh` given twice: the last one would otherwise name another session past the rule.
   - *What reading allows.* The read-only sandbox can read every file the OS user can, ssh keys and wim's
     and Codex's own files included, and the model can send what it read to any session in the mesh. A
     peer's text can ask it to, and nobody watches. wim's secret check catches accidents, not intent. An

@@ -156628,6 +156628,8 @@ metrics_exporter = "none"
 
 [features]
 apps = false
+image_generation = false
+plugins = false
 `;
 var FREE_KEYS = /* @__PURE__ */ new Set(["model", "model_reasoning_effort", "cli_auth_credentials_store"]);
 var RULES_FILE = "default.rules";
@@ -156669,7 +156671,7 @@ async function homeProblem(home2, rules, theirs) {
   const extra = files.find((f7) => f7 !== RULES_FILE);
   if (extra !== void 0) return `${join36(dir, extra)} would let Codex run more than wim's two commands: move it out of there, and restart the headless app-server`;
   if ((await fs28.readFile(join36(dir, RULES_FILE), "utf8").catch(() => "")).trimEnd() !== rules.trimEnd()) return `${join36(dir, RULES_FILE)} is not as wim printed it: ${again("rules")}`;
-  if (await fs28.access(join36(home2, "hooks.json")).then(() => true, () => false)) return `${join36(home2, "hooks.json")} would run programs outside the sandbox: move it out of there, and restart the headless app-server`;
+  for (const file2 of ["hooks.json", "environments.toml"].map((f7) => join36(home2, f7))) if (await fs28.access(file2).then(() => true, () => false)) return `${file2} would run programs outside the sandbox: move it out of there, and restart the headless app-server`;
   return void 0;
 }
 var isState = (x2) => {

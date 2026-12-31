@@ -29,7 +29,12 @@ export const CHAT_MAX_TURNS = 50;
 
 // ---- the Codex home ----
 
-/** Its config.toml: no analytics, no web search, no apps. Anything else in the file but FREE_KEYS stops the waker. */
+/**
+ * Its config.toml: no analytics, web search, apps, image generation (it writes files without the
+ * sandbox) or plugins (Codex would fetch the account's own, with their MCP servers and hooks).
+ * Anything else in the file but FREE_KEYS stops the waker. The names are Codex's
+ * (codex-rs/features/src/lib.rs, rust-v0.179.0), which only warns of one it does not know.
+ */
 export const HEADLESS_CONFIG = `web_search = "disabled"
 
 [analytics]
@@ -43,6 +48,8 @@ metrics_exporter = "none"
 
 [features]
 apps = false
+image_generation = false
+plugins = false
 `;
 /** What the person may add to it: nothing here runs a program or reaches a server. */
 const FREE_KEYS = new Set(["model", "model_reasoning_effort", "cli_auth_credentials_store"]);
@@ -94,7 +101,7 @@ export async function homeProblem(home: string, rules: string, theirs: readonly 
   const extra = files.find((f) => f !== RULES_FILE);
   if (extra !== undefined) return `${join(dir, extra)} would let Codex run more than wim's two commands: move it out of there, and restart the headless app-server`;
   if ((await fs.readFile(join(dir, RULES_FILE), "utf8").catch(() => "")).trimEnd() !== rules.trimEnd()) return `${join(dir, RULES_FILE)} is not as wim printed it: ${again("rules")}`;
-  if (await fs.access(join(home, "hooks.json")).then(() => true, () => false)) return `${join(home, "hooks.json")} would run programs outside the sandbox: move it out of there, and restart the headless app-server`;
+  for (const file of ["hooks.json", "environments.toml"].map((f) => join(home, f))) if (await fs.access(file).then(() => true, () => false)) return `${file} would run programs outside the sandbox: move it out of there, and restart the headless app-server`;
   return undefined;
 }
 

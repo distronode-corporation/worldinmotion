@@ -312,7 +312,9 @@ describe("the Codex home", () => {
     for (const [text, keys] of [
       [HEADLESS_CONFIG.replace('web_search = "disabled"', ""), "web_search"],
       [HEADLESS_CONFIG.replace('"disabled"', '"live"'), "web_search"],
-      [HEADLESS_CONFIG.replace("apps = false", "apps = true"), "features"],
+      ...["apps", "plugins", "image_generation"].flatMap((f) => [[HEADLESS_CONFIG.replace(`${f} = false\n`, ""), "features"], [HEADLESS_CONFIG.replace(`${f} = false`, `${f} = true`), "features"]] as const),
+      // As the first version of this mode printed it.
+      [HEADLESS_CONFIG.replace(/^(plugins|image_generation) = false\n/gm, ""), "features"],
       [`${HEADLESS_CONFIG}hooks = true\n`, "features"],
       [`${HEADLESS_CONFIG}[mcp_servers.x]\ncommand = "x"\n`, "mcp_servers"],
       [`notify = ["x"]\n${HEADLESS_CONFIG}[projects."/work/app"]\ntrust_level = "trusted"\n`, "notify, projects"],
@@ -329,6 +331,10 @@ describe("the Codex home", () => {
     expect(await check(w.o)).toMatchObject({ woke: expect.any(String) });
   });
 
+  it("turns off, by the names Codex 0.179.0 has for them, what would work outside the sandbox", () => {
+    expect(HEADLESS_CONFIG.split("\n")).toEqual(expect.arrayContaining(['web_search = "disabled"', "[features]", "apps = false", "image_generation = false", "plugins = false"]));
+  });
+
   it("says so itself when the settings change between the two looks at them", async () => {
     for (const text of ["= x", undefined]) {
       const w = await world();
@@ -337,7 +343,7 @@ describe("the Codex home", () => {
     }
   });
 
-  it("starts nothing when it holds other rules, none, or hooks", async () => {
+  it("starts nothing when it holds other rules, none, hooks or other places to run commands", async () => {
     const w = await world();
     await w.item();
     await fs.writeFile(w.rules, RULES.replace(/host_executable.*\n/, ""));
@@ -349,9 +355,11 @@ describe("the Codex home", () => {
     await fs.writeFile(join(w.home, "rules", "more.rules"), "");
     await none(w, /more\.rules would let Codex run more than wim's two commands/);
     await fs.rename(join(w.home, "rules", "more.rules"), join(w.home, "rules", "notes.txt"));
-    await fs.writeFile(join(w.home, "hooks.json"), "{}");
-    await none(w, /hooks\.json would run programs outside the sandbox/);
-    await fs.rm(join(w.home, "hooks.json"));
+    for (const name of ["hooks.json", "environments.toml"]) {
+      await fs.writeFile(join(w.home, name), "");
+      await none(w, new RegExp(`${name.replace(".", "\\.")} would run programs outside the sandbox`));
+      await fs.rm(join(w.home, name));
+    }
     expect(await check(w.o)).toMatchObject({ woke: expect.any(String) });
   });
 

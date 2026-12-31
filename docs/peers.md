@@ -949,11 +949,13 @@ What limits the chat:
 - **It approves nothing.** What the sandbox does not allow fails. If Codex asks for something anyway, wim
   refuses and stops the turn. It also stops a turn after 30 minutes. If Codex does not confirm the
   read-only sandbox without network, no turn starts.
-- **It has no web search, apps, MCP servers or hooks.** Those would work outside the sandbox. The printed
-  `config.toml` turns web search off with `web_search = "disabled"` and apps with `apps = false`. At
-  every check wim compares the file with what it prints, and starts nothing when it differs. You may add
-  only `model`, `model_reasoning_effort` and `cli_auth_credentials_store`. wim does not see settings that a
-  system-wide Codex configuration adds.
+- **It has no web search, apps, plugins, MCP servers, hooks or image generation.** Those would work
+  outside the sandbox. The printed `config.toml` turns web search off with `web_search = "disabled"`,
+  apps with `apps = false`, image generation, which writes files, with `image_generation = false`, and
+  plugins with `plugins = false`: Codex would otherwise fetch the ones your ChatGPT account has. At every
+  check wim compares the file with what it prints, and starts nothing when it differs. You may add only
+  `model`, `model_reasoning_effort` and `cli_auth_credentials_store`. wim does not see settings that a
+  system-wide Codex configuration, device management or your organization's Codex account adds.
 
 A Codex permission profile that denies reading some files does not help: with it, the rules no longer let
 `wim send` out of the sandbox, so Codex cannot answer.
@@ -1006,8 +1008,10 @@ Run the steps in one terminal window: later ones use the names set in earlier on
    prefix_rule(pattern = ["wim", "send", "--as", "codex-headless", "--mesh", "<mesh id>"], decision = "allow")
    ```
 
-   Do not leave out the first line: without it, any file named wim that Codex can write runs outside the
-   sandbox. This check must match nothing (its first line reads your mesh's id from the file):
+   Do not leave out the first line: without it, any file named wim, called by its full path, runs outside the
+   sandbox. The plain word `wim` runs the first one on your login shell's PATH: `$SHELL -lc 'command -v wim'`
+   must print the path in that line, and that PATH must hold no relative directory (such as
+   `./node_modules/.bin`). This check must match nothing (its first line reads your mesh's id from the file):
 
    ```sh
    MESH="$(sed -n 's/.*"send".*"--mesh", "\([^"]*\)".*/\1/p' ~/.codex-headless/rules/default.rules)"
@@ -1026,10 +1030,14 @@ Run the steps in one terminal window: later ones use the names set in earlier on
 6. Send `codex-headless@<this device>` a message from another session. The log names the new chat, and the
    answer arrives.
 
-Print and install all four again after you move wim or Node.js, and restart the app-server after any change
-to the two files: Codex reads them when it starts. On Linux, run the same two commands with a service manager
-of your own, with the environment the printed agents have. The setup fits one session: a second one needs
-another Codex home, and other names for its agents.
+Print and install all four again after you move wim or Node.js, and restart the app-server after any
+change to the two files: Codex reads them when it starts (`launchctl kickstart -k gui/$(id
+-u)/dev.worldinmotion.codex-headless-appserver`). After an update of wim, the waker's log can say that
+one of the two files is not as wim printed it. Nothing is answered until you print that file again, add
+back any line of your own at the top of it, and restart the app-server; what came in the last 24 hours is
+answered then. On Linux, run the same two commands with a service manager of your own, with the
+environment the printed agents have. The setup fits one session: a second one needs another Codex home,
+and other names for its agents.
 
 #### What to know about the headless chat
 
