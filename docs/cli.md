@@ -147,6 +147,7 @@ wim run codex|gemini|antigravity|cursor|copilot [--prompt <text>]
 
 ```text
 wim codex panel-wake [--as <name>] [--once] | wim codex panel-wake units --launchd [server|wake] [--as <name>] (experimental)
+wim codex panel-wake --mode headless --codex-home <dir> --cwd <dir> [--as <name>] [--once] | wim codex panel-wake units --launchd [config|rules|server|wake] --mode headless --codex-home <dir> --cwd <dir> [--as <name>] [--codex <path>] (experimental: answers with no panel open)
 wim codex panel-bridge [--codex <path>] -- <codex arguments> (experimental: the Codex panel's chatgpt.cliExecutable runs it)
 wim codex desktop-wake --thread <chat id> [--as <name>] [--codex <path>] [--once] | wim codex desktop-wake unit --launchd|--systemd --thread <chat id> [--as <name>] [--codex <path>] (experimental)
 ```
@@ -291,9 +292,10 @@ wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor
 | `--auto` | invite | invite: admit the first device that uses the code, with no comparison code (for an unattended machine you control); never trusts it |
 | `--budget` | test | test: a time limit for the whole run, in whole seconds (1 to 86400) |
 | `--cli` | agent | agent runner: run the job through Codex CLI (`codex`) or Antigravity CLI (`agy`), read-only, instead of the Agent SDK; agent install, uninstall, doctor: the worker for that CLI |
-| `--codex` | codex | codex panel-bridge: the real codex binary to run for every command that is not the panel's own app-server (default: the newest VS Code Codex extension's); codex desktop-wake: the codex inside the ChatGPT app, when that is installed elsewhere |
+| `--codex` | codex | codex panel-bridge: the real codex binary to run for every command that is not the panel's own app-server (default: the newest VS Code Codex extension's); codex panel-wake units `--mode headless`: the same, for the printed app-server; codex desktop-wake: the codex inside the ChatGPT app, when that is installed elsewhere |
+| `--codex-home` | codex | codex panel-wake `--mode headless`: the Codex home made for that chat only, never your own |
 | `--config` | agent | agent runner: the runner's own config file |
-| `--cwd` | agent | agent install: the directory the worker's model may read and search |
+| `--cwd` | agent, codex | agent install: the directory the worker's model may read and search; codex panel-wake `--mode headless`: the directory Codex works in |
 | `--device` | held, peers | held clear: the sending device, by id or name; peers forget: forget every offline session of this device |
 | `--dry-run` | agent, night-watch | night-watch test-call, test-sms: resolve the secrets and print what would be sent; no call, no SMS, no provider request; night-watch run: log each page instead of placing it; night-watch service install, uninstall, agent install, uninstall: print every file and command, change nothing |
 | `--environment` | ci | ci allow: take only notices from jobs in this deployment environment (on GitLab, a protected one) |
@@ -317,7 +319,7 @@ wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor
 | `--mark-read` | inbox | inbox: mark what was printed as read, even into a pipe or file |
 | `--mesh` | every command | which mesh, when this device is in more than one (or `WIM_MESH`) |
 | `--min-severity` | alerts | alerts serve: skip alerts below `info`, `warning`, `error` or `critical` |
-| `--mode` | agent | agent init: `direct` (the built-in runner) or `privileged` (a root runner behind one sudoers line) |
+| `--mode` | agent, codex | agent init: `direct` (the built-in runner) or `privileged` (a root runner behind one sudoers line); codex panel-wake: `headless` answers in a chat of its own, with no panel open |
 | `--name` | init, join, recover, setup | the device name (default: the host name) |
 | `--no-recovery` | init, mesh | create the mesh with no recovery code |
 | `--once` | agent, codex, night-watch | agent run: run one job from a runner request on stdin, without the mesh; night-watch run: one pass, then exit; codex panel-wake, desktop-wake: one check, then exit |
