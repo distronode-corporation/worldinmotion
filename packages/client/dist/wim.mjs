@@ -169241,12 +169241,15 @@ async function putAside(keys, name, s3) {
   await keys.remember(asideKey(name), s3.sid, s3.resume);
   await keys.forget(`cli:${name}`, s3.sid);
 }
+async function endOwn(s3) {
+  await s3.stop({ ended: true });
+  if (s3.isNew && s3.state.cursor === 0 && await s3.holdsNothing().catch(() => false)) await fs33.rm(s3.files.dir, { recursive: true, force: true }).catch(() => void 0);
+}
 async function orStop(s3, use, its = false) {
   try {
     return await use();
   } catch (error64) {
-    await s3.stop({ ended: its }).catch(() => void 0);
-    if (its && s3.state.address === void 0) await fs33.rm(s3.files.dir, { recursive: true, force: true }).catch(() => void 0);
+    await (its ? endOwn(s3) : s3.stop()).catch(() => void 0);
     throw error64;
   }
 }
@@ -169408,7 +169411,7 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
           others: async () => {
             const s3 = await ctx.session("board", { keyed: false, connectMs: Math.min(io.connectMs ?? BOARD_CONNECT_MS, BOARD_CONNECT_MS) });
             const forPane = agentEnv(env4) === void 0;
-            const stop = () => s3.stop({ ended: true });
+            const stop = () => endOwn(s3);
             await s3.listPeers().catch(async (error64) => {
               await stop();
               throw error64;
