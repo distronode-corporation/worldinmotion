@@ -524,6 +524,25 @@ describe("a session whose key is known", () => {
     expect(await new HeldBox(other.heldDir, FS).count()).toBe(how === "approve" ? 1 : 0);
   }, 30_000);
 
+  it.each([["a file it holds", "session.json"], ["a file it holds", "session.copy.json"], ["a message, as it runs", "session.copy.json"]] as const)("gets no approval and no resume of %s left for later when a newer version wrote its %s", async (what, file) => {
+    const w = await world("key");
+    const { files } = w.old;
+    const id = await hold(files, w.peer.device.id);
+    const box = new HeldBox(files.heldDir, FS);
+    if (what === "a file it holds") await box.add({ ...(await box.get(id))!, kind: "file", fileInfo: { blob: ulid(), name: "note.txt", size: 1, mime: "text/plain", chunks: 1, sha256: "A".repeat(43) } } as never);
+    else {
+      await fs.writeFile(files.liveLock, String(LIVE_PID));
+      cleanup.push(() => fs.rm(files.liveLock, { force: true }));
+    }
+    await fs.writeFile(join(files.dir, file), '{"v":2}');
+    const all = async () => [await fs.readdir(files.heldDir), await fs.readdir(files.controlDir).catch(() => [])];
+    const before = await all();
+    for (const run of [() => decideHeld(w.old.mesh, id, "approve", FS, Date.now), () => resumeEverywhere(w.old.mesh, "peer@two", FS, Date.now)]) {
+      await expect(run()).rejects.toThrow(`${file} was written by a newer version of wim`);
+      expect(await all()).toEqual(before);
+    }
+  }, 30_000);
+
   it("resumes by itself while this same process runs it, and no write of its own is undone", async () => {
     const w = await world("key");
     const s = await ready(await w.open());

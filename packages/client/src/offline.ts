@@ -217,8 +217,12 @@ export async function decideHeld(mesh: MeshFiles, id: string, verdict: Verdict, 
         });
     // Its session decided it since the look above, or another command did.
     if (here?.done === false || (here === undefined && !(await stillHeld()))) continue;
-    if (here === undefined && decision !== undefined) await box.leaveDecision(decision);
-    else if (here === undefined) await box.mark(id, verdict);
+    if (here === undefined) {
+      // Nor is one left for a session whose state a newer version wrote.
+      await files.toOpen();
+      if (decision !== undefined) await box.leaveDecision(decision);
+      else await box.mark(id, verdict);
+    }
     n++;
   }
   return n;
@@ -244,6 +248,7 @@ export async function resumeEverywhere(mesh: MeshFiles, peer: string, env: FsEnv
         released += here.done;
         continue;
       }
+      await files.toOpen();
       // Before the mark, as the session may act on that at once.
       const items = (await heldByPause(new HeldBox(files.heldDir, env), device!, decision)).length;
       // With the keys in the signer, the session gets the signed resume; a marker would be refused.
