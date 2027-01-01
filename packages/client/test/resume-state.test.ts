@@ -14,7 +14,7 @@ import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { fsOps } from "../src/fsx.ts";
 import { HeldBox } from "../src/held.ts";
 import { MeshFiles } from "../src/mesh.ts";
-import { decideHeld, listAllHeld } from "../src/offline.ts";
+import { decideHeld, listAllHeld, resumeEverywhere } from "../src/offline.ts";
 import { countAbove, parseSessionState, SessionFiles, SessionKeys, type SessionState } from "../src/session.ts";
 import { itemName } from "../src/spool.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, sessionOpts, until } from "./helpers.ts";
@@ -343,6 +343,33 @@ describe("a session whose key is known", () => {
     expect(await decideHeld(w.old.mesh, id, "approve", FS, Date.now)).toBe(1);
     expect([await fs.readFile(w.old.files.copyPath, "utf8"), await fs.readFile(w.old.files.statePath, "utf8").catch(() => "none")]).toEqual([copy, "none"]);
     await comes(await w.open(), "HELD");
+  }, 30_000);
+
+  /** A held message `p`, as one that the breaker holds or as another, in the session's directory. */
+  const hold = async (files: SessionFiles, device: string): Promise<string> => {
+    const id = ulid();
+    const entry = { dir: "in" as const, peer: "peer@two", device, id, kind: "msg" as const, at: 1, text: "HELD" };
+    await new HeldBox(files.heldDir, FS).add({ id, from: "peer@two", device, kind: "msg", at: 1, preview: "n", rendered: "HELD", reason: "breaker", entry });
+    return id;
+  };
+
+  it.each([["session.json", "approve"], ["session.copy.json", "approve"], ["session.json", "resume"], ["session.copy.json", "resume"]] as const)("is left as it is when a newer version wrote its %s: nothing in it is decided at the command line (%s)", async (file, how) => {
+    const w = await world("key");
+    const id = await hold(w.old.files, w.peer.device.id);
+    const path = join(w.old.files.dir, file);
+    await fs.writeFile(path, '{"v":2}');
+    const all = async () => {
+      const names = (await fs.readdir(w.old.files.dir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile() && !e.name.endsWith(".lock.ns")).map((e) => join(e.parentPath, e.name)).sort();
+      return Promise.all(names.map(async (n) => [n, await fs.readFile(n, "utf8")]));
+    };
+    const before = await all();
+    // Another session, which comes after this one in the list, is resumed all the same.
+    const other = new SessionFiles(w.old.mesh, ulid(Date.now() + 1000), FS);
+    await hold(other, w.peer.device.id);
+    const run = how === "approve" ? decideHeld(w.old.mesh, id, "approve", FS, Date.now) : resumeEverywhere(w.old.mesh, "peer@two", FS, Date.now);
+    await expect(run).rejects.toThrow(`${file} was written by a newer version of wim`);
+    expect(await all()).toEqual(before);
+    expect(await new HeldBox(other.heldDir, FS).count()).toBe(how === "approve" ? 1 : 0);
   }, 30_000);
 
   it("does not take again what it had before, though the relay never heard of that", async () => {

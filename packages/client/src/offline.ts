@@ -54,6 +54,9 @@ function whileOffline<T>(files: SessionFiles, edit: () => Promise<T>): Promise<{
   );
 }
 
+/** whileOffline for a decision: refused, before anything is delivered or written, when a newer version wrote the session's state. */
+const decideOffline = <T>(files: SessionFiles, edit: () => Promise<T>): ReturnType<typeof whileOffline<T>> => whileOffline(files, () => files.toOpen().then(edit));
+
 /**
  * Drops the held feed lines past their bound (feeds.ts) in every session no live process runs; a
  * session that runs drops its own (MeshSession reviewHeld), as does one this process runs (a UI's
@@ -208,7 +211,7 @@ export async function decideHeld(mesh: MeshFiles, id: string, verdict: Verdict, 
     const stillHeld = async (): Promise<boolean> => (await box.get(id)) !== undefined;
     const here = later
       ? undefined
-      : await whileOffline(files, async () => {
+      : await decideOffline(files, async () => {
           if (!(await stillHeld())) return false;
           await new OfflineSession(mesh, files, config, env, now).run([row], (o) => o.apply(row, verdict));
           return true;
@@ -225,25 +228,29 @@ export async function decideHeld(mesh: MeshFiles, id: string, verdict: Verdict, 
 /**
  * Lifts a breaker pause on `peer` in every session, releasing what the breaker held. A session
  * another process runs gets a marker and does it itself; any other is edited with its lock
- * (whileOffline), so a session that starts meanwhile does not take back a pause this is removing.
+ * (whileOffline), so a session that starts meanwhile does not take back a pause this is removing. One
+ * that cannot be edited keeps no other waiting: the first error is thrown once all were seen to.
  */
 export async function resumeEverywhere(mesh: MeshFiles, peer: string, env: FsEnv, now: () => number, skipSid?: string, decision?: Decision): Promise<number> {
   let released = 0;
   const config = await mesh.loadConfig();
   const device = peer.split("@")[1];
+  const failed: unknown[] = [];
   for (const sid of (await listSessions(mesh)).filter((s) => s !== skipSid)) {
     const files = new SessionFiles(mesh, sid, env);
     // This process may run the session itself (a UI's events process): it holds the lock already.
     const edit = (): Promise<number> => resumeOffline(mesh, files, device!, config, env, now, decision);
-    const here = (await files.holds()) ? { done: await edit() } : await whileOffline(files, edit);
-    if (here === undefined) {
+    try {
+      const here = (await files.holds()) ? { done: await edit() } : await decideOffline(files, edit);
+      if (here !== undefined) released += here.done;
       // With the keys in the signer, the session gets the signed resume; a marker would be refused.
-      if (decision !== undefined) await new HeldBox(files.heldDir, env).leaveDecision(decision);
+      else if (decision !== undefined) await new HeldBox(files.heldDir, env).leaveDecision(decision);
       else await writeAtomic(join(files.controlDir, `resume-${peer}`), "", env);
-      continue;
+    } catch (error) {
+      failed.push(error);
     }
-    released += here.done;
   }
+  if (failed.length > 0) throw failed[0];
   return released;
 }
 
