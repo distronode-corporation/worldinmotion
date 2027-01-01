@@ -78,6 +78,8 @@ body line with a bracket.
 - **Headless Codex (`wim codex panel-wake --mode headless`) tells the sender also when the look at its mail
   failed.** A message the turn left unread got no automatic answer when the inbox could not be read as the
   turn ended. The next check looks again now.
+- **A held message approved again at the command line after a crash is delivered once.** The first
+  `wim held approve` could stop after it delivered the message and before it took it out of the held ones.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.

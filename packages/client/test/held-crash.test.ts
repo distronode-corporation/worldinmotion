@@ -135,4 +135,22 @@ describe("a stop between the spool and held/", () => {
     expect(await again.held.list()).toEqual([]);
     expect(await msgs(again)).toEqual(["1", "2"]);
   }, 30_000);
+
+  it.each(["markDelivered", "settle"] as const)("at the command line, when an approve that stopped before %s is given again: delivered once", async (step) => {
+    const { relay, mesh, devices, b, id, holder } = await heldTwo();
+    await b.stop();
+    const files = new MeshFiles(devices[1]!.home.meshDir(mesh), FS);
+    const box = HeldBox.prototype as unknown as Record<string, (id: string) => Promise<void>>;
+    const real = box[step]!;
+    box[step] = () => Promise.reject(crash());
+    try {
+      await expect(decideHeld(files, id, "approve", FS, Date.now)).rejects.toThrow(/stopped here/);
+    } finally {
+      box[step] = real;
+    }
+    expect(await decideHeld(files, id, "approve", FS, Date.now)).toBe(1);
+    const held = new HeldBox(b.files.heldDir, FS);
+    expect([await held.list(), await held.deliveredMarks()]).toEqual([[], []]);
+    expect(await msgs(await session(devices[1]!, mesh, relay, holder))).toEqual(["1", "2"]);
+  }, 30_000);
 });

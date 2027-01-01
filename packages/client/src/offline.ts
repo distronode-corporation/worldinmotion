@@ -68,6 +68,8 @@ export async function expireOffline(mesh: MeshFiles, env: FsEnv, now: number): P
  */
 class OfflineSession {
   private opened: Promise<Spool> | undefined;
+  /** The ids in the spool, or marked delivered, before this command wrote any: an approval that stopped half way left its item there and in held/. */
+  private delivered: Promise<ReadonlySet<string>> | undefined;
   private wrote = false;
   private readonly box: HeldBox;
   private readonly files: SessionFiles;
@@ -86,6 +88,9 @@ class OfflineSession {
     if (verdict === "refuse") return this.box.remove(item.id);
     this.opened ??= this.files.load().then((state) => Spool.open(this.files.spoolDir, this.env, state?.spool ?? 0));
     const spool = await this.opened;
+    // Only taking it out is left to do then, as when the session next runs (MeshSession.settleDelivered).
+    this.delivered ??= Promise.all([spool.onDisk(), this.box.deliveredMarks()]).then(([items, marks]) => new Set([...items.map((i) => i.id), ...marks]));
+    if ((await this.delivered).has(item.id)) return this.box.settle(item.id);
     // A CI notice was framed when it arrived, and only ever informs (SPEC section 18).
     const framed = item.ci === undefined ? releasedFrame(this.config, item.device, item.entry, true) : { rendered: item.rendered, relayed: true as const, informs: true as const };
     // In the spool before it leaves held/, as in a live session: if this stops in between, the
