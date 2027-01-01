@@ -7,7 +7,7 @@
 
 import { b64u, isName, isUlid, randomBytes, sanitizeForDisplay, sha256, ulid, utf8 } from "@worldinmotion/protocol";
 import { join } from "node:path";
-import { claimLock, FOREIGN_LOCK_STALE_MS, foreignLock, listDir, lockHeld, lockMine, readJson, readText, refreshLock, releaseLock, removeFile, whileBusy, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
+import { claimLock, FOREIGN_LOCK_STALE_MS, foreignLock, listDir, lockHeld, lockMine, readJson, readText, readUndamaged, refreshLock, releaseLock, removeFile, whileBusy, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 
 export type SessionState = {
@@ -335,7 +335,9 @@ export class SessionKeys {
     const cutoff = this.now() - SESSION_KEY_TTL_MS;
     for (const name of await listDir(this.mesh.keysDir)) {
       const path = join(this.mesh.keysDir, name);
-      const raw = (await readJson(path).catch(() => undefined)) as Partial<KeyEntry> | undefined;
+      const raw = (await readUndamaged(path).catch(() => null)) as Partial<KeyEntry> | null | undefined;
+      // Not read now: it holds the secret that takes a session back, with its unread mail, so it stays.
+      if (raw === null) continue;
       if (raw === undefined || typeof raw.used !== "number" || raw.used < cutoff) await removeFile(path);
     }
   }

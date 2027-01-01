@@ -2693,9 +2693,9 @@ export class MeshSession extends EventEmitter {
       if (this.o.asks?.() !== true) return;
       const paused = new Set(this.breaker.kept().map((p) => p.peer));
       const marks = new Set(await listDir(this.files.heldDir));
-      for (const id of early) {
-        const item = await this.held.get(id);
-        if (item === undefined || marks.has(`${id}.refuse`) || paused.has(item.device) || this.breaker.headroom(item.device) === 0) continue;
+      for (const item of (await this.held.list()).filter((i) => early.includes(i.id))) {
+        const { id } = item;
+        if (marks.has(`${id}.refuse`) || paused.has(item.device) || this.breaker.headroom(item.device) === 0) continue;
         this.breaker.count(item.device, Number(await this.decideEach(id, "approve", "person")));
         this.countsChanged = true;
       }
@@ -3184,12 +3184,14 @@ export class MeshSession extends EventEmitter {
         // A send request is only for a session that takes them; others leave it for the CLI.
         if (req !== null && this.o.handover !== true) continue;
         const path = join(this.files.controlDir, name);
-        const body = req === null ? undefined : await readJson(path).catch(() => undefined);
+        const read = req === null ? { body: undefined } : await readUndamaged(path).then((body) => ({ body }), () => undefined);
+        // Nor one that cannot be read yet.
+        if (read === undefined) continue;
         // Taking a request is removing it: one that cannot be removed yet is left for the next pass.
         if (!(await tryRemove(path, this.o.env))) continue;
         if (m !== null && this.signed) this.log(`wim: ${unsignedRefusal(`resume of ${sanitizeForDisplay(m[1]!)}`)}`);
         else if (m !== null) void this.onQueue(() => this.resumeNow(m[1]!, "file")).catch((e: unknown) => this.log(`wim: housekeeping: ${(e as Error).message}`));
-        if (req !== null && this.o.handover === true) await this.handOverSend(req[1]!, body);
+        if (req !== null && this.o.handover === true) await this.handOverSend(req[1]!, read.body);
       }
       await this.book.reload();
       // Rotation and deletion on schedule; a new prekey goes out with the card below.
@@ -3201,6 +3203,8 @@ export class MeshSession extends EventEmitter {
       this.flushCiDrops();
       await this.takeWatchDrops();
       await this.pushKept();
+      // An item that cannot be read is looked at until it can be, or is given up.
+      if (this.spool.stuck) await this.spool.unreadNow();
     } catch (error) {
       this.log(`wim: housekeeping: ${(error as Error).message}`);
       // An item that cannot be read is looked at until it can be, or is given up.
@@ -3701,8 +3705,11 @@ export class MeshSession extends EventEmitter {
    * there, in this session and in the device's other sessions, as `wim held resume` does.
    */
   private async applyMark(id: string, mark: Mark): Promise<void> {
+    const read = await this.held.get(id).then((item) => ({ item }), () => undefined);
+    // Not read now: the mark was taken, so it is left again for the next pass.
+    if (read === undefined) return this.held.mark(id, mark);
+    const { item } = read;
     if (mark !== "resume") return this.decideNow(id, mark, "file");
-    const item = await this.held.get(id);
     // A policy hold has no pause to lift: the item alone is approved.
     if (item?.reason !== "breaker" || (await this.resumeNow(item.from, "file")) === 0) return this.decideNow(id, "approve", "file");
     await resumeEverywhere(this.o.mesh, item.from, this.o.env, this.now, this.sid);
@@ -3734,10 +3741,12 @@ export class MeshSession extends EventEmitter {
   private async restorePauses(): Promise<void> {
     const file = await readBreakerFile(this.files.breakerPath);
     const held = await this.held.list();
+    // With one that cannot be read, no pause is known to hold nothing.
+    const whole = held.length === (await this.held.count());
     for (const r of file.pauses) {
       const { from, told, ...pause } = r;
       // A pause idle notices tripped holds no message of its own, and is kept all the same.
-      if (pause.wake !== true && !held.some((h) => h.reason === "breaker" && h.device === pause.peer && h.pause !== undefined && h.pause.at === pause.at)) {
+      if (pause.wake !== true && whole && !held.some((h) => h.reason === "breaker" && h.device === pause.peer && h.pause !== undefined && h.pause.at === pause.at)) {
         for (const to of told) this.pendingLifts.add(to);
         continue;
       }
@@ -3970,7 +3979,7 @@ export class MeshSession extends EventEmitter {
   // ---- tasks ----
 
   private async tasks(): Promise<Record<string, TaskRecord>> {
-    const raw = (await readJson(this.files.tasksPath).catch(() => undefined)) as Record<string, TaskRecord> | undefined;
+    const raw = (await readUndamaged(this.files.tasksPath)) as Record<string, TaskRecord> | undefined;
     return typeof raw === "object" && raw !== null ? raw : {};
   }
 
@@ -4667,15 +4676,19 @@ export class MeshSession extends EventEmitter {
 
   // ---- leases ----
 
-  private async leaseNames(): Promise<Record<string, string>> {
-    const raw = (await readJson(this.o.mesh.leaseNamesPath).catch(() => undefined)) as Record<string, string> | undefined;
+  /** The leases' plain names by key; none when the file cannot be read, which for a change (`changing`) rejects. */
+  private async leaseNames(changing = false): Promise<Record<string, string>> {
+    const raw = (await readUndamaged(this.o.mesh.leaseNamesPath).catch((error: unknown) => {
+      if (changing) throw error;
+    })) as Record<string, string> | undefined;
     return typeof raw === "object" && raw !== null ? raw : {};
   }
 
   private async keyFor(name: string): Promise<string> {
     const key = leaseKey(this.config.mesh, name);
-    const names = await this.leaseNames();
-    if (names[key] !== name) await writeJson(this.o.mesh.leaseNamesPath, { ...names, [key]: name }, this.o.env);
+    // Not read now: the lease goes on, and a later one writes the name. Written over, all others would be gone.
+    const names = await this.leaseNames(true).catch(() => undefined);
+    if (names !== undefined && names[key] !== name) await writeJson(this.o.mesh.leaseNamesPath, { ...names, [key]: name }, this.o.env);
     return key;
   }
 

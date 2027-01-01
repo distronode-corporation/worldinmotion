@@ -62,6 +62,9 @@ body line with a bracket.
 
 ### Fixed
 
+- **More files that cannot be read for a moment are no longer taken as empty.** wim could then forget other tasks
+  to answer, leases' names, running pauses or how to take a session back, or use up your approval of a held
+  message. `wim signer decrypt` stops instead of losing the keys of messages on their way.
 - **A very long branch or folder name with an emoji no longer hides the whole session card** from other devices.
 - **`wim test` passes in a temporary directory with a space in its name.**
 - **Ctrl-C ends `wim run` also when the agent ignores it.** Before, it could wait for ever.

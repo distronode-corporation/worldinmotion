@@ -16,7 +16,7 @@ import { AgentError, AgentLog, AgentServer, answers, Signer, type Desk, type Per
 import { agentDir, agentEndpoint, agentLogPath, endpointFiles, readAgentSettings, retireEndpoint, startLockPath, writeAgentSettings } from "./agentpath.ts";
 import type { CliIO } from "./cli.ts";
 import { SetupError } from "./errors.ts";
-import { ensureDir, readJson, readText, withLock, writeAtomic, writeJson } from "./fsx.ts";
+import { ensureDir, readText, readUndamaged, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import type { Home } from "./home.ts";
 import { agentEnv, cannotConfirm, notAPerson, personOnly, requirePerson } from "./secretout.ts";
 import { askGui, chooseGui, CONFIRM_SECONDS, confirmGui, passphraseGui, autostartStatus, disableAutostart, enableAutostart, GUI_AGAIN, GUI_ASK, KEYRING_WARNING, keyringAccount, keyringClear, keyringKind, keyringRead, keyringStore, NO_KEYRING, PERMIT_PASSPHRASE_TITLE, SETTING_TITLE, type AutostartOptions, type Programs } from "./autostart.ts";
@@ -572,12 +572,12 @@ async function unlock(ctx: AgentCtx): Promise<number> {
   return launch(ctx, passphrase);
 }
 
-/** Each mesh's `prekeys.json`, rewritten entry by entry under its lock. */
+/** Each mesh's `prekeys.json`, rewritten entry by entry under its lock. Rejects when one cannot be read. */
 async function eachPrekeyFile(home: Home, rewrite: (entry: Record<string, unknown>) => Record<string, unknown> | undefined): Promise<void> {
   for (const mesh of await home.meshIds()) {
     const path = join(home.meshDir(mesh), "prekeys.json");
     await withLock(`${path}.lock`, async () => {
-      const raw = (await readJson(path).catch(() => undefined)) as { v?: unknown; keys?: unknown } | undefined;
+      const raw = (await readUndamaged(path)) as { v?: unknown; keys?: unknown } | undefined;
       if (raw?.v !== 1 || !Array.isArray(raw.keys)) return;
       const keys = (raw.keys as unknown[]).flatMap((e) => {
         // An entry that is not a prekey with its secret is dropped, as the prekey store would.
