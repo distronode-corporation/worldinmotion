@@ -175,6 +175,7 @@ $WIM_HOME/
     roster.lock                admin signing lock (H1)
     claude.lock                held while a mapping in claude/ is written or removed
     open-<name>.lock           held while a command looks for the CLI session <name> and opens it
+    send-<name>.lock           held while a send beside another command of <name> gets its session
   agents/<name>/         0700  a CLI worker made by `wim agent install --cli` (its service is
                                `wim-agent-<name>` under systemd, `dev.worldinmotion.agent.<name>`
                                under launchd); written by the install; uninstall removes the
@@ -763,7 +764,8 @@ CLI session's name like any running command: only a session whose `handover` fil
 process holding `live.lock` counts as a `wim watch`, so a second `wim send` or `wim
 wait-idle` meanwhile runs in a session of its own, `name-N`, instead of handing over. A peer may
 answer that one at any time, so it is never ended: it stays offline under its key `send:<name>:1`, and
-the next such command uses it again without reading what waits there. Several at once take
+the next such command uses it again without reading what waits there. That key never expires, and it is
+given under a lock of its own (`send-<name>.lock`): a send that cannot have it in 5 seconds fails and sends nothing. Several at once take
 `send:<name>:2` and so on, so none waits for another, and no more sessions stay than ever ran at
 once. The command says on stderr which address it had and how many messages wait there; `wim inbox
 --as name-N` reads them, and `wim inbox` under the name itself does not. `wim peers` only looks, and
@@ -772,7 +774,9 @@ is busy (try again, or `--as` another name). A command looks for a live holder o
 the session in one step, under `meshes/<mesh>/open-<name>.lock`, so two that start together never make two
 sessions of one name. It waits at most 5 seconds in all, for that lock and for a check of
 `wim codex panel-wake`. A client before 3.0 takes no such lock, so `wim inbox`, `wim watch` and the
-waker also compare the name the relay gave. A session they just made that got `name-N` stays
+waker also compare the name the relay gave. A terminal command's session belongs to the name it is
+given: `asked` is that name then, so no later open takes it for another one, under which the client
+would drop what waits for the address it had. So one they asked `name` for that got `name-N` stays
 offline under that name, since a peer may have written to it: the relay drops it after a day with
 nothing queued. It is never taken for the name asked for, and the next try only asks with it whether
 the name is still taken (`wim send` goes on in it, beside a terminal session), so there is one at most. While another command reads that one, the answer is

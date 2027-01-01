@@ -260,6 +260,10 @@ export class MeshFiles {
   openLock(name: string): string {
     return join(this.dir, `open-${name}.lock`);
   }
+  /** Held while a send beside another command of `name` gets its session (cli.ts beside). */
+  sendLock(name: string): string {
+    return join(this.dir, `send-${name}.lock`);
+  }
   sessionDir(sid: string): string {
     return join(this.sessionsDir, sid);
   }

@@ -185,6 +185,12 @@ export type SessionOptions = {
    */
   keyOnly?: boolean;
   /**
+   * The session belongs to the name the relay gives it, not to the one it asked for: no later open
+   * takes it for that one again (sameProject). Its mail is for the address it had, and under another
+   * name the client would drop what waits for it. For terminal commands, which are found by name.
+   */
+  ownName?: boolean;
+  /**
    * Takes over the offline session on this device that holds `name`, from any directory
    * (`--take`, `WIM_TAKE=1`): refused while a live process holds the name (MeshSession.claimState).
    */
@@ -1191,17 +1197,6 @@ export class MeshSession extends EventEmitter {
     return this.made;
   }
 
-  /**
-   * Keeps a session that got another name than the one asked for under the name it got: no key, and
-   * no rule for a restart (sameProject), takes it for the other name again. It is not to be ended,
-   * since a peer may have written to it by now: the relay deletes what it queued for a session that
-   * ends, and drops an offline one with nothing queued after a day.
-   */
-  async keepOwnName(): Promise<void> {
-    await this.save({ asked: this.state.name });
-    await new SessionKeys(this.o.mesh, this.o.env, this.now).forget(this.o.sessionKey!, this.sid);
-  }
-
   /** Whether the relay sent something on this connection that is not acked: an end would delete it there. */
   private leftWithRelay(): boolean {
     return this.heldLink !== undefined && this.heldLink === this.link;
@@ -1509,7 +1504,9 @@ export class MeshSession extends EventEmitter {
     const was = this.state.address ?? `${this.state.name}@${this.device.name}`;
     // The name asked for is kept beside the one assigned, so a `name-N` is taken back as `name`.
     const asked = this.state.asked ?? this.state.name;
-    await this.save({ name: ready.name, asked, address, cursor: Math.max(this.state.cursor, ready.cursor) });
+    // With `ownName`, from the first name it is given on. One an earlier version named otherwise stays as it is.
+    const own = this.o.ownName === true && (this.state.address === undefined || asked === this.state.name);
+    await this.save({ name: ready.name, asked: own ? ready.name : asked, address, cursor: Math.max(this.state.cursor, ready.cursor) });
     // The relay gave another name (another session on this device holds the one asked for): the
     // agent must learn its own address, or it gives peers one that does not reach it (issue #36).
     // The stranded sessions first: that notice names this session's address too.

@@ -43,7 +43,7 @@ import { checkingIn, standbyNote } from "./standby.ts";
 import { deviceForgotLines, deviceToForget, ForgottenList, isForgotten, sessionForgotLines, sessionToForget } from "./forgotten.ts";
 import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
-import type { SpoolItem } from "./spool.ts";
+import type { Spool, SpoolItem } from "./spool.ts";
 import { LIMITS } from "@worldinmotion/protocol";
 import { BOARD_USAGE, boardCommand, readBoardSettings } from "./board.ts";
 import { agentEnv, canConfirm, cannotConfirm, canShowSecret, confirmTyped, fetchHeldCode, holdForShow, notAPerson, personOnly, requirePerson, showPaths, SHOW_WINDOW_MINUTES, type ShowKind } from "./secretout.ts";
@@ -456,6 +456,7 @@ class Ctx {
     // `agent`: an agent reads this session (the Codex panel's), so it is not the person's own.
     if (opts.agent === true) delete base.asks;
     if (opts.card !== true) delete base.cwd;
+    base.ownName = true;
     const keys = new SessionKeys(base.mesh, this.fsEnv, this.io.now);
     const asked = opts.keyed === false ? "free" : await this.askAgain(base, name, opts.own === true);
     if (asked instanceof MeshSession) return this.saysFatal(asked);
@@ -476,11 +477,11 @@ class Ctx {
     // the name's own session when that is free by now, which is no throwaway one.
     const s = kept ?? (opts.sends !== true ? await MeshSession.open(o) : ((o.take === true ? await MeshSession.claim(o) : undefined) ?? (await this.beside(o, name))));
     if (kept === undefined && opts.keyed !== false && opts.sends !== true && s.isNew) this.ephemeral.add(s);
-    // Written before the relay names it, so a command that dies just after leaves the key (askAgain).
-    if (kept?.isNew === true) await keys.remember(asideKey(name), s.sid, s.state.resume);
-    await this.connect(s, heard);
-    if (opts.keyed !== false) await checkName(s, kept !== undefined, base.mesh, name, opts.own === true, keys, this.fsEnv);
-    return this.saysFatal(s);
+    return orStop(s, async () => {
+      await this.connect(s, heard);
+      if (opts.keyed !== false) await checkName(s, kept !== undefined, base.mesh, name, opts.own === true, keys, this.fsEnv);
+      return this.saysFatal(s);
+    });
   }
 
   /** Says a refusal for good later, while a long command runs. */
@@ -495,7 +496,8 @@ class Ctx {
    * for each that is in use at once, and the first free one is taken: no send waits for another
    * (a `wim send --wait` can last an hour), and no more stay than ever ran at once. It asks for
    * the first free `<name>-N` itself, never for `name`, which it would get while the relay does not
-   * know the holder.
+   * know the holder; short enough that the relay can number that one again without cutting it, and
+   * never the start of `name`, so that cannot make `name` of it either.
    */
   private async beside({ take: _, ...o }: SessionOptions, name: string): Promise<MeshSession> {
     const keys = new SessionKeys(o.mesh, this.fsEnv, this.io.now);
@@ -507,21 +509,21 @@ class Ctx {
         if (saved === undefined || saved.ended === true) {
           let own: string;
           let i = n;
-          do own = `${name.slice(0, 31 - `${++i}`.length)}-${i}`;
-          while ((await savedAs(o.mesh, own, this.fsEnv)) !== undefined);
-          // Without the key, so it is a new one for certain: the key could stand for another by now.
+          do own = `${name.slice(0, 28 - `${++i}`.length)}-${i}`;
+          while (name.startsWith(own) || (await savedAs(o.mesh, own, this.fsEnv)) !== undefined);
+          // Without the key, so it is a new one for certain.
           const s = await MeshSession.open({ ...o, name: own });
-          await keys.remember(sessionKey, s.sid, s.state.resume);
-          return s;
+          return orStop(s, () => keys.remember(sessionKey, s.sid, s.state.resume).then(() => s));
         }
         const s = await MeshSession.reopen({ ...o, sessionKey }, known!.sid);
         if (s !== undefined) return s;
       }
     };
-    const lock = o.mesh.openLock(name);
+    // A lock of its own: a command that hangs as it opens `name` stops no send. Never done without it,
+    // or two would make a session for one key. It is held for a few file calls only.
+    const lock = o.mesh.sendLock(name);
     return withLock(lock, first, this.fsEnv, CHECK_WAIT_MS).catch((error: unknown) => {
-      // The lock only keeps two from making a session for one key. A holder that hangs stops no send.
-      if (error instanceof LockTimeout && error.path === lock) return first();
+      if (error instanceof LockTimeout && error.path === lock) throw new SetupError(`nothing was sent: another wim command on this device is getting a session to send from as ${name}, and has not finished in ${CHECK_WAIT_MS / 1000} seconds. Try again, or use --as <name>`);
       throw error;
     });
   }
@@ -530,17 +532,17 @@ class Ctx {
   async sayWhere(s: MeshSession, name: string): Promise<void> {
     const as = s.address.slice(0, s.address.indexOf("@"));
     if (as === sessionName(name, "cli")) return;
-    const waiting = (await s.spool.unread()).filter((i) => i.kind !== "notice").length;
-    this.io.err(`wim: this ran as ${s.address}, as ${name} is in use. Answers to it are kept there, not under ${name}: \`wim inbox --as ${as}\` shows them (${waiting} waiting now).`);
+    // The command is done and said how: a count that cannot be had changes nothing of that.
+    const waiting = await waitingHere(s.spool);
+    this.io.err(`wim: this ran as ${s.address}, as ${name} is in use. Answers to it are kept there, not under ${name}: \`wim inbox --as ${as}\` shows them${waiting === undefined ? "" : ` (${waiting} waiting now)`}.`);
   }
 
-  /** Connects a session, or stops it (never ended) and says why it cannot. */
+  /** Connects a session, or says why it cannot. */
   private async connect(s: MeshSession, heard: { last: string }): Promise<void> {
     s.start();
     try {
       await s.ready(this.io.connectMs ?? 15_000);
     } catch (error) {
-      await s.stop();
       // A refusal for good already says why, once.
       if (error instanceof WireError && error.code === "fatal") throw new SetupError(error.message);
       // Otherwise say what the connection last reported (a close code, a failure).
@@ -559,11 +561,15 @@ class Ctx {
   private async askAgain(base: Omit<SessionOptions, "sessionKey">, name: string, own: boolean): Promise<MeshSession | "busy" | "free"> {
     const { mesh } = base;
     const keys = new SessionKeys(mesh, this.fsEnv, this.io.now);
+    const known = await keys.lookup(`cli:${name}`);
+    const under = known === undefined ? undefined : await new SessionFiles(mesh, known.sid, this.fsEnv).load();
+    // Left by a command that died before it put the session aside: it would answer for `name` here.
+    if (under !== undefined && under.name !== name && under.asked === under.name) await putAside(keys, name, known!);
     const aside = await keys.lookup(asideKey(name));
     if (aside === undefined) return "free";
     const saved = await new SessionFiles(mesh, aside.sid, this.fsEnv).load();
-    // Left by a command that died as it put the session aside: it would answer for `name` here.
-    if (saved?.name !== name) await keys.forget(`cli:${name}`, aside.sid);
+    // The same, when it died half way.
+    await keys.forget(`cli:${name}`, aside.sid);
     if (saved !== undefined && saved.ended !== true && (await savedAs(mesh, name, this.fsEnv)) === undefined) {
       const heard = heardFrom(base.log!);
       const s = await MeshSession.reopen({ ...base, log: heard.log, sessionKey: asideKey(name) }, aside.sid);
@@ -572,11 +578,14 @@ class Ctx {
         if (own) throw new NameBusy(name);
         return "busy";
       }
-      await this.connect(s, heard);
-      const holder = holderOf(s, name);
-      if (holder !== undefined && !own && holder.kind === "cli") return s;
+      const goesOn = await orStop(s, async () => {
+        await this.connect(s, heard);
+        const holder = holderOf(s, name);
+        if (holder !== undefined && (own || holder.kind !== "cli")) throw await nameTaken(mesh, name, holder, this.fsEnv);
+        return holder !== undefined;
+      });
+      if (goesOn) return s;
       await s.stop();
-      if (holder !== undefined) throw await nameTaken(mesh, name, holder, this.fsEnv);
     }
     await keys.forget(asideKey(name), aside.sid);
     return "free";
@@ -700,31 +709,47 @@ async function whenFree(mesh: MeshFiles, name: string, env: FsEnv, open: () => P
 /** The key of the session that was put aside when `name` was taken (checkName, askAgain). */
 const asideKey = (name: string): string => `aside:${name}`;
 
+/** Makes the session the one that was put aside for `name`, and no longer the one its key stands for. */
+async function putAside(keys: SessionKeys, name: string, s: { sid: string; resume: string }): Promise<void> {
+  await keys.remember(asideKey(name), s.sid, s.resume);
+  await keys.forget(`cli:${name}`, s.sid);
+}
+
+/** What `use` gives; when it fails, `s` is stopped (never ended), so that it is not left busy in a process that lives on (the waker). */
+async function orStop<T>(s: MeshSession, use: () => Promise<T>): Promise<T> {
+  try {
+    return await use();
+  } catch (error) {
+    await s.stop().catch(() => undefined);
+    throw error;
+  }
+}
+
+/** How many items wait unread in a spool on this device, the client's own notices left out; undefined when that cannot be told now. */
+function waitingHere(spool: Spool): Promise<number | undefined> {
+  return spool.unreadNow().then(({ items, whole }) => (whole ? items.filter((i) => i.kind !== "notice").length : undefined), () => undefined);
+}
+
 /** The other session of this device that has `name` at the relay, as `s` sees it. */
 const holderOf = (s: MeshSession, name: string): PeerRow | undefined => s.knownPeers().find((p) => p.address === `${name}${s.address.slice(s.address.indexOf("@"))}`);
 
 /**
- * Looks at the name the relay gave a terminal command's session. One that asked for `name` (`asked`)
- * and got `<name>-2`, as another session of this device has the name there, is put aside: its key
- * is no longer the name's. The command is then refused when
+ * Looks at the name the relay gave a terminal command's session. A session belongs to the name it was
+ * given (SessionOptions.ownName). So one under the key of `name` (`asked`) that got `<name>-2`, as
+ * another session of this device has the name there, is put aside. The command is then refused when
  * - a session of another kind has the name (a Claude Code tab, say): its messages go to that one; or
  * - the command needs the session `name` itself (`own`). A client of an earlier version can have made
  *   the other at the same moment (it takes no `openLock`), so the mail waits in that one.
- * Otherwise it goes on in it. A session this device had under another name before, beside a terminal
+ * Otherwise it goes on in it. One that an earlier version left under another name, beside a terminal
  * one, is left as it is: no session here goes by `name`, so nothing is missed.
  */
 async function checkName(s: MeshSession, asked: boolean, mesh: MeshFiles, name: string, own: boolean, keys: SessionKeys, env: FsEnv): Promise<void> {
-  if (s.address.startsWith(`${name}@`)) return asked && s.isNew ? keys.forget(asideKey(name), s.sid) : undefined;
+  if (s.address.startsWith(`${name}@`)) return;
   const holder = holderOf(s, name);
   const otherKind = holder !== undefined && holder.kind !== "cli";
-  if (!otherKind && !(asked && s.isNew)) return;
-  if (asked) {
-    await keys.remember(asideKey(name), s.sid, s.state.resume);
-    await s.keepOwnName();
-  }
-  if (!otherKind && !own) return;
-  await s.stop();
-  throw await nameTaken(mesh, name, holder, env);
+  if (!otherKind && !(asked && s.state.asked === s.state.name)) return;
+  if (asked) await putAside(keys, name, s.state);
+  if (otherKind || own) throw await nameTaken(mesh, name, holder, env);
 }
 
 /** Why `name` cannot be had. */

@@ -16,6 +16,7 @@ import { MeshFiles } from "../src/mesh.ts";
 import { listSessions, SessionFiles, SessionKeys } from "../src/session.ts";
 import { writePoll } from "../src/standby.ts";
 import { FakeCodex } from "./codex-fake.ts";
+import { Spool } from "../src/spool.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice } from "./helpers.ts";
 
 const NAME = "codex-headless";
@@ -208,7 +209,7 @@ describe("a name that another terminal session of this device has at the relay",
     let reads = 0;
     const spy = vi.spyOn(SessionKeys.prototype, "lookup").mockImplementation(async function (this: SessionKeys, key: string) {
       const found = await lookup.call(this, key);
-      if (key === `cli:${NAME}` && ++reads === 2) {
+      if (key === `cli:${NAME}` && ++reads === 3) {
         spy.mockRestore();
         expect(found).toBeUndefined();
         await (await older(w)).stop();
@@ -388,6 +389,10 @@ describe("a name that another terminal session of this device has at the relay",
     expect(await MeshSession.reopen(o, made.sid)).toBeUndefined();
     await made.files.save({ ...state, ended: true });
     expect(await MeshSession.reopen(o, made.sid)).toBeUndefined();
+    // The state of another session, restored into this one's directory.
+    await made.files.save({ ...state, sid: "01J0000000000000000000000A" });
+    expect(await MeshSession.reopen(o, made.sid)).toBeUndefined();
+    expect(await made.files.holds()).toBe(false);
     await made.files.save(state);
     const back = (await MeshSession.reopen({ ...o, sessionKey: "k" }, made.sid))!;
     expect([back.sid, back.state.name, back.takenOver]).toEqual([made.sid, NAME, false]);
@@ -583,7 +588,7 @@ describe("a send while another command has the name", () => {
   it("makes another one only when its own ended, within the longest name, and is refused beside a session of another kind", async () => {
     const w = await unused();
     const long = "n".repeat(32);
-    const two = `${"n".repeat(30)}-2`;
+    const two = `${"n".repeat(27)}-2`;
     await openSession(w.one, w.mesh, w.relay, { name: long, kind: "cli", env: OTHER, sessionKey: `cli:${long}` });
     const go = () => run(term(w.one.root, w.relay), "send", "peer@two", "hello", "--as", long);
     const keys = new SessionKeys(w.files, FS, Date.now);
@@ -635,21 +640,147 @@ describe("a send while another command has the name", () => {
     expect(await run(t, "inbox", "--as", NAME)).toBe(1);
     expect(said(t)).toBe("wim: killed");
     vi.restoreAllMocks();
-    await dying!.stop();
+    // It gave its lock back, as a waker lives on.
+    expect(await dying!.files.holds()).toBe(false);
     expect((await w.peer.send(`${NAME}-2@one`, "SECOND ONLY")).results[0]!.status).toBe("queued");
     const next = term(w.one.root, w.relay);
     expect(await run(next, "inbox", "--as", NAME)).toBe(1);
     expect(said(next)).toContain("whose files are not in this state directory");
     expect(await state(w, CLI, ASIDE)).toEqual({ relay: [NAME, `${NAME}-2`], here: [`${NAME}-2`], keys: [undefined, `${NAME}-2`] });
     expect(await reads(w, `${NAME}-2`)).toContain("SECOND ONLY");
-    // One that died before the relay answered had the name: it has it again.
-    const other = `${NAME}-x`;
-    const early = await MeshSession.open({ ...sessionOpts(w.one, w.mesh, w.relay, { name: other, kind: "cli" }), sessionKey: `cli:${other}` });
-    await new SessionKeys(w.files, FS, Date.now).remember(`aside:${other}`, early.sid, early.state.resume);
-    await early.stop();
-    expect(await reads(w, other)).toBe(`Nothing new for ${other}@one.`);
-    expect(await keyOf(w.files, other)).toBe(early.sid);
-    expect(await new SessionKeys(w.files, FS, Date.now).lookup(`aside:${other}`)).toBeUndefined();
+  }, 30_000);
+
+  /** The name's session is offline at the relay, and its files are lost. */
+  async function lostFiles(w: World): Promise<void> {
+    const lost = await older(w);
+    await lost.stop();
+    await fs.rm(lost.files.dir, { recursive: true });
+    await new SessionKeys(w.files, FS, Date.now).forget(CLI, lost.sid);
+  }
+
+  it("knows its session as new until the relay named it, also when the first connection failed", async () => {
+    for (const next of ["inbox", "send"]) {
+      const w = await unused();
+      await lostFiles(w);
+      w.relay.down = true;
+      expect(await run(term(w.one.root, w.relay, { connectMs: 100 }), "inbox", "--as", NAME)).toBe(1);
+      w.relay.down = false;
+      if (next === "send") await sends(w);
+      else expect(await run(term(w.one.root, w.relay), "inbox", "--as", NAME)).toBe(1);
+      expect(await state(w, CLI, ASIDE)).toEqual({ relay: [NAME, `${NAME}-2`], here: [`${NAME}-2`], keys: [undefined, `${NAME}-2`] });
+      expect((await w.peer.send(`${NAME}-2@one`, "SECOND ONLY")).results[0]!.status).toBe("queued");
+      const t = term(w.one.root, w.relay);
+      expect(await run(t, "inbox", "--as", NAME)).toBe(1);
+      expect(said(t)).not.toContain("SECOND ONLY");
+      expect(await reads(w, `${NAME}-2`)).toContain("SECOND ONLY");
+    }
+  }, 30_000);
+
+  it("is never taken back under a name it did not get, so what waits for it is not dropped", async () => {
+    for (const again of [false, true]) {
+      const w = await unused();
+      const holder = await older(w);
+      const [two, got] = [`${NAME}-2`, `${NAME}-2-2`];
+      if (again) {
+        // It had the name until the relay forgot it, and another session took that.
+        await sends(w);
+        w.relay.now = () => Date.now() + 25 * 3_600_000;
+        w.relay.tick();
+      }
+      const tab = await openSession(w.one, w.mesh, w.relay, { name: two, kind: "claude-code", now: w.relay.now });
+      expect(tab.address).toBe(`${two}@one`);
+      expect((await sends(w, { now: w.relay.now })).err[0]).toContain(`this ran as ${got}@one`);
+      const watch = async (name: string): Promise<void> => {
+        const t = term(w.one.root, w.relay, { cwd: "/work", now: w.relay.now });
+        t.stop.abort();
+        expect(await run(t, "watch", "--as", name), said(t)).toBe(0);
+      };
+      await watch(got);
+      await tab.stop({ ended: true });
+      const late = await openSession(w.one, w.mesh, w.relay, { name: "late", kind: "cli", now: w.relay.now });
+      expect((await late.send(`${got}@one`, "RETURN MAIL")).results[0]!.status).toBe("queued");
+      await late.stop();
+      await watch(two);
+      expect(await keyOf(w.files, two)).not.toBe(await keyOf(w.files, got));
+      expect(await reads(w, got, { now: w.relay.now })).toContain("RETURN MAIL");
+      await holder.stop();
+    }
+  }, 60_000);
+
+  it("gives its session back when a key cannot be written, in a process that lives on", async () => {
+    const w = await unused();
+    const holder = await older(w);
+    const remember = SessionKeys.prototype.remember;
+    const failing = (failed: string): void => {
+      vi.spyOn(SessionKeys.prototype, "remember").mockImplementation(async function (this: SessionKeys, key, sid, resume) {
+        if (key === failed) throw new Error("disk full");
+        return remember.call(this, key, sid, resume);
+      });
+    };
+    const held = async (): Promise<boolean[]> => Promise.all((await named(w.files, NAME)).map((s) => s.files.holds()));
+    failing(SEND(1));
+    const t = term(w.one.root, w.relay);
+    expect(await run(t, "send", "peer@two", "hello", "--as", NAME)).toBe(1);
+    expect(said(t)).toBe("wim: disk full");
+    expect(await held()).toEqual([false, false]);
+    vi.restoreAllMocks();
+    await holder.stop();
+    await fs.rm(holder.files.dir, { recursive: true });
+    await new SessionKeys(w.files, FS, Date.now).forget(CLI, holder.sid);
+    failing(ASIDE);
+    expect(await run(term(w.one.root, w.relay), "send", "peer@two", "hello", "--as", NAME)).toBe(1);
+    expect((await held()).includes(true)).toBe(false);
+  }, 30_000);
+
+  it("makes no session while another command gets one, and says so", async () => {
+    const w = await unused();
+    const holder = await older(w);
+    const lock = w.files.sendLock(NAME);
+    expect(await claimLock(lock, OTHER)).toBe(true);
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    vi.spyOn(fsOps, "sleep").mockImplementation(async (ms) => void (clock += ms));
+    const t = term(w.one.root, w.relay);
+    expect(await run(t, "send", "peer@two", "hello", "--as", NAME)).toBe(1);
+    expect(said(t)).toBe(`wim: nothing was sent: another wim command on this device is getting a session to send from as ${NAME}, and has not finished in 5 seconds. Try again, or use --as <name>`);
+    vi.restoreAllMocks();
+    await releaseLock(lock, OTHER);
+    expect(await state(w, SEND(1))).toEqual({ relay: [NAME], here: [NAME], keys: [undefined] });
+    await holder.stop();
+  }, 30_000);
+
+  it("is used again after a month, and says nothing of a count it cannot have", async () => {
+    const w = await unused();
+    const holder = await older(w);
+    await sends(w);
+    await new SessionKeys(w.files, FS, () => Date.now() + 30 * 24 * 3_600_000).lookup("unrelated");
+    for (const count of [() => Promise.reject(new Error("EIO")), () => Promise.resolve({ items: [], whole: false })]) {
+      const stop = MeshSession.prototype.stop;
+      vi.spyOn(MeshSession.prototype, "stop").mockImplementation(async function (this: MeshSession, opts) {
+        await stop.call(this, opts);
+        vi.spyOn(this.spool, "unreadNow").mockImplementation(count);
+      });
+      expect((await sends(w)).err).toEqual([where(2, 0).replace(" (0 waiting now)", "")]);
+      vi.restoreAllMocks();
+    }
+    expect(await state(w, SEND(1))).toEqual({ relay: [NAME, `${NAME}-2`], here: [NAME, `${NAME}-2`], keys: [`${NAME}-2`] });
+    await holder.stop();
+  }, 30_000);
+
+  it("never gets the name itself from the relay, however long that is", async () => {
+    const w = await unused();
+    const stem = "n".repeat(28);
+    for (const [name, taken] of [[`${"n".repeat(30)}-3`, `${"n".repeat(30)}-2`], [`${"n".repeat(26)}-2-2`, `${"n".repeat(26)}-2`]] as const) {
+      const tab = await openSession(w.one, w.mesh, w.relay, { name: taken, kind: "claude-code" });
+      // Alive here, and not yet at the relay.
+      const base = await MeshSession.open({ ...sessionOpts(w.one, w.mesh, w.relay, { name, kind: "cli" }), env: OTHER });
+      cleanup.push(() => base.stop());
+      const t = term(w.one.root, w.relay);
+      expect(await run(t, "send", "peer@two", "hello", "--as", name)).toBe(0);
+      expect(atRelay(w.relay, w.mesh, w.one, stem.slice(0, 20))).not.toContain(name);
+      expect(said(t)).toContain("wim: this ran as ");
+      await tab.stop({ ended: true });
+    }
   }, 30_000);
 
   it("ends no session that --take or WIM_TAKE took over just as it became free", async () => {
