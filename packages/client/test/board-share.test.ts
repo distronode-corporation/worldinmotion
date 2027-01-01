@@ -890,6 +890,18 @@ describe("wim board with other devices", () => {
     expect(await run(t, "board", "--watch", "--json")).toBe(0);
     expect(await run(term(w.two.root, w.relay, gone), "ping", "--all")).toBe(1);
     expect(await listSessions(w.files(w.two))).toEqual([]);
+    // One that cannot be removed stays, ended, and what is said is why the relay was not reached.
+    const rm = fs.rm.bind(fs);
+    const stuck = vi.spyOn(fs, "rm").mockImplementation((path, o) => (o?.recursive === true ? Promise.reject(Object.assign(new Error("in use"), { code: "EBUSY" })) : rm(path, o)));
+    const failed = term(w.two.root, w.relay, gone);
+    expect(await run(failed, "ping", "--all")).toBe(1);
+    stuck.mockRestore();
+    expect(said(failed)).toContain("no route");
+    expect(said(failed)).not.toContain("in use");
+    const [left] = await listSessions(w.files(w.two));
+    const files = new SessionFiles(w.files(w.two), left!, FS);
+    expect((await files.load())?.ended).toBe(true);
+    await fs.rm(files.dir, { recursive: true });
     // One that did connect, if late, may have been given something: it stays, ended.
     const ready = MeshSession.prototype.ready;
     const late = vi.spyOn(MeshSession.prototype, "ready").mockImplementationOnce(async function (this: MeshSession, ms) {
