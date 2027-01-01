@@ -120,6 +120,10 @@ body line with a bracket.
 - **A job stopped while it starts makes no model call.** The built-in runner missed a stop that came while it
   read its config or key, and went on to start the model.
 - **`wim agent doctor` no longer asks for the Claude Agent SDK on a Codex or Antigravity worker.**
+- **Scheduled agent jobs run as they are set up.** A job with a profile other than the default was refused,
+  systemd ended a job that had waited for another one though it was within its own limits, and the example
+  `repo-digest` failed on a large commit. Install `wim-agent-job`, `wim-agent-job@.service` and
+  `repo-digest/collect` from the new kit (`wim agent init --kit`) to get this.
 
 ### Security
 

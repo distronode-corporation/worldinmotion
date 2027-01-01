@@ -346,12 +346,15 @@ a shell, even a root one: the runner accepts `local` only when sudo set no `SUDO
 process above it runs as root, which a root shell reached through `sudo` or `su` does not meet.
 
 Each job is a directory, `/etc/wim-agent/jobs/<job>/`, with `job.conf` (`enabled=yes|no`, the
-per-job kill switch, and `profile=`), `prompt.md`, and optional executable `collect` and `post`.
+per-job kill switch, and `profile=`, one of `profiles` in `privileged.json`), `prompt.md`, and optional executable `collect`
+and `post`.
 `collect` exiting 3 means "nothing new", and no model call is made. The wrapper refuses any of
 those files when it is not owned by root or is group- or other-writable. A busy runner (the lock,
 the memory floor or the daily cap) exits 75, which the unit counts as success; the next tick
 retries. Give a job its own schedule with `systemctl edit wim-agent-job@<job>.timer`
-(`[Timer]`, `OnCalendar=` to clear the default, then your own `OnCalendar=`).
+(`[Timer]`, `OnCalendar=` to clear the default, then your own `OnCalendar=`). systemd ends a job after
+an hour (`TimeoutStartSec` in the service), which covers the limits of the kit's `privileged.json`; if
+you raise `timeoutSeconds` or `lock.waitSeconds` there, raise it by as much.
 
 The wrapper never holds the job lock itself: the runner takes it, so a message and a scheduled
 job queue behind each other.

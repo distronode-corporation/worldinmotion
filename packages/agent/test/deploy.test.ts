@@ -14,8 +14,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { loadConfig } from "../src/config.ts";
+import { PRIVILEGED_PEER_TIMEOUT } from "../src/init.ts";
 import { RUNNER_MAX_REQUEST_BYTES } from "../src/runner.ts";
 import { parsePrivilegedConfig } from "../src/privileged/config.ts";
+import { chooseProfile } from "../src/privileged/request.ts";
 import { MESH, SENDER } from "./privileged/helpers.ts";
 
 const DEPLOY = join(dirname(fileURLToPath(import.meta.url)), "..", "deploy");
@@ -367,10 +369,17 @@ describe.skipIf(!linux)("wim-agent-job", () => {
     expect(req.from).toEqual({ device: "local", address: "local@localhost" });
     expect(req.profile).toBe("main");
     const inDir = join(rig.dir, "in", "digest");
-    expect(req.text).toBe(`Summarise the inputs.\n\nThe inputs for this run are files under ${inDir}:\n- b.txt\n- sub/a.txt\n`);
+    expect(req.text).toBe(`main: Summarise the inputs.\n\nThe inputs for this run are files under ${inDir}:\n- b.txt\n- sub/a.txt\n`);
     // Inputs: readable by the worker's group, writable by nobody but root.
     expect(statSync(inDir).mode & 0o777).toBe(0o750);
     expect(statSync(join(inDir, "b.txt")).mode & 0o777).toBe(0o640);
+  });
+
+  it("a job's own profile is the one the privileged runner takes, which reads it from the text", () => {
+    const rig = jobRig("enabled=yes\nprofile=b\n");
+    expect(rig.run().code).toBe(0);
+    const { text, profile } = rig.request();
+    expect(chooseProfile(text, profile, ["a", "b"], "a")).toMatchObject({ profile: "b", task: expect.stringMatching(/^Summarise the inputs\./) });
   });
 
   it("an empty profile means the runner's default profile, and a job may have no collect", () => {
@@ -543,6 +552,16 @@ function exampleRig() {
 }
 
 describe.skipIf(!linux)("example job repo-digest", () => {
+  it("cuts a commit far larger than a pipe holds, and goes on", () => {
+    const rig = exampleRig();
+    rig.commit("large.txt", "a long line of ordinary text\n".repeat(100_000));
+    git(rig.dir, "clone", "-q", rig.origin, rig.clone);
+    const r = run(join(rig.job, "collect"), [rig.inDir], rig.env);
+    expect(r.code, r.err).toBe(0);
+    const diffs = join(rig.inDir, "diffs");
+    expect(statSync(join(diffs, readdirSync(diffs)[0]!)).size).toBe(24_000);
+  });
+
   it("collect writes the day's commits and one diff per commit", () => {
     const rig = exampleRig();
     rig.commit("a.txt", "one\n");
@@ -686,6 +705,16 @@ describe("deploy kit static rules", () => {
     expect(unit).toMatch(/^SuccessExitStatus=75$/m);
     expect(unit).toMatch(/^ExecStart=\/usr\/local\/sbin\/wim-agent-job %i$/m);
     expect(read("systemd/wim-agent-job@.timer")).toMatch(/^Unit=wim-agent-job@%i\.service$/m);
+  });
+
+  it("the job unit outlasts every limit inside it, so a job is ended by its own limit and not by systemd", () => {
+    const limit = Number(/^TimeoutStartSec=(\d+)$/m.exec(read("systemd/wim-agent-job@.service"))![1]);
+    const script = read("wim-agent-job");
+    const step = (name: string) => Number(new RegExp(`^${name}_TIMEOUT="\\$\\{WIM_AGENT_${name}_TIMEOUT:-(\\d+)\\}"$`, "m").exec(script)![1]);
+    const kit = JSON.parse(read("config/privileged.json")) as { lock: { waitSeconds: number }; timeoutSeconds: number; killGraceSeconds: number };
+    const runner = kit.lock.waitSeconds + kit.timeoutSeconds + kit.killGraceSeconds;
+    // What `wim agent init` writes for the same runner is within it too.
+    for (const s of [runner, PRIVILEGED_PEER_TIMEOUT]) expect(limit).toBeGreaterThanOrEqual(step("COLLECT") + s + step("POST") + 60);
   });
 
   it("the example peer config is valid and is the privileged layout: no code, sudo with no extra argument", () => {
