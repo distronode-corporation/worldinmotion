@@ -19,7 +19,7 @@ function harness(scenarios: Step[][], createErrors: Array<Error | undefined> = [
   const clock = new Clock();
   const provider = new FakeProvider(scenarios, createErrors, clock);
   const lines: string[] = [];
-  const deps = { provider, now: clock.now, sleep: clock.sleep, log: (l: string) => lines.push(l) };
+  const deps = { provider, steady: clock.steady, sleep: clock.sleep, log: (l: string) => lines.push(l) };
   return { clock, provider, lines, deps };
 }
 
@@ -207,6 +207,34 @@ describe("one attempt", () => {
   });
 });
 
+describe("the computer's clock set back or forward during a call", () => {
+  const HOUR = 3_600_000;
+  /** Moves the wall clock by `by` once, at the third sleep: the call rings, or waits for the key, by then. */
+  const jump = (clock: Clock, by: number): void => {
+    clock.onSleep = (c) => {
+      if (c.sleeps === 3) c.t += by;
+    };
+  };
+
+  it.each([-HOUR, HOUR])("leaves the ring time, the press window and the redial gap as they are (%i ms)", async (by) => {
+    const ring = harness([[RINGING]]);
+    jump(ring.clock, by);
+    expect((await escalate(req({ attempts: 1, finalSms: false }), ring.deps)).outcomes).toEqual(["ring-timeout"]);
+    expect(ring.clock.steady()).toBe(45_000 + 30_000 + 1000);
+
+    const press = harness([[HUMAN]]);
+    jump(press.clock, by);
+    expect((await escalate(req({ attempts: 1, finalSms: false }), press.deps)).outcomes).toEqual(["no-press"]);
+    // Answered at the first read; ended on the first read past 120 s after it.
+    expect(press.clock.steady()).toBe(POLL_MS + 120_000 + POLL_MS);
+
+    const redial = harness([[RINGING, RINGING, RINGING, MACHINE], [PRESSED]]);
+    jump(redial.clock, by);
+    expect((await escalate(req(), redial.deps)).outcomes).toEqual(["machine", "acknowledged"]);
+    expect(redial.lines).toContain("next attempt in 112s");
+  });
+});
+
 describe("the attempt loop", () => {
   it("redials on the two-minute schedule until a press: machine, then acknowledged", async () => {
     const h = harness([[RINGING, MACHINE], [RINGING, HUMAN, PRESSED]]);
@@ -214,6 +242,16 @@ describe("the attempt loop", () => {
     expect(r).toEqual({ acknowledged: true, attempts: 2, outcomes: ["machine", "acknowledged"] });
     expect(h.provider.createdAt[1]! - h.provider.createdAt[0]!).toBe(120_000);
     expect(h.lines).toContain("next attempt in 116s");
+  });
+
+  it("places the next call when it is due although a sleep returned late", async () => {
+    const h = harness([[MACHINE], [PRESSED]]);
+    // The first sleep is the look at the call, the second the first of the gap.
+    h.clock.onSleep = (c) => {
+      if (c.sleeps === 2) c.late(90_000);
+    };
+    expect((await escalate(req(), h.deps)).outcomes).toEqual(["machine", "acknowledged"]);
+    expect(h.provider.createdAt[1]! - h.provider.createdAt[0]!).toBe(120_000);
   });
 
   it("follows a long attempt with the minimum gap", async () => {
@@ -283,6 +321,29 @@ describe("the attempt loop", () => {
     expect(r).toEqual({ acknowledged: false, stopped: true, attempts: 1, outcomes: ["no-answer"] });
     expect(h.lines.at(-1)).toBe("acknowledged elsewhere; stopping");
     expect(h.provider.calls).toHaveLength(1);
+  });
+
+  it("places no call when everything was closed in the last step of the wait before it", async () => {
+    // At the very end of the wait, a little before it, and with a clock that jumped over the rest of it.
+    for (const [closed, jump] of [[120_000, 0], [119_000, 0], [20_000, 600_000]] as const) {
+      const h = harness([[{ status: "no-answer" }], [PRESSED]]);
+      const from = h.clock.steady();
+      const steady = (): number => h.clock.steady() + (h.clock.steady() - from >= closed ? jump : 0);
+      const r = await escalate(req(), { ...h.deps, steady, stopped: () => Promise.resolve(h.clock.steady() - from >= closed) });
+      expect(h.provider.calls).toHaveLength(1);
+      expect(r).toEqual({ acknowledged: false, stopped: true, attempts: 1, outcomes: ["no-answer"] });
+      expect(h.provider.sms).toEqual([]);
+    }
+  });
+
+  it("calls, calls again and sends the final text when nobody can say whether the alerts are closed, and says so once", async () => {
+    const h = harness([[RINGING, { status: "no-answer" }], [RINGING, { status: "no-answer" }]]);
+    const r = await escalate(req({ attempts: 2 }), { ...h.deps, stopped: () => Promise.reject(new Error("EIO")) });
+    expect(r).toMatchObject({ acknowledged: false, attempts: 2, outcomes: ["no-answer", "no-answer"] });
+    expect(h.provider.calls).toHaveLength(2);
+    expect(h.provider.sms).toHaveLength(1);
+    expect(h.provider.ended).toEqual([]);
+    expect(h.lines.filter((l) => l.startsWith("could not check whether the alerts are closed"))).toEqual(["could not check whether the alerts are closed, so the calls go on: EIO"]);
   });
 
   it("sends no final text when everything was closed after the last attempt ended", async () => {

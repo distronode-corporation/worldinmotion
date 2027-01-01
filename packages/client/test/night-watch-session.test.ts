@@ -205,9 +205,9 @@ describe("a session takes night watch drops", () => {
     expect(await dropAndPass(s, dir, undefined, { event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: { policy, sid: s.files.sid, ci: 1, failed: 0, alerts: 0, other: 0, held: 0 } })).toBe("turn");
     // Nothing took pushes when it came.
     s.push = async (item) => {
-      if (await s.pushedBefore(item.id)) return;
+      if (await s.pushedBefore(item)) return;
       pushed.push(item.kind === "msg" ? /hello no\. \d/.exec(item.rendered)![0] : item.kind);
-      await s.markPushed(item.id);
+      await s.markPushed(item);
     };
     expect((await s.spool.unread()).map((i) => i.cursor)).toEqual([41]);
     const file = join(s.spool.dir, itemName(41));

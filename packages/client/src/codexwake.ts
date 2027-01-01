@@ -687,7 +687,7 @@ async function wakeOn(c: CodexConnection, o: PanelWakeOptions): Promise<Outcome>
   if (waiting === undefined) return { why: "nothing waiting that may wake" };
   const backoff = backingOff(o, waiting.newest);
   if (backoff !== undefined) return { why: backoff };
-  const items = headless === undefined ? [] : (await waitingItems(o.mesh, files, o.fsEnv, o.now())).filter((i) => i.cursor <= waiting.newest);
+  const items = headless === undefined ? [] : (await waitingItems(o.mesh, files, o.fsEnv, o.now(), true)).filter((i) => i.cursor <= waiting.newest);
   const key = `codex-panel\0${o.name}`;
   let reserved: Reservation | undefined;
   let fresh: SpoolItem[] = [];
@@ -856,10 +856,13 @@ async function settle(
     why = !ended ? "running" : t.how === LATE ? "late" : "asked";
   }
   await quiesce();
+  // Looked at before the record goes: when the look fails, the record stays, and the next check tells the senders (settleLost).
+  const waiting = ended && why === undefined ? await waitingItems(o.mesh, t.files, o.fsEnv, o.now(), true).catch((error: unknown) => (error as Error).message) : [];
+  if (typeof waiting === "string") return { ended, how: `${how}, but whether it read its messages is not known yet: ${waiting}` };
   // When the record cannot be changed, it still names the messages: the next check tells their senders, not this one too.
   const noted = await (ended ? h.ended() : cut ? h.overdue() : Promise.resolve()).then(() => true, () => false);
   if (ended && why === undefined) {
-    const unread = new Set((await waitingItems(o.mesh, t.files, o.fsEnv, o.now()).catch(() => [])).map((i) => i.id));
+    const unread = new Set(waiting.map((i) => i.id));
     unanswered = t.items.filter((i) => unread.has(i.id));
     if (unanswered.length > 0) {
       why = "unread";
@@ -885,7 +888,7 @@ async function tellSenders(o: PanelWakeOptions, h: Headless, ids: readonly strin
  * that or the look at the mail fails, or Codex gave no answer about it (look), the next check tries again.
  */
 async function settleLost(o: PanelWakeOptions, h: Headless, files: SessionFiles, t: LostTurn): Promise<void> {
-  const unread = new Set((await waitingItems(o.mesh, files, o.fsEnv, o.now())).map((i) => i.id));
+  const unread = new Set((await waitingItems(o.mesh, files, o.fsEnv, o.now(), true)).map((i) => i.id));
   const ids = t.end === undefined ? t.items.filter((id) => unread.has(id)) : t.items;
   await h.ended();
   say(o, `the last turn in the headless chat ended while no waker saw it: ${t.end ?? `${ids.length} of its messages left unread`}`);

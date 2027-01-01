@@ -1227,6 +1227,22 @@ describe("a decision file that cannot be taken yet", () => {
     expect(await box.takeDecisions()).toEqual([{}]);
     expect(await fs.readdir(dir)).toEqual(["other.txt"]);
   });
+
+  it("stays for the next pass when it cannot be read, though it could be removed", async () => {
+    const dir = await scratch("held");
+    const box = new HeldBox(dir, FS);
+    for (const text of ["{}", "{"]) await fs.writeFile(join(dir, `${ulid()}.decision`), text);
+    const read = fsOps.readFile;
+    fsOps.readFile = async () => Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" }));
+    try {
+      expect(await box.takeDecisions()).toEqual([]);
+    } finally {
+      fsOps.readFile = read;
+    }
+    // A damaged one is taken, for the session to refuse.
+    expect((await box.takeDecisions()).map(String).sort()).toEqual(["[object Object]", "undefined"]);
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
 });
 
 describe("decisions of any size, and a request queue that keeps answering", () => {

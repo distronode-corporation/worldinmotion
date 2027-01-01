@@ -307,8 +307,10 @@ describe("sharing between real sessions", () => {
     await write(web, working());
     const cards = (): string[][] => w.relay.sentByClients.filter((x) => x.startsWith('{"t":"card.set"') && x.includes('"session":"web"')).map((x) => Object.keys((JSON.parse(x) as { msg: { boxes: object } }).msg.boxes).sort());
     const trusted = [w.one.device.id, w.two.device.id].sort();
+    // One more than the first ones, which are shared too: the time of the next card counts from it.
+    const first = cards().length;
     ahead += 61_000;
-    await until(() => cards().at(-1)?.length === 2, 5000, "the shared card");
+    await until(() => cards().length > first && cards().at(-1)!.length === 2, 5000, "the shared card");
     const told = async (): Promise<string[]> => (await web.spool.unread()).filter((i) => i.forPerson === true).map((i) => i.rendered);
 
     let times = 0;

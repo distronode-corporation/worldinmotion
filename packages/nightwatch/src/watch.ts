@@ -46,6 +46,8 @@ export type WatcherDeps = {
   stateDir: string;
   state: State;
   now: () => number;
+  /** Milliseconds on a clock that never goes back, for how long a call rings and waits. */
+  steady: () => number;
   sleep: (ms: number) => Promise<void>;
   log: (msg: string) => void;
   fetch: typeof fetch;
@@ -849,7 +851,7 @@ export class Watcher {
     const ids = page.ids;
     const r = await escalate(
       { to: phone.to, from: p.from, smsFrom, message, summary, call: p.call },
-      { provider: phone.provider, now: this.d.now, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), onAttempt: () => void (page.attempt = ++this.mark), summary: () => this.spoken(page), ...(this.d.signal === undefined ? {} : { signal: this.d.signal }) },
+      { provider: phone.provider, steady: this.d.steady, sleep: this.d.sleep, log: this.d.log, stopped: () => Promise.resolve(this.allClosed(ids)), onAttempt: () => void (page.attempt = ++this.mark), summary: () => this.spoken(page), ...(this.d.signal === undefined ? {} : { signal: this.d.signal }) },
     );
     return r.acknowledged ? "acknowledged" : r.stopped === true ? "stopped" : "unacknowledged";
   }

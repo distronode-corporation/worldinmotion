@@ -5,7 +5,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { claimLock, durability, ensureDir, fsOps, listDir, lockHeld, readJson, readText, releaseLock, removeFile, tryRemove, whileBusy, withLock, writeAtomic, writeEmpty, writeJson, writeNew } from "../src/fsx.ts";
+import { claimLock, durability, ensureDir, fsOps, listDir, lockHeld, readJson, readText, releaseLock, removeFile, tryRemove, tryTake, whileBusy, withLock, writeAtomic, writeEmpty, writeJson, writeNew } from "../src/fsx.ts";
 import { FS, POSIX, scratch } from "./helpers.ts";
 
 const realRename = fsOps.rename;
@@ -209,6 +209,14 @@ describe("reads", () => {
     await fs.writeFile(p, "x");
     rmFails = 1;
     await expect(tryRemove(p, posix)).rejects.toThrow("in use");
+  });
+
+  it("gives a file that two would take to the one whose removal found it, and says what else went wrong", async () => {
+    const p = join(await scratch(), "f");
+    await fs.writeFile(p, "x");
+    expect([await tryTake(p), await tryTake(p)]).toEqual([true, false]);
+    await fs.mkdir(p);
+    await expect(tryTake(p)).rejects.toThrow();
   });
 
   it("parses JSON strictly", async () => {

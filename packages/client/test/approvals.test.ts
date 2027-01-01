@@ -1591,6 +1591,14 @@ describe("wim mcp, as Claude Code starts it", () => {
 });
 
 describe("wim approvals", () => {
+  it("takes over no session of the person's, which it would end, under WIM_TAKE", async () => {
+    const e = await estate({ enrol: false });
+    const mine = await openSession(e.one.d, e.mesh, e.relay, { name: "x", kind: "cli", sessionKey: "cli:x" });
+    await mine.stop();
+    expect(await run(e.t(e.one, {}, { WIM_NAME: "x", WIM_TAKE: "1" }), "approvals", "use", "three")).toBe(0);
+    expect((await mine.files.load())!.ended).toBeUndefined();
+  }, 30_000);
+
   it("is a choice of its own on each side, confirmed in that device's signer, and trusts nobody", async () => {
     const e = await estate({ enrol: false });
     const used = await e.wim(e.one, "approvals", "use", "three");

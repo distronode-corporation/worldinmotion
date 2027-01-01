@@ -83,6 +83,17 @@ describe("wim inbox", () => {
     expect((await inboxRun(root, relay)).printed).toHaveLength(0);
   }, 30_000);
 
+  it("exits 1 when the output disk is full, and the item stays unread; not when the reader just went away", async () => {
+    const { relay, root } = await inboxWith(["keep me"]);
+    for (const [code, exit] of [["ENOSPC", 1], ["EPIPE", 0]] as const) {
+      const t = term(root, relay, { isTTY: false, print: async () => false, outputError: () => Object.assign(new Error("no space left on device"), { code }) });
+      expect(await run(t, "inbox", "--mark-read")).toBe(exit);
+      expect(t.err).toContain("wim: the output closed after 0 of 1 items; the other 1 stay unread.");
+      expect(t.err.includes("wim: the output could not be written: no space left on device")).toBe(exit === 1);
+    }
+    expect((await inboxRun(root, relay)).printed).toHaveLength(1);
+  }, 30_000);
+
   it("without a print of its own, prints through out and marks everything read", async () => {
     const { relay, root, t } = await inboxWith(["only"]);
     t.out.length = 0;
@@ -91,7 +102,7 @@ describe("wim inbox", () => {
     expect((await inboxRun(root, relay)).printed).toHaveLength(0);
   }, 30_000);
 
-  it("--as the name of a live Claude Code session refuses, and registers no <name>-2 (issue #38)", async () => {
+  it("--as the name of a live Claude Code session refuses, however often, and keeps the one <name>-2 that peers may have written to (issue #38)", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
     const tab = await openSession(devices[0]!, mesh, relay, { name: "distronode-2", kind: "claude-code" });
@@ -104,8 +115,18 @@ describe("wim inbox", () => {
       "wim: distronode-2@one is a claude-code session on this device (idle): its messages go to that session, not to a terminal. `wim history --session distronode-2` shows what it received; for a terminal session of your own, pick another name with --as <name>.",
     );
     expect(said(t)).not.toContain("Nothing new");
-    // The throwaway registration ended at once: no distronode-2-2 lingers in peers.
-    await until(async () => !(await watcher.listPeers()).some((p) => p.address.startsWith("distronode-2-")));
+    // Ten more tries, of a read and of a send: the one session stays, offline, and there is no other.
+    for (let i = 0; i < 20; i++) {
+      const more = term(devices[0]!.root, relay);
+      expect(await run(more, ...(i % 2 === 0 ? ["inbox"] : ["send", "watcher@two", "not sent"]), "--as", "distronode-2")).toBe(1);
+      expect(more.err).toEqual([t.err.at(-1)]);
+    }
+    const extra = (await watcher.listPeers()).filter((p) => p.address.startsWith("distronode-2-"));
+    expect(extra.map((p) => [p.address, p.status])).toEqual([["distronode-2-2@one", "offline"]]);
+    expect((await watcher.send("distronode-2-2@one", "KEEP THIS")).results[0]!.status).toBe("queued");
+    const second = term(devices[0]!.root, relay);
+    expect(await run(second, "inbox", "--as", "distronode-2-2")).toBe(0);
+    expect(said(second)).toContain("KEEP THIS");
     // The same name for a terminal session of its own works as before once it is free.
     await tab.stop({ ended: true });
     open.splice(open.indexOf(tab), 1);
@@ -182,7 +203,10 @@ describe("print", () => {
     const io = processIo(procWith(out), machine);
     expect(await io.print!("one")).toBe(true);
     expect(await io.print!("two")).toBe(true);
-    expect(out.read()?.toString()).toBe("one\ntwo\n");
+    // Node 26 gives one chunk for each read, Node 24 all that is buffered.
+    let text = "";
+    for (let chunk: unknown; (chunk = out.read()) !== null; ) text += String(chunk);
+    expect(text).toBe("one\ntwo\n");
   });
 
   it("resolves false for a write that fails (EPIPE), without an error thrown at the process", async () => {

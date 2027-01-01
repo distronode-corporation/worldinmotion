@@ -14,7 +14,9 @@ import { INTERNAL_TOOLS, PUBLIC_TOOLS, WimMcp, type McpOptions } from "../src/mc
 import { MeshFiles } from "../src/mesh.ts";
 import { ForgottenList } from "../src/forgotten.ts";
 import { SessionKeys } from "../src/session.ts";
-import { BY_HAND, cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, sessionOpts, sleep, until, type TestDevice } from "./helpers.ts";
+import { fsOps, listDir, type FsEnv } from "../src/fsx.ts";
+import { itemName } from "../src/spool.ts";
+import { BY_HAND, cardsSent, FS, LIVE_PID, makeMesh, openSession, pass, RelayHarness, scratch, sessionOpts, sleep, until, type TestDevice } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -459,16 +461,82 @@ describe("wim mcp", () => {
     expect(s2.sid).toBe(s1.sid);
     expect(second.notes.filter((n) => n.method === "notifications/claude/channel")).toEqual([]);
     expect(await s2.spool.unread()).toEqual([]);
-    expect(await s2.pushedBefore(item.id)).toBe(true);
+    // By its id, as a copy the relay brings again is known.
+    expect(await s2.pushedBefore({ id: item.id, cursor: 50 })).toBe(true);
     // The record is kept as long as a message id is, then dropped with the other expired entries.
     const later = Date.now() + LIMITS.dedupeRetentionMs + 1;
     (s2 as unknown as { now: () => number }).now = () => later;
-    expect(await s2.pushedBefore(item.id)).toBe(false);
-    await s2.markPushed("01J00000000000000000000008");
+    expect(await s2.pushedBefore({ id: item.id, cursor: 51 })).toBe(false);
+    expect(await s2.pushedBefore({ id: item.id, cursor: 50 })).toBe(true);
+    await s2.markPushed({ id: "01J00000000000000000000008", cursor: 52 });
     const file = JSON.parse(await fs.readFile(new MeshFiles(devices[0]!.home.meshDir(mesh), FS).seenPath, "utf8")) as { seen: Record<string, number> };
     expect(Object.keys(file.seen).filter((k) => k.startsWith(`${item.id} `))).toEqual([]);
     expect(Object.keys(file.seen)).toContain(`01J00000000000000000000008 push ${s2.sid}`);
   });
+
+  it("pushes what a busy file kept back at the start once it can be read, with no new message", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const options = sessionOpts(devices[0]!, mesh, relay, { name: "agent", kind: "claude-code", ...BY_HAND, env: { ...FS, platform: "win32", secureWindowsState: async () => true } });
+    const first = await connect({ session: options, channel: true, sessionKey: "start" });
+    const s1 = (await first.server.start())!;
+    const write = (n: number) => s1.spool.write({ kind: "msg", from: "x@two", device: "d2", id: `01J0000000000000000000002${n}`, at: Date.now(), rendered: `item ${n}` });
+    const items = [await write(1), await write(2), await write(3)];
+    await first.server.close();
+    const file = join(s1.spool.dir, itemName(items[1]!.cursor));
+    let busy = true;
+    const real = { readFile: fsOps.readFile, sleep: fsOps.sleep };
+    cleanup.push(async () => void Object.assign(fsOps, real));
+    fsOps.readFile = (path) => (busy && path === file ? Promise.reject(Object.assign(new Error("in use"), { code: "EBUSY" })) : real.readFile(path));
+    fsOps.sleep = () => real.sleep(0);
+    const second = await connect({ session: options, channel: true, sessionKey: "start" });
+    const s2 = (await second.server.start())!;
+    expect(s2.sid).toBe(s1.sid);
+    const pushed = (): unknown[] => second.notes.filter((n) => n.method === "notifications/claude/channel").map((n) => n.params!["content"]);
+    await pass(s2);
+    expect(pushed()).toEqual(["item 1"]);
+    busy = false;
+    await pass(s2);
+    expect(pushed()).toEqual(["item 1", "item 2", "item 3"]);
+    expect(await s2.spool.unread()).toEqual([]);
+  }, 30_000);
+
+  it.each([false, true])("pushes a message once although its file stays busy past the dedupe window (restarted meanwhile: %s)", async (restarts) => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    let ahead = 0;
+    const connected = () => connect({ session: sessionOpts(devices[0]!, mesh, relay, { name: "agent", kind: "claude-code", ...BY_HAND, now: () => Date.now() + ahead }), channel: true, sessionKey: "busy" });
+    const first = await connected();
+    let s = (await first.server.start())!;
+    await s.ready(3000);
+    // Another program holds the message's file from the moment it is there, as one can on Windows.
+    (s.spool as unknown as { env: FsEnv }).env = { ...FS, platform: "win32" };
+    const file = join(s.spool.dir, itemName(s.spool.highest + 1));
+    let busy = true;
+    const real = { readFile: fsOps.readFile, sleep: fsOps.sleep };
+    cleanup.push(async () => void Object.assign(fsOps, real));
+    fsOps.readFile = (path) => (busy && path === file ? Promise.reject(Object.assign(new Error("in use"), { code: "EBUSY" })) : real.readFile(path));
+    // The short waits for the file to be free again pass at once.
+    fsOps.sleep = () => real.sleep(0);
+    const peer = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    const pushes = (notes: Array<{ method: string }>): number => notes.filter((n) => n.method === "notifications/claude/channel").length;
+    await peer.send("agent@one", "only once");
+    await until(() => pushes(first.notes) === 1, 10_000, "the push");
+    await s.settled();
+    expect(await s.spool.cursor()).toBe(0);
+    if (restarts) await first.server.close();
+    // The record in seen.json is over, and the file can be read again.
+    ahead = LIMITS.dedupeRetentionMs + 60_000;
+    busy = false;
+    const now = restarts ? await connected() : first;
+    if (restarts) s = (await now.server.start())!;
+    await pass(s);
+    expect(await s.spool.unread()).toEqual([]);
+    expect(pushes(now.notes)).toBe(restarts ? 0 : 1);
+    // The mark went with the message.
+    expect(await listDir(join(s.files.dir, "pushed"))).toEqual([]);
+  }, 30_000);
 
   it("shares one push between two at once of the same item, and logs a push it could not record", async () => {
     const relay = new RelayHarness();
@@ -480,6 +548,8 @@ describe("wim mcp", () => {
     // A redelivered frame and the startup pass push the same item before either recorded it.
     await Promise.all([s.push!(item), s.push!({ ...item, cursor: 21 })]);
     expect(notes.filter((n) => n.method === "notifications/claude/channel")).toHaveLength(1);
+    // Each copy has its own mark, so neither is pushed again once the record of the id is over.
+    expect([await s.spool.wasPushed(20), await s.spool.wasPushed(21)]).toEqual([true, true]);
     // A record that cannot be written does not fail the push, which has happened; it is logged.
     (s as unknown as { seen: { add(): Promise<void> } }).seen.add = () => Promise.reject(new Error("no space left on device"));
     await s.push!({ ...item, id: "01J0000000000000000000000C", cursor: 22 });
