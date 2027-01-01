@@ -55,6 +55,7 @@ body line with a bracket.
 
 - **A session that connects again while its old connection is closing gets its answer.** On a relay on
   Cloudflare the sign-in could fail when the old connection was gone but its close was not handled yet.
+  Nor can the last words of the old connection end a session that another one had since, with its queued mail.
   The fix is in the relay, so a relay you host needs the update.
 - **A night watch alert that no session takes is phoned on time when the computer's clock is set back.** The
   wait for the session went by that clock, so setting it back by an hour could delay the call by as much.

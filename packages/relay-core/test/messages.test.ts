@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { CLOSE, b64u, leaseKey, randomBytes, ulid } from "@worldinmotion/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Client, Harness, KINDS, MESH, publish, world } from "./helpers.ts";
 
 const MIN = 60_000;
@@ -377,9 +377,10 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
   });
 
   describe("a connection the host no longer lists, whose close it has not told yet", () => {
+    const deploy = leaseKey(MESH, "deploy");
     /** Two sessions online, and the connection of `b` gone like that. */
     const gone = () => {
-      const w = world(kind, ["laptop"]);
+      const w = world(kind, ["laptop"], { ci: true });
       const b = new Client(w.h, w.members[0]!, "b");
       b.connect();
       const old = b.conn;
@@ -414,6 +415,99 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       arrives(w, b);
     });
 
+    /** That, after another connection had the session and left it offline in order, holding mail, a lease, a room and a card. */
+    const passedOn = (rebuilt: boolean) => {
+      const { w, b, old } = gone();
+      w.h.store.putCard(b.sid, "{}");
+      b.connect();
+      b.frame({ t: "room.join", room: "#ops" });
+      const lease = b.frame({ t: "lease.acquire", key: deploy, ttl: 60_000 }).find((f) => f["t"] === "lease")!;
+      w.h.drop(b.conn);
+      if (rebuilt) w.h.hibernate();
+      expect(w.root.send([b.address], { text: "kept" })).toMatchObject({ results: [{ status: "queued" }] });
+      return { w, b, old, token: lease["token"] as number };
+    };
+    /** Every change that `fn` makes to the store, by the method's name. */
+    const changes = (w: ReturnType<typeof world>, fn: () => void): string[] => {
+      const made: string[] = [];
+      const store = w.h.store as unknown as Record<string, (...a: unknown[]) => unknown>;
+      const names = Object.getOwnPropertyNames(Object.getPrototypeOf(store)).filter((n) => /^(put|delete|drop|dequeue|enqueue|add|remove|insert|retire|next|trim|prune)/.test(n));
+      const spies = names.map((n) => {
+        const real = store[n]!;
+        return vi.spyOn(store, n).mockImplementation((...a: unknown[]) => (made.push(n), real.apply(store, a)));
+      });
+      fn();
+      for (const s of spies) s.mockRestore();
+      return made;
+    };
+
+    it.each([false, true])("takes nothing from a session that another connection had since and left offline (rebuilt: %s)", (rebuilt) => {
+      const { w, b, old } = passedOn(rebuilt);
+      const before = { row: w.h.store.getSession(b.sid), lease: w.h.store.getLease(deploy), rooms: w.h.store.roomsOf(b.sid) };
+      expect(changes(w, () => {
+        w.h.sendFrame(old, { t: "bye", ended: true });
+        w.h.relay.onClose(old);
+      })).toEqual([]);
+      expect({ row: w.h.store.getSession(b.sid), lease: w.h.store.getLease(deploy), rooms: w.h.store.roomsOf(b.sid) }).toEqual(before);
+      expect(before).toMatchObject({ row: { conn: null, ended: null }, lease: { holder: b.sid }, rooms: ["#ops"] });
+      expect(b.connect().filter((f) => f["t"] === "deliver")).toHaveLength(1);
+    });
+
+    it.each<[string, (x: ReturnType<typeof passedOn>) => Record<string, unknown>]>([
+      ["ack", () => ({ t: "ack", cursor: 1 })],
+      ["presence", () => ({ t: "presence", status: "busy" })],
+      ["rename", () => ({ t: "rename", name: "other" })],
+      ["notify_idle", ({ w }) => ({ t: "notify_idle", of: w.root.address })],
+      ["room.join", () => ({ t: "room.join", room: "#more" })],
+      ["room.leave", () => ({ t: "room.leave", room: "#ops" })],
+      ["lease.acquire", () => ({ t: "lease.acquire", key: leaseKey(MESH, "other"), ttl: 60_000 })],
+      ["lease.renew", ({ token }) => ({ t: "lease.renew", key: deploy, token, ttl: 60_000 })],
+      ["lease.release", ({ token }) => ({ t: "lease.release", key: deploy, token })],
+      ["lease.watch", () => ({ t: "lease.watch", key: deploy })],
+      ["card.set", ({ b }) => ({ t: "card.set", msg: b.seal(["*"]) })],
+      ["ci.rules", () => ({ t: "ci.rules", tags: [], gitlab: false })],
+    ])("has its late %s not taken either", (_, frame) => {
+      const x = passedOn(false);
+      // Delivered once already, so that an ack could take it.
+      x.b.connect();
+      x.w.h.drop(x.b.conn);
+      x.old.take();
+      expect(changes(x.w, () => x.w.h.sendFrame(x.old, frame(x)))).toEqual([]);
+      expect(x.old.take()).toEqual([]);
+    });
+
+    it.each([1, 2])("still sends what it sent just before it closed, %i rebuild(s) later, and its close tells the others", (rebuilds) => {
+      const { w, b, old } = gone();
+      for (let i = 0; i < rebuilds; i++) w.h.hibernate();
+      w.root.conn.take();
+      w.h.sendFrame(old, b.seal([w.root.address]));
+      expect(w.root.conn.of("deliver")).toHaveLength(1);
+      w.h.relay.onClose(old);
+      expect(w.root.conn.last("peer")["peer"]).toMatchObject({ address: "b@laptop", status: "offline" });
+    });
+
+    it("still ends its session when the relay was rebuilt before that was handled, and nobody had it since", () => {
+      const { w, b, old } = gone();
+      w.h.hibernate();
+      w.h.sendFrame(old, { t: "bye", ended: true });
+      expect(w.h.store.getSession(b.sid)!.ended).toBe(w.h.now);
+      expect(w.root.frame({ t: "peers" })[0]!["peers"]).toEqual([]);
+    });
+
+    it("leaves it offline when the relay was rebuilt twice: it goes from the list after a day, as any other", () => {
+      const { w, b, old } = gone();
+      w.h.hibernate();
+      w.h.hibernate();
+      w.h.sendFrame(old, { t: "bye", ended: true });
+      w.h.relay.onClose(old);
+      expect(w.h.store.getSession(b.sid)).toMatchObject({ conn: null, ended: null });
+      const listed = () => w.root.frame({ t: "peers" })[0]!["peers"];
+      w.h.advance(24 * 3_600_000 - 1);
+      expect(listed()).toEqual([expect.objectContaining({ address: "b@laptop", status: "offline" })]);
+      w.h.advance(1);
+      expect(listed()).toEqual([]);
+    });
+
     it("leaves the session ended when the connection that took it over ended it", () => {
       const { w, b, old } = gone();
       b.connect();
@@ -424,17 +518,6 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
       w.h.relay.onClose(old);
       expect(w.h.store.getSession(b.sid)).toEqual(row);
       expect(w.root.conn.take()).toEqual([]);
-    });
-
-    it("still speaks for it in an instance built meanwhile, and its close tells the others", () => {
-      const { w, b, old } = gone();
-      w.h.hibernate();
-      w.root.conn.take();
-      // Sent just before it closed.
-      w.h.sendFrame(old, b.seal([w.root.address]));
-      expect(w.root.conn.of("deliver")).toHaveLength(1);
-      w.h.relay.onClose(old);
-      expect(w.root.conn.last("peer")["peer"]).toMatchObject({ address: "b@laptop", status: "offline" });
     });
 
     it("may close after its device was revoked and its session forgotten", () => {
