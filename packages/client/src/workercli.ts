@@ -21,7 +21,7 @@ import { userInfo } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { workerIO } from "./adapters.ts";
-import type { MeshSession } from "./client.ts";
+import { refusedForGood, type MeshSession } from "./client.ts";
 import { SetupError } from "./errors.ts";
 import { writeAtomic, type FsEnv } from "./fsx.ts";
 import { parseJson } from "@worldinmotion/protocol";
@@ -87,7 +87,8 @@ export type WorkerCli = {
   home: string;
   /** The session name: `--as`, `WIM_NAME`, else `worker`. */
   name: string;
-  untilStopped: () => Promise<void>;
+  /** Waits until the person stops the command, or `signal` does. */
+  untilStopped: (signal?: AbortSignal) => Promise<void>;
   /** Where to look for the deployment kit (tests); default kitCandidates(this module). */
   kitFrom?: readonly string[];
   /** Replaces the doctor's view of this machine (tests). */
@@ -265,10 +266,7 @@ async function serve(c: WorkerCli, path: string): Promise<number> {
   const config = await readConfigFile(path);
   const { files } = await c.mesh();
   const s = await c.session(c.name);
-  // The relay refuses this session or device for good, and the connection does not try again: the
-  // command ends with an error then, so that its service sees it.
-  let fatal: string | undefined;
-  const refused = new Promise<void>((resolve) => s.once("fatal", (why: string) => resolve(void (fatal = why))));
+  const refused = refusedForGood(s);
   try {
     // It listens before it connects: the relay sends what waited at once, each item comes up once, and
     // with no message text on this disk one that nobody heard could not be found again.
@@ -276,9 +274,9 @@ async function serve(c: WorkerCli, path: string): Promise<number> {
     s.start();
     await s.ready(15_000);
     c.out(`worker running as ${s.address} (Ctrl-C to stop).`);
-    await Promise.race([c.untilStopped(), refused]);
+    await c.untilStopped(AbortSignal.any([c.signal, refused]));
     await worker.stop();
-    if (fatal !== undefined) throw new SetupError(fatal);
+    refused.throwIfAborted();
     return 0;
   } finally {
     await s.stop();

@@ -21,7 +21,7 @@ import { admitPending, createMesh, decideJoin, deleteMesh, forgetMesh, issueInvi
 import { Invites, PendingJoins, sameCode } from "./joins.ts";
 import { alertsIO, botIO, ciIO } from "./adapters.ts";
 import { ciTrustLines, relayTrustLines } from "./ciwarn.ts";
-import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type Standby, type WatchEnd } from "./client.ts";
+import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, refusedForGood, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type Standby, type WatchEnd } from "./client.ts";
 import { readJson, readText, tryRemove, whileBusy, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
 import { History, renderForPerson } from "./history.ts";
@@ -884,7 +884,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
           session: async (name) => MeshSession.open({ ...(await ctx.sessionOptions(name, "worker")), asks: () => asksFirst("dontAsk"), sessionKey: `worker:${name}`, redactStoredText: true, withFrame: true }),
           name: nameFor(ctx, "worker"),
           home: ctx.home.root,
-          untilStopped: () => ctx.untilStopped(),
+          untilStopped: (signal) => ctx.untilStopped(signal),
           ...(io.workerDoctor === undefined ? {} : { doctor: io.workerDoctor }),
           person: () => cannotConfirm(env, io),
           prompt: io.prompt,
@@ -2986,16 +2986,6 @@ async function readConfig(path: string | undefined): Promise<unknown> {
   const parsed = parseJson(await fs.readFile(path, "utf8"));
   if (!parsed.ok) throw new SetupError(`${path}: not valid JSON (${parsed.reason})`);
   return parsed.value;
-}
-
-/**
- * Aborted once the relay refuses `s` or its device for good. The connection does not try again then, so
- * a service ends with that error (`throwIfAborted`), for whatever runs it to see.
- */
-function refusedForGood(s: MeshSession): AbortSignal {
-  const refused = new AbortController();
-  s.once("fatal", (why: string) => refused.abort(new SetupError(why)));
-  return refused.signal;
 }
 
 /** `wim bot`, `wim ci` and `wim a2a`: a long-running peer on its own session. */

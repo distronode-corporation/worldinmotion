@@ -153,6 +153,16 @@ function nameLive(address: string): ClientError {
 }
 
 /**
+ * Aborted once the relay refuses `s` or its device for good. The connection does not try again then, so
+ * a service ends with that error (`throwIfAborted`), for whatever runs it to see.
+ */
+export function refusedForGood(s: MeshSession): AbortSignal {
+  const refused = new AbortController();
+  s.once("fatal", (why: string) => refused.abort(new SetupError(why)));
+  return refused.signal;
+}
+
+/**
  * Whether a send's status means the message was taken (SPEC section 9): routed now, or queued, or
  * `held`, which the client reports for a routed or queued message that the recipient's loop breaker
  * holds (SPEC section 12, `pause`).
