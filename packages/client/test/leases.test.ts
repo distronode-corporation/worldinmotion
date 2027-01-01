@@ -281,7 +281,7 @@ describe("lease notices and state", () => {
   });
 
   it("parses leaseUntil only when it is an object", () => {
-    const base = { v: 1, sid: "01J0000000000000000000000A", name: "a", kind: "mcp", resume: "x" };
+    const base = { v: 1, sid: "01J0000000000000000000000A", name: "a", kind: "mcp", resume: "x", rooms: [], seq: 0 };
     expect(parseSessionState({ ...base, leaseUntil: { k: 5 } })?.leaseUntil).toEqual({ k: 5 });
     expect(parseSessionState({ ...base, leaseUntil: null })).not.toHaveProperty("leaseUntil");
     expect(parseSessionState({ ...base, leaseUntil: 5 })).not.toHaveProperty("leaseUntil");
