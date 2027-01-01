@@ -9,8 +9,8 @@ import type { Env } from "./config.ts";
 /** The registry object's name: there is one for the whole Worker. */
 export const REGISTRY_NAME = "registry";
 
-/** How long a deletion's id is kept, so that one told of again is not counted twice. */
-const RELEASED_MS = 30 * 86_400_000;
+/** Starts the id of a mesh from before places had one, given to it when it is deleted. */
+export const UNPLACED = "old:";
 
 /**
  * How many meshes the relay holds, for the `WIM_MAX_MESHES` cap. A mesh object calls it only on
@@ -33,12 +33,21 @@ export class MeshRegistry extends DurableObject<Env> {
     this.ctx.storage.sql.exec("INSERT INTO meshes (id, n) VALUES (0, ?) ON CONFLICT (id) DO UPDATE SET n = excluded.n", n);
   }
 
-  /** Counts one more mesh if fewer than `max` are held (`null`: no cap). Returns whether it did. */
-  reserve(max: number | null): boolean {
+  /** Counts one more mesh, by the id of its place, if fewer than `max` are held (`null`: no cap). Returns whether it did. */
+  reserve(max: number | null, id: string): boolean {
     const n = this.count();
     if (max !== null && n >= max) return false;
-    this.set(n + 1);
+    this.ctx.storage.transactionSync(() => {
+      this.ids("places").exec("INSERT INTO places (id) VALUES (?)", id);
+      this.set(n + 1);
+    });
     return true;
+  }
+
+  private ids(table: "places" | "released"): SqlStorage {
+    const sql = this.ctx.storage.sql;
+    sql.exec(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY)`);
+    return sql;
   }
 
   /**
@@ -53,19 +62,17 @@ export class MeshRegistry extends DurableObject<Env> {
   }
 
   /**
-   * One mesh fewer: a reservation that did not create, or a mesh that was deleted. A deletion has an
-   * id, since an object that did not hear the answer tells of it again; it counts once.
+   * Gives a place back: of a create that made no mesh, or of a mesh that was deleted. An object that
+   * did not hear the answer tells of it again, however late, so each id counts once: a place while it is
+   * held, and for a mesh from before places had ids the first time (those ids are kept for good; there
+   * is at most one for each such mesh).
    */
-  release(id?: string): void {
+  release(id: string): void {
     this.ctx.storage.transactionSync(() => {
-      if (id !== undefined) {
-        const sql = this.ctx.storage.sql;
-        sql.exec("CREATE TABLE IF NOT EXISTS released (id TEXT PRIMARY KEY, at INTEGER NOT NULL)");
-        sql.exec("DELETE FROM released WHERE at <= ?", Date.now() - RELEASED_MS);
-        if (sql.exec("SELECT id FROM released WHERE id = ?", id).toArray().length > 0) return;
-        sql.exec("INSERT INTO released (id, at) VALUES (?, ?)", id, Date.now());
-      }
-      this.set(Math.max(0, this.count() - 1));
+      const gone = id.startsWith(UNPLACED)
+        ? this.ids("released").exec("INSERT INTO released (id) VALUES (?) ON CONFLICT (id) DO NOTHING RETURNING id", id)
+        : this.ids("places").exec("DELETE FROM places WHERE id = ? RETURNING id", id);
+      if (gone.toArray().length > 0) this.set(Math.max(0, this.count() - 1));
     });
   }
 }

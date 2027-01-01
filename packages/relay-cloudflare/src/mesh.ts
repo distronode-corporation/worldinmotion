@@ -7,7 +7,7 @@ import { CLOSE, fitsUtf8, LIMITS, parseCiRequest, parseClientFrame, parseRecover
 import { dropMesh, MemoryStore, MeshRelay, migrate, repair, SqlStore, type CiAnswer, type Conn, type ConnState, type RdvOutcome, type SqlDb } from "@worldinmotion/relay-core";
 import { relayConfig, type CfRelayConfig, type Env } from "./config.ts";
 import { RDV_NAME } from "./rdv.ts";
-import { REGISTRY_NAME } from "./registry.ts";
+import { REGISTRY_NAME, UNPLACED } from "./registry.ts";
 import { json } from "./route.ts";
 import { doSqlDb, nextStoreDue } from "./sql.ts";
 
@@ -56,8 +56,8 @@ type SocketConn = Conn & { ws: WebSocket };
  * from SQLite and from `ctx.getWebSockets()` with each socket's attachment, and carries on.
  *
  * Anyone can dial any well-formed mesh id, so an object writes nothing to SQLite until its mesh
- * exists. Until then the relay runs over an in-memory store, which stays empty because relay-core
- * stores nothing for a mesh that does not exist; the mesh id the object serves rides in each
+ * exists, but for the id of its place in the mesh count while a `create` is handled. Until then the
+ * relay runs over an in-memory store, which stays empty because relay-core stores nothing for a mesh that does not exist; the mesh id the object serves rides in each
  * socket's attachment. A `create` that succeeds moves the genesis roster into SQLite with the
  * `cf_host` row, and from then on the object is an ordinary persisted mesh. Once no socket is
  * left on an object that never held a mesh, it deletes all of its storage, so a dial-only id
@@ -138,7 +138,7 @@ export class MeshDurableObject extends DurableObject<Env> {
         this.event((relay) => relay.onClose(conn));
       } else {
         ws.serializeAttachment({ ...attachment(ws), seen: Date.now() } satisfies Attachment);
-        const reserved = await this.precheck(ws, message);
+        await this.precheck(ws, message);
         if (!this.event((relay) => relay.onMessage(conn, message))) {
           // The client is not left waiting for an answer: it reconnects and may send the frame
           // again. A later frame of its on this socket would then be out of order.
@@ -147,8 +147,6 @@ export class MeshDurableObject extends DurableObject<Env> {
           this.event((relay) => relay.onClose(conn));
         }
         await this.rdvPending;
-        // A place reserved in the mesh count for a create that did not create is given back.
-        if (reserved && this.savedMesh() === undefined) await this.registry().release();
       }
       await this.settle();
     });
@@ -353,23 +351,26 @@ export class MeshDurableObject extends DurableObject<Env> {
    * relay counts against the source limit (a well-formed `create`, `join` or recovery `auth`), it
    * spends a token in the source's limiter object (`allowed`). For an allowed `create` that may
    * make a mesh here, it then reserves a place in the registry's mesh count (`admitted`), the one
-   * registry call a create makes. Returns whether a place was reserved, so a create that fails
-   * can give it back.
+   * registry call a create makes. The place has an id, kept here in `cf_host` before the registry
+   * knows it, so that `finish` gives it back whenever no mesh came of it.
    */
-  private async precheck(ws: WebSocket, text: string): Promise<boolean> {
+  private async precheck(ws: WebSocket, text: string): Promise<void> {
     this.allowed = false;
     this.admitted = false;
     const st = attachment(ws).state;
-    if (st.phase !== "pre" || !fitsUtf8(text, LIMITS.preAuthFrameBytes)) return false;
+    if (st.phase !== "pre" || !fitsUtf8(text, LIMITS.preAuthFrameBytes)) return;
     const parsed = parseClientFrame(text, { preAuth: true });
     // A recovery `auth` has its own shape, so the frame parse fails on it (as in relay-core).
     const counted = parsed.ok ? parsed.value.t !== "auth" : parseRecoverAuthFrame(text).ok;
-    if (!counted) return false;
+    if (!counted) return;
     const limiter = this.env.SOURCES.get(this.env.SOURCES.idFromName(st.source));
     this.allowed = await limiter.take();
-    if (!this.allowed || !parsed.ok || parsed.value.t !== "create" || this.savedMesh() !== undefined || this.config().createRefused !== undefined) return false;
-    this.admitted = await this.registry().reserve(this.config().maxMeshes ?? null);
-    return this.admitted;
+    if (!this.allowed || !parsed.ok || parsed.value.t !== "create" || this.savedMesh() !== undefined || this.config().createRefused !== undefined) return;
+    await this.ctx.storage.setAlarm(Date.now() + HEARTBEAT_MS);
+    const id = crypto.randomUUID();
+    this.db.exec("CREATE TABLE IF NOT EXISTS cf_host (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+    this.db.exec("INSERT INTO cf_host (k, v) VALUES ('place', ?)", id);
+    this.admitted = await this.registry().reserve(this.config().maxMeshes ?? null, id);
   }
 
   private registry() {
@@ -415,12 +416,12 @@ export class MeshDurableObject extends DurableObject<Env> {
 
   /**
    * In the event of an idle expiry or an admin's `mesh.delete`: deletes every row of the mesh, so it is
-   * gone with the commit, before anyone is told. The row left in `cf_host` is for `finish`.
+   * gone with the commit, before anyone is told. The id of its place stays in `cf_host`, for `finish`.
    */
   private deleteRows(): void {
     dropMesh(this.db, this.meshId);
-    this.db.exec("DELETE FROM cf_host");
-    this.db.exec("INSERT INTO cf_host (k, v) VALUES ('deleted', ?)", crypto.randomUUID());
+    this.db.exec("DELETE FROM cf_host WHERE k <> 'place'");
+    this.db.exec("INSERT INTO cf_host (k, v) VALUES ('place', ?) ON CONFLICT (k) DO NOTHING", UNPLACED + crypto.randomUUID());
     this.after.push(() => {
       this.relayInstance = undefined;
       this.saved = undefined;
@@ -429,13 +430,13 @@ export class MeshDurableObject extends DurableObject<Env> {
   }
 
   /**
-   * After a deletion, what cannot be in its commit: gives the mesh's place in the mesh count back and
-   * clears the storage, the row that says it is still to do last. When it fails or the object stops, the
-   * alarm or the next event does it again; the registry counts a deletion once, by its id.
+   * After a deletion, or a create that made no mesh: gives the place in the mesh count back and clears
+   * the storage, and with it, last, the row that says it is still to do. When it fails or the object
+   * stops, the alarm or the next event does it again; the registry counts each place once, by its id.
    */
   private async finish(): Promise<void> {
     if (this.savedMesh() !== undefined || this.db.one("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'cf_host'") === undefined) return;
-    const row = this.db.one("SELECT v FROM cf_host WHERE k = 'deleted'");
+    const row = this.db.one("SELECT v FROM cf_host WHERE k = 'place'");
     if (row === undefined) return;
     await this.ctx.storage.setAlarm(Date.now() + HEARTBEAT_MS);
     await this.registry().release(String(row["v"]));

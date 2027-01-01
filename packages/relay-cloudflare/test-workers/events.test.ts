@@ -282,6 +282,53 @@ describe("a commit that fails", () => {
   });
 });
 
+describe("a place in the mesh count that never became a mesh", () => {
+  const { reserve } = MeshRegistry.prototype;
+  const cases: Record<string, () => void> = {
+    "the create failed, and so did giving its place back": () => {
+      stopAfter("insertRoster");
+      const spy = vi.spyOn(MeshRegistry.prototype, "release").mockImplementationOnce(() => {
+        throw new Error("stopped here");
+      });
+      onTestFinished(() => void spy.mockRestore());
+    },
+    "the object stopped once its place was counted": () => {
+      const spy = vi.spyOn(MeshRegistry.prototype, "reserve").mockImplementationOnce(function (this: MeshRegistry, ...args) {
+        reserve.apply(this, args);
+        throw new Error("stopped here");
+      });
+      onTestFinished(() => void spy.mockRestore());
+    },
+    "the object stopped before its place was counted": () => {
+      const spy = vi.spyOn(MeshRegistry.prototype, "reserve").mockImplementationOnce(() => {
+        throw new Error("stopped here");
+      });
+      onTestFinished(() => void spy.mockRestore());
+    },
+  };
+  for (const [what, stop] of Object.entries(cases)) {
+    it(`is given back when ${what}`, async () => {
+      errors();
+      await createMesh();
+      const before = await registered();
+      const mesh = meshId();
+      const admin = dev("admin", "admin");
+      const sock = await Socket.open(mesh);
+      await sock.next("hello");
+      stop();
+      const asked = vi.spyOn(MeshRegistry.prototype, what.startsWith("the create") ? "release" : "reserve");
+      sock.send({ t: "create", roster: createGenesisRoster({ name: "admin", keys: admin.keys, now: Date.now(), meshId: mesh }) });
+      await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+      await evictDurableObject(meshStub(mesh));
+      await runDurableObjectAlarm(meshStub(mesh));
+      expect(await registered()).toBe(before);
+      // Its id is free for a mesh, which then has a place.
+      await createMesh(mesh);
+      expect(await registered()).toBe(before + 1);
+    });
+  }
+});
+
 describe("a mesh that goes", () => {
   const DAY = 86_400_000;
   const ways = {
@@ -334,6 +381,23 @@ describe("a mesh that goes", () => {
     }
   }
 
+  it("gives its place back once when its cleanup is through only after months (a mesh from before places had an id)", async () => {
+    const w = await two();
+    const before = await registered();
+    await w.rows("DELETE FROM cf_host WHERE k = 'place'");
+    // Until the object is evicted, no try gets through.
+    await runInDurableObject(meshStub(w.mesh), (_o, state) => void vi.spyOn(state.storage, "deleteAll").mockRejectedValue(new Error("stopped here")));
+    await ways["an admin deletes"](w);
+    await vi.waitFor(async () => expect(await registered()).toBe(before - 1));
+    await evictDurableObject(meshStub(w.mesh));
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 90 * DAY);
+    onTestFinished(() => void clock.mockRestore());
+    await runDurableObjectAlarm(meshStub(w.mesh));
+    expect(await w.rows("SELECT name FROM sqlite_master WHERE name = 'cf_host'")).toEqual([]);
+    expect(await registered()).toBe(before - 1);
+  });
+
   it("is cleared before its id is used again, and the new mesh keeps its own place", async () => {
     const w = await two();
     const before = await registered();
@@ -343,7 +407,7 @@ describe("a mesh that goes", () => {
     const root = new Session(w.mesh, made.admin, "root");
     await root.connect(made.genesis);
     expect(await registered()).toBe(before);
-    expect(await w.rows("SELECT k FROM cf_host WHERE k = 'deleted'")).toEqual([]);
+    expect(await w.rows("SELECT COUNT(*) AS n FROM cf_host WHERE k = 'place'")).toEqual([{ n: 1 }]);
   });
 
   it("is tried again a heartbeat later when it could not be expired", async () => {
