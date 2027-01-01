@@ -231,6 +231,23 @@ describe("a relay is not trusted", () => {
   });
 });
 
+describe("a notice sent before the session's rename", () => {
+  it("arrives, as one sent to its new name does", async () => {
+    const w = await world([ghRule()]);
+    const s = await agent(w);
+    const inner = s as unknown as { inbound: Promise<unknown> };
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    inner.inbound = inner.inbound.then(() => gate);
+    await github(w, "before the rename");
+    await s.rename("renamed");
+    await github(w, "after the rename", "renamed");
+    go();
+    await until(async () => (await s.spool.unread()).filter(fromCi).length === 2, SLOW, "both notices");
+    expect((await s.spool.unread()).filter(fromCi)[0]!.rendered).toContain("before the rename");
+  });
+});
+
 describe("the providers' keys", () => {
   it.each(["the connection", "the body of the answer"])("acknowledges and parks a notice while the provider's keys cannot be fetched (%s fails), and delivers it once they can", async (what) => {
     const w = await world([ghRule()]);

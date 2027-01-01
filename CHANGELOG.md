@@ -62,6 +62,13 @@ body line with a bracket.
 
 ### Fixed
 
+- **`wim bot`, `wim a2a`, `wim ci` and `wim alerts` end with an error once the relay refuses them for good,** for a
+  revoked device for one. Before, they kept running and did nothing.
+- **`wim bot` and `wim a2a` no longer miss what waited for them.** A message that came while they still read their
+  ledger or certificate was never answered.
+- **A rename no longer loses mail that is on its way.** A message or CI notice sent to the old name just before was
+  refused and gone. It now arrives, also after two renames or a restart. What is sent to the name later goes to
+  whoever has it then.
 - **VS Code: five repairs.** A second window shows and announces its own messages, not those of the first. A send that
   every recipient refused is a warning, not "sent". A device that replaces a removed one under the same name
   stays listed. The unread count no longer counts messages that are not kept. After a setting that cannot work,

@@ -45,6 +45,8 @@ export type SessionState = {
    * such a session renamed again records the name it had then, the earliest one still known.
    */
   origin?: string;
+  /** Addresses this session had before the present one, oldest first: mail sent to one before it was given up is still this session's. */
+  formerly?: FormerAddress[];
   /** Claims that took this session over (`--take`, `WIM_TAKE=1`, `rename` with `take`), for `wim status`. */
   claims?: ClaimRecord[];
   /** The working directory of the process that ran it, for same-project takeover. */
@@ -52,6 +54,9 @@ export type SessionState = {
   /** Set once the session said `bye { ended: true }`: the relay keeps it only as a tombstone. */
   ended?: true;
 };
+
+/** An address a session gave up, and the latest `at` (relay clock) of a message that may still name it. */
+export type FormerAddress = { address: string; until: number };
 
 /** One claim of a session: when, the address taken over, and the claiming process's working directory. */
 export type ClaimRecord = { at: number; address: string; cwd?: string };
@@ -139,6 +144,7 @@ export function parseSessionState(raw: unknown): SessionState | undefined {
     ...(typeof s.address === "string" ? { address: s.address } : {}),
     ...(isName(s.asked) ? { asked: s.asked } : {}),
     ...(isName(s.origin) ? { origin: s.origin } : {}),
+    ...(Array.isArray(s.formerly) ? { formerly: s.formerly.filter((f: Partial<FormerAddress> | null) => typeof f?.address === "string" && Number.isSafeInteger(f.until)) } : {}),
     ...(Array.isArray(s.claims) ? { claims: parseClaims(s.claims) } : {}),
     ...(typeof s.cwd === "string" ? { cwd: s.cwd } : {}),
     ...(s.ended === true ? { ended: true as const } : {}),
