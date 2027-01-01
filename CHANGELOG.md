@@ -109,6 +109,8 @@ body line with a bracket.
   went offline got `name` back when it returned, and then refused the messages that waited for `name-2`. It
   now keeps `name-2` until it has read them and is `name` again at its next start. The fix is in the relay,
   so older clients are helped too, and a relay you host needs the update.
+- **`wim agent serve` no longer loses a task that waited for it.** A task sent while the worker was offline
+  could arrive before the worker listened, and was then acknowledged and never run.
 
 ### Security
 
