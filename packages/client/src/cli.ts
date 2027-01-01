@@ -2770,7 +2770,7 @@ async function resumeSigned(ctx: Ctx, files: MeshFiles, peer: string, ids: reado
   for (const decision of (await signerDecision(ctx, files, { verdict: "resume", ids: [...new Set(ids)], peer })) ?? [undefined]) {
     released += await resumeEverywhere(files, peer, ctx.fsEnv, ctx.io.now, undefined, decision, (n) => void (left += n));
   }
-  const more = left === 0 ? "" : ` ${left} more ${left === 1 ? "is" : "are"} released in a moment by the running session that holds ${left === 1 ? "it" : "them"}.`;
+  const more = left === 0 ? "" : ` ${left} more queued for the running sessions to review. Tasks may still require approval.`;
   return `released ${released} held by the breaker.${more}`;
 }
 

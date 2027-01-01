@@ -525,7 +525,7 @@ describe("resume", () => {
     expect(fake.state.messages.map((m) => m.message)).toEqual([
       "worldinmotion: resumed coder@buildbox; 2 held messages released.",
       "worldinmotion: resumed coder@buildbox; 0 held messages released.",
-      "worldinmotion: resumed coder@buildbox; 0 held messages released; 3 more in a moment, by the running sessions that hold them.",
+      "worldinmotion: resumed coder@buildbox; 0 held messages released; 3 more queued for review. Tasks may still require approval.",
     ]);
   });
 
