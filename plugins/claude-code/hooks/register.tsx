@@ -88,6 +88,9 @@ const STATUS_MS = 5000
 const PANE_MS = 3000
 const BOARD_WAIT_MS = 2000
 const BOARD_OLD_MS = PANE_MS + BOARD_WAIT_MS
+// A question given up stays open at the client, and the plugin cannot end it. With this many open no
+// other is asked until one ends, or a client that hangs would collect one every PANE_MS.
+const BOARD_OPEN_MAX = 3
 // From this width on a board row is one line; below it, the words go under the name.
 const WIDE = 84
 const NAME_ROOM = 22
@@ -195,6 +198,9 @@ const prompts = new Set<AskedCall>()
 // was asked for that has neither come nor been given up.
 let paneColumns = 60
 let isBoardAsked = false
+// The board questions that the client took and has not answered, given up or not, and whose client it
+// is, by its token: another one in its place has none of them.
+let boardOpen: { token: string | undefined; count: number } = { token: undefined, count: 0 }
 
 // Every op only reads: the person's decisions are mark files, written by `writeMark` below, so the
 // model cannot make one even when this plugin's hooks are not loaded.
@@ -1027,24 +1033,32 @@ async function paneTick($: EngineInterface): Promise<void> {
   await update($, panel, value => ({ ...value, waiting, heldMore }))
 }
 
+const BOARD_LATE = 'the client has not answered yet'
+
 /**
  * Asks the client for the board. What it says replaces what was shown, a failure too: an old board is
  * never left standing as the current one. An answer that does not come in time is given up, and what it
- * still says later is ignored.
+ * still says later is ignored; a client with BOARD_OPEN_MAX of those is asked no more until it ends one.
  */
 async function readBoard($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
   const say = (seen: Omit<WimBoardSeen, 'at'>) => update($, boardSeen, () => ({ at: now, ...seen }))
   // Such a Claude Code asks the person about each call of the plugin's own.
   if (await read($, engineWarned)) return void (await say({ why: `it needs Claude Code ${PROMPTLESS_FROM.join('.')} or later` }))
+  const token = (await read($, link))?.token
   if (isBoardAsked) return
+  if (boardOpen.token !== token) boardOpen = { token, count: 0 }
+  const open = boardOpen
+  if (open.count >= BOARD_OPEN_MAX) return void (await say({ why: BOARD_LATE }))
   isBoardAsked = true
+  open.count++
   let timer: { cancel: () => void } | undefined
   const late = new Promise<never>((_, reject) => {
-    timer = $.clock.after(BOARD_WAIT_MS, () => reject(new Error('the client has not answered yet')))
+    timer = $.clock.after(BOARD_WAIT_MS, () => reject(new Error(BOARD_LATE)))
   })
   try {
-    const answer = await Promise.race([callInternal($, 'board', { columns: paneColumns >= WIDE ? paneColumns - NAME_ROOM - STATE_ROOM - 4 : paneColumns - 4 }), late])
+    const asked = callInternal($, 'board', { columns: paneColumns >= WIDE ? paneColumns - NAME_ROOM - STATE_ROOM - 4 : paneColumns - 4 }).finally(() => open.count--)
+    const answer = await Promise.race([asked, late])
     if (answer === undefined) return void (await say({ why: "the plugin's client is not running" }))
     if (answer.isError === true) return void (await say({ why: firstLine(toolText(answer)).replace(/\.$/, '') }))
     const shown = parseBoard(toolJson(answer))

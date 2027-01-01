@@ -124,8 +124,8 @@ function world(
     beforeSubmit?: () => Promise<void>
     /** Whether the person has the pane open; not, when left out. */
     isPaneShown?: () => boolean
-    /** Ops the client takes and never answers. */
-    isHanging?: (op: string) => boolean
+    /** Ops the client takes and never answers, or only once the promise given for them resolves. */
+    isHanging?: (op: string) => boolean | Promise<void>
     /** The engine's release (`$.session.version()`), or 'throws' for one that cannot say. */
     engine?: string
   } = {},
@@ -187,7 +187,9 @@ function world(
     }
     const { op, args = {}, token } = e.args as { op: string; args?: Record<string, unknown>; token?: string }
     const name = `_${op}`
-    if (options.isHanging?.(op) === true) return new Promise<never>(() => undefined)
+    const hanging = options.isHanging?.(op)
+    if (hanging === true) return new Promise<never>(() => undefined)
+    if (hanging instanceof Promise) return hanging.then(() => ({ value: tools[name]!(args) }))
     w.calls.push({ tool: name, args: { ...args, ...(token === undefined ? {} : { token }) } })
     // As the client: `status` answers without the token, so a tab that cannot link learns why.
     if (op !== 'hello' && op !== 'status' && token !== w.token) return { value: fail('worldinmotion: internal operations need the token from hello') }
@@ -1809,6 +1811,42 @@ test('/wim opens the pane without waiting for the board, and Refresh asks again 
   expect((await lines())[0]).toBe('The board cannot be read: the client has not answered yet.')
   isHanging = false
   await ui.press({ key: 'refresh' })
+  expect((await lines())[0]).toBe('2 need you')
+  await ui.unmount()
+})
+
+test('a client that hangs for long collects three board questions and no more, until it ends one or is another client', async ($, on) => {
+  const clock = mock.clock(on)
+  let hang: (() => void)[] | undefined
+  const w = world(on, {
+    isPaneShown: () => true,
+    isHanging: op => op === 'board' && hang !== undefined && new Promise<void>(resolve => hang!.push(resolve)),
+    tools: { _board: () => boardOf(NEEDS, { need: '2 need you' }) },
+  })
+  await $.session.start(START)
+  // What the client was asked, answered or not.
+  const asked = () => w.wire.filter(c => (c.args as { op?: string }).op === 'board').length
+  const { ui, lines } = await paneAt($, 100)
+  hang = []
+  await clock.advance(30_000)
+  expect(asked()).toBe(3)
+  // Refresh is no way round it, and the pane still says what is wrong.
+  await ui.press({ key: 'refresh' })
+  expect(asked()).toBe(3)
+  expect((await lines())[0]).toBe('The board cannot be read: the client has not answered yet.')
+  // It gets on with one of them: that is room for one more.
+  hang[0]!()
+  await clock.settle()
+  await clock.advance(3000)
+  expect(asked()).toBe(4)
+  await clock.advance(9000)
+  expect(asked()).toBe(4)
+  // Another client in its place has none of them.
+  hang = undefined
+  w.token = 'token-of-another-client'
+  await $.session.start(START)
+  await clock.advance(3000)
+  expect(asked()).toBeGreaterThan(4)
   expect((await lines())[0]).toBe('2 need you')
   await ui.unmount()
 })
