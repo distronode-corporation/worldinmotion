@@ -216,7 +216,11 @@ by name and the open has no session key, the rule takes back the one offline ses
 not ended, whose `origin` is the name asked for, keeping its renamed address, and the agent gets one
 notice that names that address and counts the unread messages, held items and leases that came with
 it. With two or more such sessions it takes none, and the new session's first notice names each
-with its unread count on this device and points at `rename` with `take`. A live session is never
+with its unread count on this device and points at `rename` with `take`. The first notice names them the
+same way in two more cases: a process still held the renamed session as this one started (a panel's old
+one, as it shut down) and let go of it before the relay answered, or the offline session of the name
+itself was taken back, which may have been another panel's. It names only sessions that mail can
+wait for: those the relay still lists, or with something unread on this device. A live session is never
 taken this way, and the scan runs under `meshes/<mesh>/renamed.lock`, so two panels reloading at
 once cannot each take one of a pair.
 

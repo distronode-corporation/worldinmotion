@@ -406,17 +406,30 @@ export function resumedLine(address: string, from: string, c: TakenCounts): stri
 /** An offline session the same-project rule left alone (strandedLine): its address and unread messages on this device. */
 export type Stranded = { address: string; unread: number };
 
+/** Whether `s` is a session of this kind and directory that did not end and was renamed from the name `o` asks for. */
+const renamedFrom = (s: SessionState | undefined, o: SessionOptions): s is SessionState => s?.origin === o.name && s.cwd === o.cwd && s.kind === o.kind && s.ended !== true;
+
+/** That session, for strandedLine. */
+async function strandedOf(files: SessionFiles, saved: SessionState, o: SessionOptions): Promise<Stranded> {
+  const spool = await Spool.open(files.spoolDir, o.env, saved.spool);
+  const unread = (await spool.unread()).filter((i) => i.kind !== "notice").length;
+  return { address: saved.address ?? `${saved.name}@${o.device.name}`, unread };
+}
+
 /** What the same-project rule found: a session to take back (`renamedFrom` when it was renamed from the name asked for), or ones it left. */
 type ProjectFind = { state: SessionState; renamedFrom?: string; stranded?: undefined } | { state?: undefined; renamedFrom?: undefined; stranded: Stranded[] };
 
 /**
- * The notice for a new session when more than one offline session from this working directory was
- * renamed from the name it asked for (issue #381): which one it was is not known, so none is
- * resumed, and the agent is told how to take one back.
+ * The notice that names the offline sessions from this working directory that were renamed from the
+ * name this one asked for and not resumed (issue #381): which one it was is not known, or a process
+ * still held it, or the session of that name itself was taken back (`resumed`). The agent is told how
+ * to take one back.
  */
-export function strandedLine(address: string, from: string, left: readonly Stranded[]): string {
+export function strandedLine(address: string, from: string, left: readonly Stranded[], resumed = false): string {
   const each = left.map((l) => `${l.address} (${plural(l.unread, "unread message", "unread messages")} here)`).join(", ");
-  return `this session's address is ${address}, a new session. It asked for ${from}, and ${left.length} offline sessions from this working directory were renamed from ${from}, so it resumed none of them: ${each}. Messages sent to those addresses wait there and do not reach this session. If the person says this session is one of them, call rename with that name and take: true; the person is asked to confirm.`;
+  const were = `${plural(left.length, "offline session", "offline sessions")} from this working directory ${left.length === 1 ? "was" : "were"} renamed from ${from}`;
+  const how = resumed ? `. It asked for ${from} and resumed the session of that name. ${were}: ${each}` : `, a new session. It asked for ${from}, and ${were}, so it resumed none of them: ${each}`;
+  return `this session's address is ${address}${how}. Messages sent to those addresses wait there and do not reach this session. If the person says this session is one of them, call rename with that name and take: true; the person is asked to confirm.`;
 }
 
 /**
@@ -855,6 +868,9 @@ export class MeshSession extends EventEmitter {
   resumedFrom: string | undefined;
   /** Offline sessions renamed from the name asked for that the same-project rule left alone, told once (strandedLine). */
   private stranded: Stranded[] = [];
+  /** Whether the first `ready` looks for such sessions (lookForRenamed), and whether this one was taken back by its name. */
+  private looksForRenamed = false;
+  private resumedByName = false;
   /** Whether the claim notice is written or under way (claimNotice): once, retried at the next `ready` if it failed. */
   private claimTold = false;
   /** The claim notice under way, which `stop` waits for, so a one-off command does not exit before it. */
@@ -971,6 +987,9 @@ export class MeshSession extends EventEmitter {
       session.projectTaken = project?.state !== undefined && project.renamedFrom === undefined;
       session.resumedFrom = project?.renamedFrom;
       session.stranded = project?.stranded ?? [];
+      // A key or a claim says which session it is, and so does the one renamed session there was.
+      session.looksForRenamed = o.cwd !== undefined && o.sessionKey === undefined && claimed === undefined && (project === undefined || session.projectTaken);
+      session.resumedByName = session.projectTaken;
       await session.load();
       await session.migrateReplay();
       await session.settleDelivered();
@@ -1023,7 +1042,7 @@ export class MeshSession extends EventEmitter {
    * concurrent scan, so two panels reloading at once would each see one of a pair as the only one.
    */
   private static async renamedHere(o: SessionOptions): Promise<ProjectFind | undefined> {
-    const matches = (s: SessionState | undefined): s is SessionState => s?.origin === o.name && s.cwd === o.cwd && s.kind === o.kind && s.ended !== true;
+    const matches = (s: SessionState | undefined): s is SessionState => renamedFrom(s, o);
     return withLock(
       o.mesh.renamedLock,
       async () => {
@@ -1055,11 +1074,7 @@ export class MeshSession extends EventEmitter {
         }
         if (offline.length === 0) return undefined;
         const stranded: Stranded[] = [];
-        for (const { files, saved } of offline) {
-          const spool = await Spool.open(files.spoolDir, o.env, saved.spool);
-          const unread = (await spool.unread()).filter((i) => i.kind !== "notice").length;
-          stranded.push({ address: saved.address ?? `${saved.name}@${o.device.name}`, unread });
-        }
+        for (const { files, saved } of offline) stranded.push(await strandedOf(files, saved, o));
         return { stranded };
       },
       o.env,
@@ -1456,6 +1471,7 @@ export class MeshSession extends EventEmitter {
     // The relay gave another name (another session on this device holds the one asked for): the
     // agent must learn its own address, or it gives peers one that does not reach it (issue #36).
     // The stranded sessions first: that notice names this session's address too.
+    await this.lookForRenamed(ready.peers).catch((e: unknown) => this.log(`wim: renamed sessions not looked for: ${(e as Error).message}`));
     if (this.stranded.length > 0) this.strandedNotice();
     if (address !== was) this.noticeLater(this.address, ready.name === asked ? reclaimedLine(was, address) : renamedLine(was, address));
     if ((this.takenOver || this.resumedFrom !== undefined) && !this.claimTold) this.claimNotice(link);
@@ -1518,6 +1534,26 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
+   * The renamed sessions this one may have been, when the same-project rule took none of them: one a
+   * process still held as this one started (the panel's old one, as it shut down) and let go of since,
+   * or any, when the session of the name asked for was offline too and was taken back. Looked for once,
+   * at the first `ready`. Only one that mail can wait for: the relay lists it, or some is unread here.
+   */
+  private async lookForRenamed(peers: readonly Peer[]): Promise<void> {
+    if (!this.looksForRenamed) return;
+    this.looksForRenamed = false;
+    const left: Stranded[] = [];
+    for (const sid of (await listSessions(this.o.mesh)).reverse()) {
+      const files = new SessionFiles(this.o.mesh, sid, this.o.env);
+      const saved = await files.load();
+      if (sid === this.sid || !renamedFrom(saved, this.o) || (await files.holds()) || (await files.isLiveElsewhere())) continue;
+      const found = await strandedOf(files, saved, this.o);
+      if (found.unread > 0 || peers.some((p) => p.sid === sid)) left.push(found);
+    }
+    this.stranded = left;
+  }
+
+  /**
    * Writes the stranded notice once (strandedLine); one not in the spool is tried again at the next
    * `ready`. One the spool took is not, whatever failed after it, or a reconnect told it twice.
    */
@@ -1526,7 +1562,7 @@ export class MeshSession extends EventEmitter {
     this.stranded = [];
     let written = false;
     const wrote = async (): Promise<void> => void (written = true);
-    this.strandedNoticing = this.notice(this.address, strandedLine(this.address, this.o.name, left), undefined, undefined, false, wrote).catch((e: unknown) => {
+    this.strandedNoticing = this.notice(this.address, strandedLine(this.address, this.o.name, left, this.resumedByName), undefined, undefined, false, wrote).catch((e: unknown) => {
       if (!written) this.stranded = left;
       this.log(`wim: notice: ${(e as Error).message}`);
     });

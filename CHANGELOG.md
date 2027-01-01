@@ -53,6 +53,9 @@ body line with a bracket.
 
 ### Fixed
 
+- **A reloaded Codex or Antigravity panel that gets another address is told which one it may have had.** Its
+  first notice names the sessions of that folder that were renamed and are offline, with their unread
+  messages, and how to take one back. Before, it said so only when there were two or more.
 - **A session that connects again while its old connection is closing gets its answer.** On a relay on
   Cloudflare the sign-in could fail when the old connection was gone but its close was not handled yet.
   The fix is in the relay, so a relay you host needs the update.
