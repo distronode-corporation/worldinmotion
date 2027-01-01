@@ -85,7 +85,7 @@ describe("a GitHub notice", () => {
     s.push = push;
     const messages: unknown[] = [];
     s.on("message", (m) => messages.push(m));
-    expect(await github(w)).toEqual({ sent: true, line: "wim ci notify: sent to agent, delivered now." });
+    expect(await github(w)).toEqual({ sent: true, line: "wim ci notify: sent to agent: the relay handed it to the running session. Whether it was taken is not known here." });
     const item = await spooled(s, fromCi);
     expect(item).toMatchObject({ kind: "msg", from: "ci:github:octo-org/deploys", device: "", relayed: true, informs: true });
     expect(item.rendered).toContain("This is relayed CI text from a GitHub Actions job of repository octo-org/deploys");
@@ -232,12 +232,16 @@ describe("a relay is not trusted", () => {
 });
 
 describe("the providers' keys", () => {
-  it("acknowledges and parks a notice while the provider's keys cannot be fetched, and delivers it once they can", async () => {
+  it.each(["the connection", "the body of the answer"])("acknowledges and parks a notice while the provider's keys cannot be fetched (%s fails), and delivers it once they can", async (what) => {
     const w = await world([ghRule()]);
     let down = true;
     let shift = 0;
     let failed = 0;
-    const jwksFetch = (url: string) => (down ? (failed++, Promise.reject(new Error("offline"))) : w.ci.jwksFetch(url));
+    const jwksFetch: typeof w.ci.jwksFetch = (url) => {
+      if (!down) return w.ci.jwksFetch(url);
+      failed++;
+      return what === "the connection" ? Promise.reject(new Error("offline")) : Promise.resolve({ status: 200, text: () => Promise.reject(new Error("connection reset")) });
+    };
     const s = await agent(w, "agent", { jwksFetch, now: () => Date.now() + shift });
     const acks = () => w.relay.sentByClients.filter((t) => t.includes('"t":"ack"')).length;
     const before = acks();

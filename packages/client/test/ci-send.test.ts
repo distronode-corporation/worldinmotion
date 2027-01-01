@@ -98,13 +98,18 @@ describe("the audience check, before anything is sent", () => {
 describe("sending", () => {
   it("asks GitHub for a token naming a fresh one-time key, and sends it with a signed notice", async () => {
     const j = job();
-    expect(await notify({}, GH_ENV, j)).toEqual({ sent: true, line: "wim ci notify: sent to deploys, delivered now." });
+    expect(await notify({}, GH_ENV, j)).toEqual({ sent: true, line: "wim ci notify: sent to deploys: the relay handed it to the running session. Whether it was taken is not known here." });
     expect(j.tokenCalls).toHaveLength(1);
     const send = j.relayCalls[1]!;
     expect(j.relayCalls[0]).toEqual({ t: "ci.prekey", device: DEVICE, via: "github" });
     expect(send).toMatchObject({ t: "ci.send", via: "github", device: DEVICE, to: "deploys", at: NOW });
     expect(j.tokenCalls[0]).toBe(githubAudience(MESH, DEVICE, send["otk"] as string));
     expect(send["sig"]).toEqual(expect.any(String));
+  });
+
+  it("tells a GitHub job that its notice is queued", async () => {
+    const relay = (body: Record<string, unknown>): Answer => ({ status: 200, body: body["t"] === "ci.prekey" ? { t: "ci.prekey", prekey } : { t: "ci.sent", id: body["id"], status: "queued" } });
+    expect(await notify({}, GH_ENV, job({ relay }))).toEqual({ sent: true, line: "wim ci notify: sent to deploys, queued (it is offline now; kept up to 24 hours)." });
   });
 
   it("sends a GitLab notice with its token only in the box", async () => {
@@ -122,7 +127,7 @@ describe("sending", () => {
 
   it("says what the relay did with it", async () => {
     const lines: Record<string, string> = {
-      queued: "wim ci notify: sent to deploys, queued (it is offline now; kept up to 24 hours).",
+      queued: "wim ci notify: sent to the relay for deploys. For a GitLab job the relay does not say whether it reached a session, waits for one or was dropped.",
       unknown: "wim ci notify: not delivered: no session named deploys on that device takes CI notices (it is not running, or its client is too old for CI notices).",
       full: "wim ci notify: not delivered: deploys's queue of CI notices is full.",
       limited: "wim ci notify: not delivered: too many notices from this repository for now; try again later.",

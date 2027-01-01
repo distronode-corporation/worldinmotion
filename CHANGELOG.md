@@ -62,6 +62,8 @@ body line with a bracket.
 
 ### Fixed
 
+- **`wim ci notify` no longer says more than it knows.** Its line in the job's log said "delivered now" for a notice
+  that was only handed over, and told a GitLab job that the session was offline, which the relay never says.
 - **`wim signer encrypt` and `decrypt` convert every mesh or change nothing.** A file that could not be read was
   skipped, and after `decrypt` the messages it was needed for could never be read. A run that was cut short is
   finished by running it again, and `decrypt` asks before it gives up a key that does not open.
