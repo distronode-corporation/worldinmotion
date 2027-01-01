@@ -62,6 +62,8 @@ body line with a bracket.
 
 ### Fixed
 
+- **An invite still works when another admin changes the mesh while it is being made.** Before, the new device
+  could be admitted and then never finish joining with that code.
 - **A message is no longer lost when this computer fails to read a file for a moment.** An unread message whose
   file could not be read was passed over, deleted and reported as delivered, and one that waited for a new
   roster, or was sealed to a key another session had just made, was dropped. They now wait and are tried again.

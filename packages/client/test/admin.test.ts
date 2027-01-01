@@ -81,6 +81,9 @@ describe("invites and joining", () => {
     const joiner = await newDevice("newbox");
     const inv = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
     expect(inv.code.startsWith("wim1_")).toBe(true);
+    // The relay starts the joiner's chain at this roster, whatever another admin publishes meanwhile.
+    const created = relay.sentByClients.map((t) => JSON.parse(t) as { t: string; pin?: unknown }).find((f) => f.t === "invite.create");
+    expect(created!.pin).toEqual(parseInvite(inv.code).pin);
     let shownToJoiner = "";
     let shownToAdmin = "";
     admin.once("join", (body) => {

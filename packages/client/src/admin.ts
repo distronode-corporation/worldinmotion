@@ -124,16 +124,19 @@ export async function issueInvite(session: MeshSession, o: { ttlMs: number; auto
   if (me?.role !== "admin") throw new ClientError("only an admin device can invite", "not_admin");
   const now = o.now();
   const tls = session.config.tls;
+  // The relay starts the joining device's chain at the pin in the code. Without it here, a roster that
+  // another admin publishes meanwhile would start it too late, and the code could never be used.
+  const pin = rosterRef(session.roster);
   // `by` names this device, so the joining device can tell whether the device that admits it is
   // the one whose invite it holds (another admin could add it first).
-  const invite = createInvite({ relay: session.config.relay, mesh: session.config.mesh, pin: rosterRef(session.roster), exp: now + o.ttlMs, now, by: session.device.id, ...(tls === undefined ? {} : { tls }) });
+  const invite = createInvite({ relay: session.config.relay, mesh: session.config.mesh, pin, exp: now + o.ttlMs, now, by: session.device.id, ...(tls === undefined ? {} : { tls }) });
   const invites = new Invites(session.mesh, session.files.env, o.now);
   // Nobody approves an auto-accept join, so it never trusts (SPEC section 6a).
   const own = o.own === true && !o.auto;
   await invites.put({ v: 1, id: invite.inviteId, exp: invite.exp, auto: o.auto, ...(own ? { own } : {}), used: false, created: now, secret: b64u.encode(invite.secret) });
   const link = await session.ready();
   const refused = await link.request(
-    { t: "invite.create", invite: invite.inviteId, exp: invite.exp },
+    { t: "invite.create", invite: invite.inviteId, exp: invite.exp, pin },
     (f) => (f.t === "invite.created" && f.invite === invite.inviteId) || errorFor("invite.create")(f),
     10_000,
   );
