@@ -113,6 +113,8 @@ body line with a bracket.
   could arrive before the worker listened, and was then acknowledged and never run.
 - **`wim agent serve` ends with an error once the relay refuses it for good,** for example when its device was
   revoked. It went on running without a connection, so its service never showed it.
+- **A job past its time limit no longer blocks a worker for good.** A process the job had started and that
+  left its group could hold the output open, and the worker then waited for it and ran nothing more.
 
 ### Security
 

@@ -164,6 +164,15 @@ describe("runJob", () => {
     expect(logs).toEqual(["worker: the runner did not start: EAGAIN"]);
   });
 
+  it("is over after the grace though something holds the runner's pipes open", async () => {
+    const pipes = { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() };
+    const child = Object.assign(new EventEmitter(), { pid: 4242, ...pipes });
+    const kills: string[] = [];
+    const out = await runJob(await stub("", { timeoutMs: 10, killGraceMs: 10 }), req, { spawn: () => child as unknown as ChildProcess, killGroup: (_pid, signal) => void kills.push(signal) });
+    expect([out, kills]).toEqual([{ kind: "timeout" }, ["SIGTERM", "SIGKILL"]]);
+    expect(Object.values(pipes).every((p) => p.destroyed)).toBe(true);
+  });
+
   it("times out a child that never got a pid", async () => {
     const child = Object.assign(new EventEmitter(), { pid: undefined, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
     const spec = await stub("", { timeoutMs: 10 });

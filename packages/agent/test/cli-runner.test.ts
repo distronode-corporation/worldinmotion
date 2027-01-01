@@ -604,6 +604,12 @@ describe("cliRunnerMain with agy", () => {
 });
 
 describe("timeouts and starting", () => {
+  it("exits 5 after the grace though something holds the CLI's pipes open", async () => {
+    const t = await setup("agy", { timeoutSeconds: 0.01, killGraceSeconds: 0.01 }, { act: () => undefined });
+    expect(await t.run()).toBe(RUNNER_EXIT.timeout);
+    expect(t.kills.map(([, signal]) => signal)).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+
   it("exits 5 after a timeout once the CLI closes, sending SIGKILL after the grace too", async () => {
     let close: (() => void) | undefined;
     const t = await setup("agy", { timeoutSeconds: 0.01, killGraceSeconds: 0.01 }, { act: ({ child }) => void (close = () => child.exit(null)) });
