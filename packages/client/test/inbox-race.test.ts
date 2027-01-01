@@ -454,6 +454,21 @@ describe("a name that another terminal session of this device has at the relay",
     expect(await run(term(w.one.root, w.relay), "send", "peer@two", "hello", "--as", NAME)).toBe(0);
   }, 30_000);
 
+  it("tells of the answers to a send as `approvals` under the name that had", async () => {
+    const w = await unused();
+    const holder = await openSession(w.one, w.mesh, w.relay, { name: "approvals-1", kind: "cli", env: OTHER, sessionKey: "cli:approvals-1" });
+    cleanup.push(() => holder.stop());
+    const send = () => run(term(w.one.root, w.relay), "send", "peer@two", "hello", "--as", "approvals");
+    expect(await send()).toBe(0);
+    expect((await w.peer.send("approvals-1-2@one", "ANSWER")).results[0]!.status).toBe("queued");
+    // The next send brings it to this device.
+    expect(await send()).toBe(0);
+    await holder.stop();
+    const t = term(w.one.root, w.relay);
+    expect(await run(t, "inbox", "--as", "approvals")).toBe(0);
+    expect(t.err.join("\n")).toContain("`wim inbox --as approvals-1-2` shows 1");
+  }, 30_000);
+
   it("reopens exactly the session it is given", async () => {
     const w = await unused();
     const made = await older(w);

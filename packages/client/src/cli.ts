@@ -2600,7 +2600,8 @@ async function inbox(ctx: Ctx): Promise<number> {
   if (ctx.args.flags.get("peek") === true && ctx.args.flags.get("mark-read") === true) {
     throw new SetupError("--peek marks nothing and --mark-read marks what is printed: use one");
   }
-  const name = nameFor(ctx, "cli");
+  // As Ctx.session names it, so that what was kept beside it is found too.
+  const name = sessionName(nameFor(ctx, "cli"), "cli");
   const { files } = await ctx.mesh();
   try {
     return await readInbox(ctx, name, files);
