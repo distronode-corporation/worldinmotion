@@ -137,20 +137,31 @@ confirm the takeover in a form, and `wim status` and `wim doctor` list every tak
 
 ## The pane
 
-`/wim` opens a pane with:
+`/wim` opens a pane, in the terminal and in local sessions of the Code tab of the Claude Desktop app. The
+app's ordinary chat loads no plugin of this kind. An empty section is not drawn. From the top:
 
-- the peers in the mesh, their kind, status (`idle`, `busy`, `standby`, `offline`) and rooms;
-- the last 20 items delivered to this session;
+- the **board**: how many sessions need you, and those sessions. Each row has the name, the state and since
+  when, and what the session does, in the words of `wim board`. A press on the name shows its
+  program, folder and branch. [docs/board.md](../../docs/board.md) says what the states mean;
 - messages **held for your approval**, a set per sending device (or CI rule) with its count and
   time span, Approve all and Refuse all buttons for exactly the items shown, and buttons for one
   item alone under each;
+- all other sessions of the board that run, under their device when there are several;
+- the last 20 items delivered to this session;
+
+and, each folded into one line with its number that opens with a press:
+
+- sessions that are **offline**;
 - items **relayed** by bots, CI or gateways that the session has not seen, with a button to give
   one to Claude;
 - **quiet notices**: notices that may not start a turn (see below), with the same buttons;
-- the advisory leases currently held.
+- the advisory leases currently held;
+- other peers in the mesh, which the board does not list: terminals, bots and VS Code windows.
 
-Peers, the held queue and leases refresh when the pane opens and on each button press; the
-counts read from disk refresh every five seconds while the pane is shown.
+While the pane is open, the board and the counts are read every 3 seconds, so the board you see is
+never more than 5 seconds old. That starts no turn, and nothing of it goes into the conversation. While the pane is closed,
+nothing is read for it. When the board cannot be read, the pane says why instead of showing an old one.
+Peers, the held queue and leases refresh when the pane opens and on Refresh.
 
 ## Privacy and safety
 
@@ -294,8 +305,8 @@ adds one hook, below) and `.mcp.json` (its MCP server).
 
 - `_internal`, the plugin's own tool, with the operations `hello` (the handshake, carrying this
   Claude Code session's id and permission mode, which stay on this machine), `mode` (the
-  permission mode, at each turn's start and when it changes), `peers`, `route`, `held`, `leases` and
-  `status`, which only read or report, and `confirm`, which has Claude Code ask you about a held task and approves it on your yes.
+  permission mode, at each turn's start and when it changes), `peers`, `route`, `held`, `leases`,
+  `board` (every 3 seconds while the pane is open) and `status`, which only read or report, and `confirm`, which has Claude Code ask you about a held task and approves it on your yes.
 - `_internal` with `permit-done`, when a tool call you were asked about runs or ends, with the tool's
   name and input, which stay on this machine: it closes the request at your other device.
 - `send`, for SendMessage to a mesh address and for another plugin's `$.session.send` (below).

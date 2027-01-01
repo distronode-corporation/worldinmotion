@@ -985,6 +985,37 @@ device whose items are held cannot reach an agent through its card. Cards are pa
 message ordering. Peer rows carry each session's sid, which is not a secret, so that cards can be
 matched to rows; a relay could still attach a card's labels to the wrong row of the same device.
 
+**Sharing what a session does** (`wim board share on`, off by default; SPEC section 17, Work and Sharing). The
+card of each session of that mesh on that device then also holds its state, a coarse activity, times and the line its
+agent wrote, and has boxes only for the device itself and those whose inbound policy is `deliver`. So:
+
+- Other members of the mesh learn less than before: no folder, branch or line of these sessions. A
+  device that trust is taken from, or that is revoked, gets no box in the next card, within about a
+  minute. What it read before it keeps, as with any message.
+- To the relay, the card's content stays sealed. Two things it could always see tell more: how often a card
+  changes, which hints at activity (at most once a minute, and for a sign of life alone every 5
+  minutes), and the ids in `boxes`, which show the devices this one trusts.
+- The states and the line are labels from another device. They are escaped, shown on one line, and decide nothing:
+  no message, approval or wake depends on them. A device that lies about its sessions can hide that one waits,
+  or claim that one does.
+- An agent sees them only for devices the person trusts, in every listing and also when it runs
+  `wim board` or `wim events` itself, so a held device cannot reach an agent through its card.
+- The line passes the check for secrets when the agent writes it, and again before each card is sealed, with no
+  override. It is a filter of known patterns: it does not recognise a customer's name or other private detail,
+  and the text the person confirms says so.
+- The relay can show an older card again. The times in it are part of what is sealed, so it looks old. A card
+  that cannot be opened drops the labels of an older one only after its signature verified.
+- Sharing is on for one mesh, the one whose devices the person was shown, and is saved in that mesh's
+  directory. The sessions of another mesh share nothing until the person says so there. While that file cannot
+  be read, a session sends no card, rather than the plain one that every device can open.
+- Turning sharing on or off, and the slots, are the person's commands, refused in an agent's shell. Any program
+  that runs as the person can write `board-share.json` (section 5.8): it could turn sharing on, for the devices the person
+  already trusts and no other.
+
+**The board on one computer** (`wim board`, `work.json` and `said.json` in a session's directory) sends nothing. The files
+hold words of fixed lists, times and the agent's line, and never a command, a path, a prompt or text of the
+conversation. A program that runs as the person can write them, and so show a false state.
+
 ### 6.14 Forward secrecy
 
 Bounded, from signed prekeys (SPEC section 6b). Each device makes a new X25519 prekey every day per
@@ -1243,9 +1274,10 @@ readable by this user account alone, since the directory is (mode 0700; on Windo
   and when. `wim mcp` writes it, after the secret filter a message goes through; that filter cannot know every
   private detail.
 
-`wim board` and `wim events`, and so VS Code, read them; nothing of them is sent. They are only shown and decide
-nothing. Any program that runs as the person, an agent included, can read them, and can write them and so
-show a false state.
+`wim board`, `wim events` (and so VS Code) and the plugin's `/wim` pane read them. Nothing of them is sent
+until the person turns sharing on (`wim board share on`, above). They are only shown and decide nothing.
+Any program that runs as the person, an agent included, can read them, and can write them and so show a
+false state.
 
 The VS Code extension can also start a turn in an idle Antigravity agent panel, behind an
 experimental setting that is off by default (`worldinmotion.experimental.agyWake`,

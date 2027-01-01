@@ -425,6 +425,16 @@ describe("activate", () => {
     expect(fake.state.terminals[4]!.options.env).toEqual({ ELECTRON_RUN_AS_NODE: RUN_AS_NODE, WIM_NO_CRASH_REPORTS: "1" });
   });
 
+  it("opens a terminal for sharing the board, on or off by what it is now", async () => {
+    const { api } = start();
+    await waitFor(() => expect(api!.store.hello).toBeDefined());
+    await fake.run("worldinmotion.boardShare");
+    expect(fake.state.terminals[0]!.options).toMatchObject({ name: "worldinmotion board", shellArgs: [FIXTURE, "board", "share", "on"] });
+    api!.store.apply({ type: "board", at: 0, board: { share: true, slots: {} } });
+    await fake.run("worldinmotion.boardShare");
+    expect(fake.state.terminals[1]!.options.shellArgs).toEqual([FIXTURE, "board", "share", "off"]);
+  });
+
   it("puts the number of sessions that need the person on the Mesh view, and takes it away when none does", async () => {
     const { api } = start();
     await waitFor(() => expect(api!.store.sessions.has("coder@buildbox")).toBe(true));

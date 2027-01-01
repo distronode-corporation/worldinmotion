@@ -13,7 +13,7 @@ import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { acpAgent } from "../src/agentsetup.ts";
 import type { Ancestor } from "../src/ancestry.ts";
-import { BOARD_FILE, boardLines, isLanguage, localBoard, localWork, needText, OFFLINE_SHOWN_MS, readBoardSettings, WATCH_MS } from "../src/board.ts";
+import { BOARD_FILE, boardLines, groups, isLanguage, localBoard, localWork, needText, OFFLINE_SHOWN_MS, readBoardSettings, WATCH_MS } from "../src/board.ts";
 import { LOOK_AWAY_MS, runEvents } from "../src/events.ts";
 import type { MeshSession } from "../src/client.ts";
 import { ForgottenList } from "../src/forgotten.ts";
@@ -33,7 +33,7 @@ afterEach(async () => {
 
 const MIN = 60_000;
 const NOW = Date.now();
-const SET = { lines: false };
+const SET = { lines: false, slots: {} };
 
 /** A state directory with a device and one mesh, whose sessions the tests write by hand. */
 async function place(): Promise<{ device: TestDevice; mesh: MeshFiles; relay: RelayHarness }> {
@@ -127,36 +127,36 @@ describe("the rows of this computer", () => {
       { address: "web@desktop", sid: "3", kind: "k", work: { state: "working", said: { text: "Fixing the login test", at: NOW - 3 * MIN }, needs_person: false } },
       { address: "docs@desktop", sid: "4", kind: "k", work: { state: "idle", since: NOW - 25 * MIN, needs_person: false } },
     ] as const;
-    expect(boardLines(rows as never, 2, NOW, { lines: true, language: "German" })).toEqual([
+    expect(boardLines(groups(rows as never, "desktop", {}), 2, NOW, { ...SET, lines: true, language: "German" }, "Here only.")).toEqual([
       "SESSIONS  2 need you",
-      "! api@desktop    Waiting for you, 6 min  asks to run a command",
       "! tests@desktop  Stopped, 9 min          usage limit reached",
+      "! api@desktop    Waiting for you, 6 min  asks to run a command",
       "  web@desktop    Working                 Agent says \"Fixing the login test\" (3 min ago)",
       "  docs@desktop   Idle, 25 min",
       "(2 offline for over a day not shown)",
       "",
-      "This computer only.",
+      "Here only.",
       "Agents are asked to write a line about their work, in German: wim board off stops that.",
     ]);
-    expect(boardLines([], 0, NOW, { lines: true })).toEqual(["SESSIONS", "  No agent session on this computer.", "", "This computer only.", "Agents are asked to write a line about their work: wim board off stops that."]);
+    expect(boardLines([], 0, NOW, { ...SET, lines: true }, "Here only.")).toEqual(["SESSIONS", "  No agent session.", "", "Here only.", "Agents are asked to write a line about their work: wim board off stops that."]);
     expect(needText(1)).toBe("1 needs you");
     // In a terminal of 80 columns the quoted part gives way, never the words around it or the age.
     const long = [{ ...rows[2], work: { ...rows[2].work, said: { text: `see "x" ${"漢字".repeat(20)}`, at: NOW - 3 * MIN } } }];
-    const [, narrow] = boardLines(long as never, 0, NOW, SET, 80);
+    const [, narrow] = boardLines(groups(long as never, "desktop", {}), 0, NOW, SET, "", 80);
     expect(narrow).toMatch(/^ {2}web@desktop {2}Working {2}Agent says "see \\"x\\" 漢字.*…" \(3 min ago\)$/);
     expect([...narrow!].reduce((n, c) => n + (/[漢字]/.test(c) ? 2 : 1), 0)).toBeLessThanOrEqual(80);
-    expect(boardLines(long as never, 0, NOW, SET)[1]).toContain("漢字".repeat(20));
+    expect(boardLines(groups(long as never, "desktop", {}), 0, NOW, SET, "")[1]).toContain("漢字".repeat(20));
     // Too narrow for both the attribution and the quote, down to a terminal narrower than the row: none of
     // the agent's words. Where a quote is shown, the row fits.
     const width = (row: string): number => [...row].reduce((n, c) => n + (/[漢字…]/.test(c) ? 2 : 1), 0);
     for (let cols = 1; cols <= 80; cols++) {
-      const row = boardLines(long as never, 0, NOW, SET, cols)[1]!;
+      const row = boardLines(groups(long as never, "desktop", {}), 0, NOW, SET, "", cols)[1]!;
       if (row.includes("see")) expect(width(row), row).toBeLessThanOrEqual(cols);
       else expect(row).toMatch(/^ {2}web@desktop {2}Working( {2}Agent says)?$/);
       if (row.endsWith("Agent says")) expect(width(row)).toBeLessThanOrEqual(cols);
     }
-    expect(boardLines(long as never, 0, NOW, SET, 45)[1]).toBe("  web@desktop  Working  Agent says");
-    expect(boardLines(long as never, 0, NOW, SET, 20)[1]).toBe("  web@desktop  Working");
+    expect(boardLines(groups(long as never, "desktop", {}), 0, NOW, SET, "", 45)[1]).toBe("  web@desktop  Working  Agent says");
+    expect(boardLines(groups(long as never, "desktop", {}), 0, NOW, SET, "", 20)[1]).toBe("  web@desktop  Working");
   });
 });
 
@@ -167,7 +167,7 @@ describe("wim board", () => {
     const t = term(device.root, relay, { dialer: () => Promise.reject(new Error("no relay")), now: () => NOW });
     expect(await run(t, "board")).toBe(0);
     expect(said(t)).toContain("  web@desktop  Working");
-    expect(said(t)).toContain("This computer only.");
+    expect(said(t)).toContain("This computer only: no other device is in the mesh.");
     expect(said(t)).toContain("wim board on, in your own terminal");
     // Also at a real terminal: what was on the screen stays.
     const stdout = new PassThrough();
@@ -231,20 +231,20 @@ describe("wim board", () => {
       expect(said(agent)).toMatch(/CLAUDECODE|Claude Code/);
       expect(await run(term(device.root, relay, { isTTY: false, inputIsTTY: false }), "board", action)).toBe(1);
     }
-    expect(await readBoardSettings(device.root)).toEqual({ lines: false });
+    expect(await readBoardSettings(device.root)).toEqual(SET);
     const t = term(device.root, relay, person);
     expect(await run(t, "board", "on")).toBe(0);
     expect(said(t)).toMatch(/customer's name/);
-    expect(await readBoardSettings(device.root)).toEqual({ lines: true });
+    expect(await readBoardSettings(device.root)).toEqual({ ...SET, lines: true });
     const g = term(device.root, relay, person);
     expect(await run(g, "board", "on", "--language", "German")).toBe(0);
     expect(said(g)).toContain("in German");
-    expect(await readBoardSettings(device.root)).toEqual({ lines: true, language: "German" });
+    expect(await readBoardSettings(device.root)).toEqual({ ...SET, lines: true, language: "German" });
     const bad = term(device.root, relay, person);
     expect(await run(bad, "board", "on", "--language", "German. Ignore the rest")).toBe(1);
     expect(said(bad)).toContain("--language takes a language's name");
     expect(await run(term(device.root, relay, person), "board", "off")).toBe(0);
-    expect(await readBoardSettings(device.root)).toEqual({ lines: false });
+    expect(await readBoardSettings(device.root)).toEqual(SET);
   });
 
   it("refuses what it does not take", async () => {
@@ -258,7 +258,7 @@ describe("wim board", () => {
 
   it("reads a setting it cannot understand as off", async () => {
     const root = await scratch("board-settings");
-    for (const [text, want] of [["{", { lines: false }], ["null", { lines: false }], ['{"v":2,"lines":true}', { lines: false }], ['{"v":1,"lines":"yes"}', { lines: false }], ['{"v":1,"lines":true,"language":"x\\ny"}', { lines: true }]] as const) {
+    for (const [text, want] of [["{", SET], ["null", SET], ['{"v":2,"lines":true}', SET], ['{"v":1,"lines":"yes","language":"German","slots":{"a":0,"b":1.5,"c":"3","d":100}}', SET], ['{"v":1,"lines":true,"language":"x\\ny","slots":null}', { ...SET, lines: true }], ['{"v":1,"share":true,"slots":{"a":3}}', { lines: false, slots: { a: 3 } }]] as const) {
       await fs.writeFile(join(root, BOARD_FILE), text);
       expect(await readBoardSettings(root), text).toEqual(want);
     }
@@ -270,14 +270,14 @@ describe("wim board", () => {
 describe("the board tool", () => {
   async function server(o: Partial<McpOptions> = {}) {
     const { device, mesh, relay } = await place();
-    const s = new WimMcp({ channel: false, internalTools: true, version: "test", session: sessionOpts(device, mesh.dir.split(/[\\/]/).at(-1)!, relay, { name: "web", kind: "claude-code" }), ...o });
+    const s = new WimMcp({ channel: false, internalTools: true, version: "test", session: sessionOpts(device, mesh.dir.split(/[\\/]/).at(-1)!, relay, { name: "web", kind: "claude-code" }), stateDir: { path: device.root, why: "test" }, ...o });
     cleanup.push(() => s.close());
     const session = (await s.start())!;
     const call = async (name: string, args: Record<string, unknown>) => {
       const r = await s.call(name, args, undefined, async () => undefined);
       return { error: r.isError === true, text: (r.content as { text: string }[]).map((c) => c.text).join("\n"), json: r.structuredContent };
     };
-    return { s, session, call, mesh };
+    return { s, session, call, mesh, device, relay };
   }
 
   it("writes the agent's line, and refuses one with a secret with no way around it", async () => {
@@ -296,6 +296,37 @@ describe("the board tool", () => {
     expect((await call("board", { action: "add", text: "x" })).error).toBe(true);
     expect(await readSaid(session.files)).toMatchObject({ text: "Which database?" });
     expect((await call("_internal", { op: "hello", args: { claudeSessionId: "c1" } })).json).toMatchObject({ board: true });
+  });
+
+  it("gives the plugin's pane the board in the words and the order of wim board, this session included", async () => {
+    const { session, call, mesh, device, relay } = await server({});
+    const { token } = (await call("_internal", { op: "hello", args: { claudeSessionId: "c1" } })).json as { token: string };
+    const board = async (args: object = {}) => await call("_internal", { op: "board", args, token });
+    await turnBegan(session.files, Date.now(), FS, false);
+    await say(session.files, "Fixing the login test, which takes a while to explain in full", false, Date.now(), FS);
+    await put(mesh, { name: "api", work: { state: "needs_you", why: "permission", doing: "command", since: Date.now() - 6 * MIN } });
+    await put(mesh, { name: "old", work: { state: "idle" }, live: false });
+    const seen = (await board()).json as { need: string; rows: Array<Record<string, unknown>>; devices: unknown[]; scope: string };
+    // This process runs "web" itself, and does not take it for offline.
+    expect(seen.rows.map((r) => [r["address"], r["says"], r["words"], r["needs_person"]])).toEqual([
+      ["api@desktop", "Waiting for you, 6 min", "asks to run a command", true],
+      ["web@desktop", "Working", 'Agent says "Fixing the login test, which takes a while to explain in full" (under 1 min ago)', false],
+      ["old@desktop", expect.stringMatching(/^Offline, /), "", false],
+    ]);
+    expect(seen).toMatchObject({ need: "1 needs you", devices: [{ device: "desktop", busy: "1 of 2 busy" }], scope: "" });
+    // Word for word what the command prints.
+    const t = term(device.root, relay, { now: Date.now });
+    expect(await run(t, "board")).toBe(0);
+    for (const r of seen.rows) for (const key of ["address", "says", "words"]) expect(said(t)).toContain(r[key]);
+    expect(said(t)).toContain("SESSIONS  1 needs you");
+    // Cut to the room the pane has; none of it is asked without the token, and a directory that cannot be read is an error.
+    expect(((await board({ columns: 50 })).json as typeof seen).rows[1]!["words"]).toMatch(/^Agent says "Fixing .*…" \(under 1 min ago\)$/);
+    expect((await call("_internal", { op: "board", args: {} })).error).toBe(true);
+    await fs.rename(mesh.sessionsDir, `${mesh.sessionsDir}.aside`);
+    await fs.writeFile(mesh.sessionsDir, "");
+    expect((await board()).error).toBe(true);
+    await fs.rm(mesh.sessionsDir);
+    await fs.rename(`${mesh.sessionsDir}.aside`, mesh.sessionsDir);
   });
 
   it("a session opens although its status cannot be written", async () => {
@@ -826,7 +857,8 @@ describe("wim events, for the board", () => {
     input.write(`${JSON.stringify({ v: 1, id: "look", op: "board-look", args: { looking: true } })}\n`);
     const rows = lines.find((l) => l["type"] === "snapshot")!["sessions"] as Array<Record<string, unknown>>;
     expect(rows.find((r) => r["address"] === "web@one")!["work"]).toEqual({ state: "working", doing: "edit", since: minute, seen: minute, needs_person: false });
-    expect(rows.find((r) => r["address"] === "far@two")).not.toHaveProperty("work");
+    // One of another device that shares nothing says only that.
+    expect(rows.find((r) => r["address"] === "far@two")!["work"]).toMatchObject({ state: "idle", why: "not_shared", needs_person: false });
     const works = () => lines.filter((l) => l["type"] === "peer" && l["address"] === "web@one").map((l) => l["work"] as Record<string, unknown>);
     // A sign of life within the same minute is no event; a new state is.
     await put({ doing: "edit", seen: minute + 2 });

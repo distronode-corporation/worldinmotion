@@ -372,6 +372,11 @@ export function crashReportsTerminal(o: TerminalOptions & { on: boolean }): Term
   return clientTerminal(o, "worldinmotion crash reports", ["crash-reports", o.on ? "on" : "off"]);
 }
 
+/** The integrated terminal for a person's `wim board` command (share, slots), which asks there before it changes anything it shares. */
+export function boardTerminal(o: TerminalOptions & { args: string[] }): TerminalSpec {
+  return clientTerminal(o, "worldinmotion board", ["board", ...o.args]);
+}
+
 /**
  * The integrated terminal for `wim recovery show --wait`, with the same client as `wim events`: a
  * new mesh's recovery code appears there, and only there, in a terminal the person opened by

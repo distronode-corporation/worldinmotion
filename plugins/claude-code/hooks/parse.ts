@@ -7,7 +7,7 @@
 
 import type { McpToolResult } from 'claude-code'
 
-import type { WimHeld, WimHeldSet, WimLease, WimLink, WimPaused, WimPeer } from '../types'
+import type { WimBoard, WimHeld, WimHeldSet, WimLease, WimLink, WimPaused, WimPeer } from '../types'
 
 /** Spool item files are `<cursor zero-padded to 12 digits>.json`. */
 export const ITEM_NAME = /^\d{12}\.json$/
@@ -332,6 +332,35 @@ export function parseLeases(value: unknown): WimLease[] {
     holder: str(row.holder, '?'),
     expiresAt: num(row.expires_at),
   }))
+}
+
+/** The `board` op's answer, or undefined when it is not one: the pane then says that it cannot be read. */
+export function parseBoard(value: unknown): WimBoard | undefined {
+  if (!isRecord(value) || typeof value.need !== 'string' || !Array.isArray(value.rows) || !Array.isArray(value.devices)) return undefined
+  return {
+    need: value.need,
+    rows: value.rows.filter(isRecord).map(row => ({
+      address: str(row.address, '?'),
+      device: str(row.device, '?'),
+      kind: str(row.kind, '?'),
+      state: str(row.state, ''),
+      says: str(row.says, '?'),
+      words: str(row.words, ''),
+      needsPerson: row.needs_person === true,
+      ...(typeof row.folder === 'string' ? { folder: row.folder } : {}),
+      ...(typeof row.branch === 'string' ? { branch: row.branch } : {}),
+    })),
+    devices: value.devices.filter(isRecord).map(one => ({ device: str(one.device, '?'), busy: str(one.busy, '') })),
+    scope: str(value.scope, ''),
+  }
+}
+
+/** An address in at most `room` characters, cut in the middle: its start and its device tell sessions apart. */
+export function shorten(text: string, room: number): string {
+  const chars = [...text]
+  if (chars.length <= room) return text
+  const end = Math.floor((room - 1) / 2)
+  return `${chars.slice(0, room - 1 - end).join('')}…${chars.slice(chars.length - end).join('')}`
 }
 
 /** Up to this many characters, a confirmation shows the whole message. */

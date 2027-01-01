@@ -9,7 +9,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { join } from "node:path";
-import { b64u, bytesEqual, isName, LIMITS, randomBytes, RESULT_STATUSES, sanitizeForDisplay, utf8 } from "@worldinmotion/protocol";
+import { b64u, bytesEqual, isName, isRecoveryName, LIMITS, randomBytes, RESULT_STATUSES, sanitizeForDisplay, utf8 } from "@worldinmotion/protocol";
 import { z } from "zod";
 import { pauseEnd, pauseRule } from "./breaker.ts";
 import { ClientError, heldSendLine, MeshSession, prekeyNote, type PeerRow, type SendOutcome, type SessionOptions } from "./client.ts";
@@ -25,6 +25,7 @@ import { presenceOf, standbyNote } from "./standby.ts";
 import { POINTER_LEVELS, type Ancestor } from "./ancestry.ts";
 import { ensureDir, tryRemove, writeAtomic, writeJson } from "./fsx.ts";
 import { removePointer, writePointer } from "./hook.ts";
+import { boardWords, deviceOf } from "./board.ts";
 import { say, SAY_MAX, sayRefusal, sessionOpened } from "./work.ts";
 import { PermitAsker, type PermitCall } from "./permitask.ts";
 import { SessionFiles, SessionKeys } from "./session.ts";
@@ -143,7 +144,7 @@ export const HOSTED_TOOLS: readonly string[] = ["inbox", "send", "reply", "peers
  * person: approving, refusing and dismissing are mark files that the plugin's pane writes, and
  * `permit` hands on only a decision the person made and signed at the device they chose.
  */
-export const INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm", "leases", "status", "permit", "permit-done"] as const;
+export const INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm", "leases", "board", "status", "permit", "permit-done"] as const;
 
 /** How long a stopping server waits for its open approval requests to be closed at the other device. */
 const CLOSE_MS = 2_000;
@@ -217,6 +218,8 @@ const Inputs = {
   _route: z.object({ to: z.string().min(1).max(256), token: z.string() }),
   _held: z.object({ token: z.string() }),
   _leases: z.object({ token: z.string() }),
+  // `columns`: how many the pane has for a row's words.
+  _board: z.object({ columns: z.number().int().positive().optional(), token: z.string() }),
   _status: z.object({ token: z.string().optional() }),
   _permit: z.object({ tool: z.string().max(200), input: z.string(), cwd: z.string() }),
   "_permit-done": z.object({ tool: z.string().max(200), input: z.string(), token: z.string() }),
@@ -846,6 +849,12 @@ export class WimMcp {
         });
       case "_confirm":
         return json({ approved: await this.confirmHeld(s, (a as { ids: string[] }).ids) });
+      case "_board": {
+        // From files and from what this session already knows of its peers: nothing is asked of the relay.
+        const devices = s.roster.devices.filter((x) => !isRecoveryName(x.name));
+        const peers = s.link?.isOpen === true ? s.knownPeers({ forPane: true }) : undefined;
+        return json(await boardWords({ root: this.o.stateDir!.path, files: s.mesh, device: deviceOf(s.address), devices, peers, env: s.mesh.env, now: Date.now() }, (a as { columns?: number }).columns));
+      }
       case "_leases":
         return json({ leases: (await s.listLeases()).map((l) => ({ name: sanitizeForDisplay(l.name), holder: l.holder, expires_at: l.expires_at })) });
     }

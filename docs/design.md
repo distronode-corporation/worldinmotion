@@ -470,6 +470,7 @@ block of JSON):
 | `held` | `{}` | `{ held: [{ id, from, kind, at, preview }] }` |
 | `confirm` | `{ ids }` | `{ approved: [id] }`: has Claude Code ask the person, in its own form, whether to approve these held items, and approves on a yes those that did not change meanwhile. The form has each item's text, at most 4,000 characters of it with the cut said, and items that do not fit one form together are asked about in several. Refused when the keys are in the signer, whose decision it takes then. For a task held because the session does not ask (SECURITY-MODEL section 7.2); the model cannot answer the form |
 | `leases` | `{}` | `{ leases: [{ name, holder, expires_at }] }` (`expires_at` in ms; `name` is the plain name when this device knows it, else the key) |
+| `board` | `{ columns? }` (how many a row's words get) | `{ need, rows: [{ address, device, kind, state, says, words, needs_person, folder?, branch? }], devices: [{ device, busy }], scope }`: the board in finished words, from the same function and in the same order as `wim board`, for the pane, which only draws it. It reads files and what the session already knows of its peers, and asks the relay nothing |
 | `status` | `{}` | `{ address, device, mesh, relay, signer, held, state_dir, state_dir_why }` for an open session (`relay` is `connected` or `connecting`; `signer` says whether the keys are in the signer), else `{ problem, state_dir, state_dir_why }`. `/wim status` prints it |
 | `permit` | `{ tool, input, cwd }` (`input`: the tool's input as JSON text) | the output of a `PermissionRequest` hook: `{ hookSpecificOutput: { hookEventName, decision } }` once the person decided at the device they chose, else `{}`, which decides nothing. Called by the plugin's hook in `hooks.json`, not by the mod, so it carries no token; it answers only about the call it is given |
 | `permit-done` | `{ tool, input }` | `{ ok: true }`: that call was decided here, so the open request for it is closed at the other device; of several same calls, none is before all of them were decided |
@@ -539,7 +540,7 @@ that turns them into what is shown, so every view says the same.
 - **No guess.** An agent with a turn-end hook only (Antigravity), or one whose turn-start entry is not
   installed, is `unknown` after a turn end too: nothing would say that the next turn began.
 - **Asking for the line** is one setting of the person's, `board.json` in the state directory
-  (`{ v: 1, lines, language? }`, `wim board on` and `off`, refused in an agent's shell). `wim mcp` reads it
+  (`{ v: 1, lines, language?, slots? }`, locked writes; `wim board on` and `off`, refused in an agent's shell). `wim mcp` reads it
   once, as it starts, and offers `board` only then. A file it cannot read counts as off. The
   reminder after 5 minutes of a turn is a fixed text the plugin adds to a tool's result (`tool.call`
   `context`): it reaches the model inside that turn or not at all, and can start none.
@@ -548,6 +549,26 @@ that turns them into what is shown, so every view says the same.
   the version. `classic.Stop` says what is still due after a turn, and `classic.StopFailure` that a
   limit ended it; both are in 2.1.321. `tool.run`, which says that an approved call begins, is not:
   so a prompt about a helper agent's call shows as open until that call ends.
+
+**Other devices.** Sharing is a decision for one mesh, since the question names that mesh's devices: it is in
+`board-share.json` in the mesh's directory (`{ v: 1, share }`; `wim board share on|off`, the person's, asked first).
+`board.json` holds `slots` by device id. A session reads its mesh's file before each card
+(`SessionOptions.sharesWork`), then `mesh.json` again: where the sharing file cannot be read or understood, no card goes out at all
+(the one without sharing is for every device, with folder and branch), the next pass tries again, and the person is
+told once. With sharing on and `share_cards` not `false`, `cardWork` puts the line in the card's `title` and the state in `work` (SPEC section 17),
+and the card gets boxes for this device and those whose policy is `deliver` alone. `deliver-relayed` is not among
+them: such a device passes on text from bots and CI, and the requirement names `deliver`.
+A card is compared without its last sign of life and activity; those alone send it again every 5 minutes of a
+turn. The reader (`theirWork`) goes by the relay's presence first, and `MeshSession` drops what an older
+card said when a newer one, verified, cannot be opened. An awaited session's address is not put in the
+card. A line's `earlier` is known to a reader only while a turn runs, since the card has no field for
+when the latest turn began.
+
+`wim board` opens a session for that only when the mesh has another device, waits at most 5 seconds for the
+relay, and ends the session for good afterwards. With `--watch` it reads the mesh's devices again once a minute, asks
+the relay again if that failed, and
+leaves the other devices' rows out while the connection is down, since they are of the past. An agent that
+runs it, or `wim events`, sees the cards of trusted devices only, as with the `peers` tool.
 
 ## What peers see of a session
 
@@ -885,8 +906,10 @@ receipt from it arrives.
   and answers `{ isDelivered }` with the relay's status. Other sends pass to the engine.
 - **ListAgents.** A `tool.call` hook on `ListAgents` appends the mesh's peers to the result, marked
   `kind: worldinmotion`.
-- **Pane.** `/wim` opens a pane: peers (status, rooms), the last messages, the held queue with
-  approve and refuse, and current leases.
+- **Pane.** `/wim` opens a pane: the board (the `board` op), the held queue with approve and refuse
+  right after the sessions that need the person, the last messages, and folded: offline sessions, relayed and
+  quiet items, leases, other peers. While it is open, a timer asks for the board every 3 seconds and gives an answer up after 2. A
+  failed, late or old answer is never left standing: the pane says that the board cannot be read.
 - **Remote approvals.** `hooks.json` has a `PermissionRequest` hook of type `mcp_tool` that calls
   `_internal` `permit`. Claude Code runs it beside its own dialog and takes the first answer; when
   the person answers here it aborts the hook on a plain no or Escape, and on neither a yes nor a no with

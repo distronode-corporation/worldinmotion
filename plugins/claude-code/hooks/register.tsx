@@ -18,7 +18,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, McpToolResult, Register } from 'claude-code'
 
-import type { WimItem, WimKept, WimLate, WimLink, WimPanel, WimPeerRow, WimRelayed } from '../types'
+import type { WimBoardRow, WimBoardSeen, WimItem, WimKept, WimLate, WimLink, WimPanel, WimPeerRow, WimRelayed } from '../types'
 import type { RoutePolicy, SpoolItem } from './parse'
 import {
   firstLine,
@@ -26,6 +26,7 @@ import {
   markPath,
   newNames,
   noticeLine,
+  parseBoard,
   parseConfirmed,
   heldSets,
   isOlderRelease,
@@ -46,6 +47,7 @@ import {
   describeMessage,
   peerLine,
   sessionDir,
+  shorten,
   statusLines,
   testArgs,
   testReport,
@@ -81,6 +83,15 @@ const RECENT_MAX = 20
 const POLL_MS = 250
 // Refreshing the status line (held count) from disk.
 const STATUS_MS = 5000
+// While the pane shows, its board and counts are read this often, and a board that has not come after
+// BOARD_WAIT_MS is given up. Together they are the age no board is drawn beyond.
+const PANE_MS = 3000
+const BOARD_WAIT_MS = 2000
+const BOARD_OLD_MS = PANE_MS + BOARD_WAIT_MS
+// From this width on a board row is one line; below it, the words go under the name.
+const WIDE = 84
+const NAME_ROOM = 22
+const STATE_ROOM = 26
 // What the client answers an internal op whose token is not the one it issued:
 // its server restarted (a reconnect in /mcp, a crash) and has issued none yet.
 const TOKEN_REFUSED = 'internal operations need the token from hello'
@@ -103,7 +114,7 @@ const EMPTY_PANEL: WimPanel = {
   leases: [],
   note: '',
   waiting: 0,
-  heldOnDisk: 0,
+  heldMore: 0,
 }
 
 // Change a shape tag when that value's fields change: a reload keeps what the
@@ -150,8 +161,10 @@ const relayed = atom({ plugin: 'worldinmotion', key: 'relayed' } as const, [], {
 // True once this session was told its Claude Code is older than PROMPTLESS_FROM.
 const engineWarned = atom({ plugin: 'worldinmotion', key: 'engineWarned' } as const, false)
 const teammates = atom({ plugin: 'worldinmotion', key: 'teammates' } as const, [], { shape: 'teammates-1' })
+const boardSeen = atom({ plugin: 'worldinmotion', key: 'boardSeen' } as const, null, { shape: 'board-1' })
+const unfolded = atom({ plugin: 'worldinmotion', key: 'unfolded' } as const, [], { shape: 'unfolded-1' })
 const panel = atom({ plugin: 'worldinmotion', key: 'panel' } as const, EMPTY_PANEL, {
-  shape: 'panel-3',
+  shape: 'panel-4',
 })
 
 // Guards one delivery pass at a time. A reload drops the timer with it.
@@ -178,9 +191,14 @@ let workWritten: Promise<unknown> = Promise.resolve()
 // of these may be put to the person's other device (isPermitHook).
 const prompts = new Set<AskedCall>()
 
+// The width the pane was last drawn in, which says how many columns the words get, and whether a board
+// was asked for that has neither come nor been given up.
+let paneColumns = 60
+let isBoardAsked = false
+
 // Every op only reads: the person's decisions are mark files, written by `writeMark` below, so the
 // model cannot make one even when this plugin's hooks are not loaded.
-type InternalOp = 'hello' | 'mode' | 'peers' | 'route' | 'held' | 'confirm' | 'leases' | 'status' | 'permit-done'
+type InternalOp = 'hello' | 'mode' | 'peers' | 'route' | 'held' | 'confirm' | 'leases' | 'board' | 'status' | 'permit-done'
 
 /** A sentence from the engine, ended with one full stop. */
 const sentence = (text: string): string => text.trim().replace(/\.?$/, '.')
@@ -984,20 +1002,68 @@ async function tick($: EngineInterface): Promise<void> {
   }
 }
 
-/** Counts read from disk alone, so the 5 second refresh never calls MCP. */
+/**
+ * What an open pane keeps current: the board from the client, the counts from disk. Nothing while it
+ * is closed. The engine runs the plugin's own call with nobody asked, outside the conversation.
+ */
 async function paneTick($: EngineInterface): Promise<void> {
   const panes = await $.ui.panes().catch(() => [])
-  if (!panes.some(pane => pane.id === PANE && pane.isPlaced)) return
+  if (!panes.some(pane => pane.id === PANE && pane.isPlaced)) {
+    // Forgotten, so it is never taken for a new one when the pane opens again, whatever the clock says.
+    if ((await read($, boardSeen)) !== null) await update($, boardSeen, () => null)
+    return
+  }
   const linked = await read($, link)
   if (linked === null) return
+  void readBoard($).catch(() => undefined)
   const spool = await $.fs.list(linked.spool).catch(() => [])
   const waiting = newNames(spool.map(entry => entry.name), await read($, cursor)).length
-  const held = await $.fs.list(linked.held ?? `${sessionDir(linked.spool)}/held`).catch(() => [])
-  const heldOnDisk = held.filter(entry => entry.name.endsWith('.json')).length
+  const files = (await $.fs.list(linked.held ?? `${sessionDir(linked.spool)}/held`).catch(() => [])).map(entry => entry.name)
+  // Not listed yet. One with a mark is decided: the client takes it at its next pass.
+  const more = files.filter(name => name.endsWith('.json')).map(name => name.slice(0, -5)).filter(id => !['approve', 'refuse', 'resume'].some(verdict => files.includes(`${id}.${verdict}`)))
   const now = await read($, panel)
-  if (now.waiting === waiting && now.heldOnDisk === heldOnDisk) return
-  await update($, panel, value => ({ ...value, waiting, heldOnDisk }))
+  const heldMore = more.filter(id => !now.held.some(one => one.id === id)).length
+  if (now.waiting === waiting && now.heldMore === heldMore) return
+  await update($, panel, value => ({ ...value, waiting, heldMore }))
 }
+
+/**
+ * Asks the client for the board. What it says replaces what was shown, a failure too: an old board is
+ * never left standing as the current one. An answer that does not come in time is given up, and what it
+ * still says later is ignored.
+ */
+async function readBoard($: EngineInterface): Promise<void> {
+  const now = await $.clock.now()
+  const say = (seen: Omit<WimBoardSeen, 'at'>) => update($, boardSeen, () => ({ at: now, ...seen }))
+  // Such a Claude Code asks the person about each call of the plugin's own.
+  if (await read($, engineWarned)) return void (await say({ why: `it needs Claude Code ${PROMPTLESS_FROM.join('.')} or later` }))
+  if (isBoardAsked) return
+  isBoardAsked = true
+  let timer: { cancel: () => void } | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = $.clock.after(BOARD_WAIT_MS, () => reject(new Error('the client has not answered yet')))
+  })
+  try {
+    const answer = await Promise.race([callInternal($, 'board', { columns: paneColumns >= WIDE ? paneColumns - NAME_ROOM - STATE_ROOM - 4 : paneColumns - 4 }), late])
+    if (answer === undefined) return void (await say({ why: "the plugin's client is not running" }))
+    if (answer.isError === true) return void (await say({ why: firstLine(toolText(answer)).replace(/\.$/, '') }))
+    const shown = parseBoard(toolJson(answer))
+    await say(shown === undefined ? { why: 'the client answered something else' } : { board: shown })
+  } catch (error) {
+    await say({ why: error instanceof Error ? error.message : String(error) })
+  } finally {
+    timer?.cancel()
+    isBoardAsked = false
+  }
+}
+
+/** Opens or closes one fold or board row of the pane. */
+async function toggle($: EngineInterface, key: string): Promise<void> {
+  await update($, unfolded, list => (list.includes(key) ? list.filter(one => one !== key) : [...list, key].slice(-50)))
+}
+
+/** A state's color. The words beside it say the state, so a color missing here loses nothing. */
+const STATE_COLOR: Readonly<Record<string, 'warning' | 'error' | 'success'>> = { needs_you: 'warning', no_news: 'warning', stopped: 'error', working: 'success' }
 
 /** Peers, held queue and leases, from `_internal`: only inside a hook. */
 async function refreshPanel($: EngineInterface, note: string): Promise<void> {
@@ -1018,7 +1084,7 @@ async function refreshPanel($: EngineInterface, note: string): Promise<void> {
     held: parseHeld(held),
     paused: parsePaused(held),
     leases: parseLeases(leases),
-    heldOnDisk: parseHeld(held).length,
+    heldMore: 0,
     note,
   }))
 }
@@ -1296,7 +1362,7 @@ export const register: Register = on => {
     $.clock.every(STATUS_MS, () => void linkedStatus($).catch(() => undefined))
     // The last sign of life of a burst, which came too soon after the one before to be written then.
     $.clock.every(STATUS_MS, () => void board($, () => false).catch(() => undefined))
-    $.clock.every(5000, () => void paneTick($).catch(() => undefined))
+    $.clock.every(PANE_MS, () => void paneTick($).catch(() => undefined))
     return started
   })
 
@@ -1376,7 +1442,7 @@ export const register: Register = on => {
       const key = id ?? ''
       // A question or a plan is put to the person by the call itself.
       const isQuestion = e.agentId === undefined && Object.hasOwn(ASKING, e.tool)
-      await board($, now => (isQuestion ? work.promptOpened(key, e.tool, now) : work.callStarted(key, e.tool, now))).catch(() => undefined)
+      await board($, now => (isQuestion ? work.promptOpened(key, e.tool, now) : work.callStarted(key, e.tool, now, e.agentId === undefined))).catch(() => undefined)
       try {
         const ran = await next(e)
         const line = e.agentId === undefined && ran.deny === undefined ? await lineReminder($).catch(() => undefined) : undefined
@@ -1384,7 +1450,7 @@ export const register: Register = on => {
       } finally {
         // Over, and perhaps without having run: refused here, or stopped (tellDecided).
         void tellDecided($, id)
-        await board($, now => (isQuestion ? work.promptClosed(key, now) : work.callEnded(key, now))).catch(() => undefined)
+        await board($, now => (isQuestion ? work.promptClosed(key, now) : work.callEnded(key, now, e.agentId === undefined))).catch(() => undefined)
       }
     }
     const name = e.tool.slice(TOOL_PREFIX.length)
@@ -1434,7 +1500,7 @@ export const register: Register = on => {
   // list restarts at each request's start.
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) await update($, late, () => [])
-    await board($, now => (e.agentId === undefined ? work.stepped(now) : work.beat(now))).catch(() => undefined)
+    await board($, now => (e.agentId === undefined ? work.stepped(now) : work.beat(now, false))).catch(() => undefined)
     return yield* next(e)
   })
 
@@ -1540,6 +1606,7 @@ export const register: Register = on => {
     if (sub !== '') return { text: WIM_USAGE }
     await refreshPanel($, '')
     const opened = await $.ui.open({ id: PANE, title: 'worldinmotion' })
+    void readBoard($).catch(() => undefined)
     return { text: opened.isPlaced ? 'worldinmotion pane opened.' : `worldinmotion pane waits: ${opened.reason}` }
   })
 
@@ -1565,82 +1632,155 @@ export const register: Register = on => {
       </Box>
     )
 
-    return (
+    const seen = await read($, boardSeen)
+    const open = await read($, unfolded)
+    const isWide = e.props.bodyColumns >= WIDE
+    paneColumns = e.props.bodyColumns
+    const board = linked !== null && seen !== null && now >= seen.at && now - seen.at <= BOARD_OLD_MS ? seen.board : undefined
+    const needs = board?.rows.filter(row => row.needsPerson) ?? []
+    const offline = board?.rows.filter(row => row.state === 'offline') ?? []
+    const others = board?.rows.filter(row => !row.needsPerson && row.state !== 'offline') ?? []
+    const unlisted = shown.peers.filter(peer => !board?.rows.some(row => row.address === peer.address))
+
+    /** One session: its name, which opens its details, its state in words, and what it does. */
+    const boardRow = (row: WimBoardRow) => {
+      const says = <Text color={STATE_COLOR[row.state]} bold={row.needsPerson} wrap="end">{row.says}</Text>
+      const words = row.words !== '' && <Text dimColor wrap="end">{row.words}</Text>
+      const name = (
+        <Box width={isWide ? NAME_ROOM : undefined} flexShrink={0}>
+          <Text color="warning" bold>{row.needsPerson ? '! ' : '  '}</Text>
+          <Button key={`row:${row.address}`} plain label={shorten(row.address, isWide ? NAME_ROOM - 2 : Math.max(12, paneColumns - row.says.length - 5))} onPress={() => toggle($, `row:${row.address}`)} />
+        </Box>
+      )
+      const more = [`program ${row.kind}`, ...(row.folder === undefined ? [] : [`folder ${row.folder}`]), ...(row.branch === undefined ? [] : [`branch ${row.branch}`])].join(', ')
+      return (
+        <Box flexDirection="column">
+          {isWide ? (
+            <Box gap={2}>
+              {name}
+              <Box width={STATE_ROOM} flexShrink={0}>{says}</Box>
+              {words}
+            </Box>
+          ) : (
+            <Box gap={2}>
+              {name}
+              {says}
+            </Box>
+          )}
+          {!isWide && words !== false && <Box paddingLeft={4}>{words}</Box>}
+          {open.includes(`row:${row.address}`) && <Box paddingLeft={4}><Text dimColor>{more}</Text></Box>}
+        </Box>
+      )
+    }
+    /** One line with a number, which a press opens. */
+    const fold = (key: string, label: string, inside: () => unknown) => (
       <Box flexDirection="column">
-        <Text bold>{linked === null ? 'Not linked' : `This session: ${linked.address}`}</Text>
+        <Button key={`fold:${key}`} plain dimColor label={`${open.includes(key) ? '▾' : '▸'} ${label}`} onPress={() => toggle($, key)} />
+        {open.includes(key) && <Box flexDirection="column" paddingLeft={2}>{inside() as never}</Box>}
+      </Box>
+    )
+    const top = (
+      <Box flexDirection="column">
+        {linked === null && <Text bold>Not linked</Text>}
         {linked === null && <Text dimColor>{why === '' ? 'Linking to the local client...' : why}</Text>}
+        {linked !== null && board === undefined && (
+          <Text color={seen?.why === undefined ? undefined : 'warning'}>{seen?.why === undefined ? 'Reading the board...' : `The board cannot be read: ${seen.why}.`}</Text>
+        )}
+        {board !== undefined && <Text bold color={needs.length > 0 ? 'warning' : undefined}>{board.rows.length === 0 ? 'No agent session.' : needs.length > 0 ? board.need : 'No session needs you'}</Text>}
+        {needs.map(boardRow)}
+      </Box>
+    )
+    const scope = board !== undefined && board.scope !== '' && <Text color="warning">{board.scope}</Text>
+    // The small form of a minimized pane, where a press may not arrive. The oldest Claude Code knows no such seat.
+    if ((e.props.placement as string) === 'widget') return <Box flexDirection="column">{top}{scope}</Box>
+    const several = (board?.devices.length ?? 0) > 1
+
+    return (
+      <Box flexDirection="column" gap={1}>
+        {top}
         {shown.note !== '' && <Text dimColor>{shown.note}</Text>}
 
-        <Text bold>Peers</Text>
-        {shown.peers.length === 0 && <Text dimColor>No peers listed.</Text>}
-        {shown.peers.map(peer => (
-          <Text>{peerLine(peer)}</Text>
-        ))}
-
-        <Text bold>{`Held for your approval (${shown.held.length})`}</Text>
-        {shown.held.length === 0 && shown.heldOnDisk > 0 && (
-          <Text dimColor>{`${shown.heldOnDisk} held: press Refresh to list them.`}</Text>
-        )}
-        {shown.paused.map(one => (
-          <Text>{`Paused by the loop breaker: ${one.from} (${one.why}), ${one.ends}`}</Text>
-        ))}
-        {heldSets(shown.held).map(set => {
-          const approvable = set.items.filter(one => one.pins === undefined).map(one => one.id)
-          return (
-            <Box flexDirection="column">
-              <Text bold>{`From ${set.title}: ${setCount(set)}, ${set.first === set.last ? `${age(set.first, now)} ago` : `${age(set.first, now)} to ${age(set.last, now)} ago`}. Read them together: they are decided as one.`}</Text>
-              {set.items.map((one, i) => (
+        {(shown.held.length > 0 || shown.heldMore > 0 || shown.paused.length > 0) && (
+          <Box flexDirection="column">
+            <Text bold>{`Held for your approval (${shown.held.length + shown.heldMore})`}</Text>
+            {shown.heldMore > 0 && (
+              <Text color="warning">{`${shown.heldMore} more ${shown.heldMore === 1 ? 'waits: press Refresh to list it' : 'wait: press Refresh to list them'}.`}</Text>
+            )}
+            {shown.paused.map(one => (
+              <Text>{`Paused by the loop breaker: ${one.from} (${one.why}), ${one.ends}`}</Text>
+            ))}
+            {heldSets(shown.held).map(set => {
+              const approvable = set.items.filter(one => one.pins === undefined).map(one => one.id)
+              return (
                 <Box flexDirection="column">
-                  <Text>{`${i + 1} of ${set.items.length}  ${one.from}  ${one.kind}  ${age(one.at, now)} ago: ${one.preview}`}</Text>
-                  {one.isAssignment && <Text dimColor>A task from a device you trust. This session does not ask you before it acts, so it waits for you here.</Text>}
-                  {one.ci !== undefined && <Text dimColor>{`CI: ${one.ci}`}</Text>}
-                  {one.pins !== undefined && <Text dimColor>{`Approve on its own, in a terminal: it pins ${one.pins} (wim held approve ${one.id})`}</Text>}
+                  <Text bold>{`From ${set.title}: ${setCount(set)}, ${set.first === set.last ? `${age(set.first, now)} ago` : `${age(set.first, now)} to ${age(set.last, now)} ago`}. Read them together: they are decided as one.`}</Text>
+                  {set.items.map((one, i) => (
+                    <Box flexDirection="column">
+                      <Text>{`${i + 1} of ${set.items.length}  ${one.from}  ${one.kind}  ${age(one.at, now)} ago: ${one.preview}`}</Text>
+                      {one.isAssignment && <Text dimColor>A task from a device you trust. This session does not ask you before it acts, so it waits for you here.</Text>}
+                      {one.ci !== undefined && <Text dimColor>{`CI: ${one.ci}`}</Text>}
+                      {one.pins !== undefined && <Text dimColor>{`Approve on its own, in a terminal: it pins ${one.pins} (wim held approve ${one.id})`}</Text>}
+                      <Box flexDirection="row">
+                        {one.pins === undefined && (
+                          <Button key={`approve:${one.id}`} label="Approve only this one" onPress={() => decide($, 'approve', one.id)} />
+                        )}
+                        {one.isBreaker && (
+                          <Button key={`resume:${one.id}`} label="Approve this one and resume this device" onPress={() => decide($, 'resume', one.id)} />
+                        )}
+                        <Button key={`refuse:${one.id}`} label="Refuse only this one" onPress={() => decide($, 'refuse', one.id)} />
+                      </Box>
+                    </Box>
+                  ))}
+                  {set.items.some(one => one.isBreaker) && (
+                    <Text dimColor>The loop breaker's pause stays on after Approve all; Approve this one and resume this device, or wim held resume, lifts it.</Text>
+                  )}
                   <Box flexDirection="row">
-                    {one.pins === undefined && (
-                      <Button key={`approve:${one.id}`} label="Approve only this one" onPress={() => decide($, 'approve', one.id)} />
+                    {approvable.length > 0 && (
+                      <Button key={`approveSet:${set.key}`} label={`Approve all ${approvable.length}`} onPress={() => decideSet($, 'approve', approvable)} />
                     )}
-                    {one.isBreaker && (
-                      <Button key={`resume:${one.id}`} label="Approve this one and resume this device" onPress={() => decide($, 'resume', one.id)} />
-                    )}
-                    <Button key={`refuse:${one.id}`} label="Refuse only this one" onPress={() => decide($, 'refuse', one.id)} />
+                    <Button key={`refuseSet:${set.key}`} label={`Refuse all ${set.items.length}`} onPress={() => decideSet($, 'refuse', set.items.map(one => one.id))} />
                   </Box>
                 </Box>
-              ))}
-              {set.items.some(one => one.isBreaker) && (
-                <Text dimColor>The loop breaker's pause stays on after Approve all; Approve this one and resume this device, or wim held resume, lifts it.</Text>
-              )}
-              <Box flexDirection="row">
-                {approvable.length > 0 && (
-                  <Button key={`approveSet:${set.key}`} label={`Approve all ${approvable.length}`} onPress={() => decideSet($, 'approve', approvable)} />
-                )}
-                <Button key={`refuseSet:${set.key}`} label={`Refuse all ${set.items.length}`} onPress={() => decideSet($, 'refuse', set.items.map(one => one.id))} />
-              </Box>
-            </Box>
-          )
-        })}
+              )
+            })}
+          </Box>
+        )}
 
-        <Text bold>{`Relayed by bots and gateways (${relays.filter(one => !one.isShown).length} not shown to Claude)`}</Text>
-        {relays.length === 0 && <Text dimColor>None.</Text>}
-        {[...relays].reverse().map(boxRow)}
+        {several
+          ? board!.devices.map(one => {
+              const rows = others.filter(row => row.device === one.device)
+              return rows.length > 0 && (
+                <Box flexDirection="column">
+                  <Text bold>{`${one.device}  ${one.busy}`}</Text>
+                  {rows.map(boardRow)}
+                </Box>
+              )
+            })
+          : others.length > 0 && <Box flexDirection="column">{others.map(boardRow)}</Box>}
+        {scope}
 
-        <Text bold>{`Quiet notices: they start no turn (${quiet.filter(one => !one.isShown).length} not shown to Claude)`}</Text>
-        {quiet.length === 0 && <Text dimColor>None.</Text>}
-        {[...quiet].reverse().map(boxRow)}
+        {(items.length > 0 || shown.waiting > 0) && (
+          <Box flexDirection="column">
+            <Text bold>Recent</Text>
+            {[...items].reverse().map(item => (
+              <Text wrap="end">{`${item.from}  ${item.kind}  ${age(item.at, now)}: ${item.line}`}</Text>
+            ))}
+            {shown.waiting > 0 && <Text dimColor>{`${shown.waiting} waiting to be delivered.`}</Text>}
+          </Box>
+        )}
 
-        <Text bold>Recent</Text>
-        {items.length === 0 && <Text dimColor>Nothing delivered yet.</Text>}
-        {[...items].reverse().map(item => (
-          <Text>{`${item.from}  ${item.kind}  ${age(item.at, now)}: ${item.line}`}</Text>
-        ))}
-        {shown.waiting > 0 && <Text dimColor>{`${shown.waiting} waiting to be delivered.`}</Text>}
+        <Box flexDirection="column">
+          {offline.length > 0 && fold('offline', `${offline.length} offline`, () => offline.map(boardRow))}
+          {relays.length > 0 && fold('relayed', `Relayed by bots and gateways (${relays.filter(one => !one.isShown).length} not shown to Claude)`, () => [...relays].reverse().map(boxRow))}
+          {quiet.length > 0 && fold('quiet', `Quiet notices: they start no turn (${quiet.filter(one => !one.isShown).length} not shown to Claude)`, () => [...quiet].reverse().map(boxRow))}
+          {shown.leases.length > 0 && fold('leases', `Leases (${shown.leases.length})`, () => shown.leases.map(lease => <Text>{`${lease.name}  ${lease.holder}  ${age(now, lease.expiresAt)} left`}</Text>))}
+          {unlisted.length > 0 && fold('peers', `Other peers (${unlisted.length})`, () => unlisted.map(peer => <Text>{peerLine(peer)}</Text>))}
+        </Box>
 
-        <Text bold>Leases</Text>
-        {shown.leases.length === 0 && <Text dimColor>No leases held.</Text>}
-        {shown.leases.map(lease => (
-          <Text>{`${lease.name}  ${lease.holder}  ${age(now, lease.expiresAt)} left`}</Text>
-        ))}
-
-        <Button key="refresh" label="Refresh" onPress={() => refreshPanel($, '')} />
+        <Box gap={2}>
+          <Button key="refresh" label="Refresh" onPress={() => Promise.all([refreshPanel($, ''), readBoard($)]).then(() => undefined)} />
+          {linked !== null && <Text dimColor wrap="end">{`This session: ${linked.address}`}</Text>}
+        </Box>
       </Box>
     )
   })

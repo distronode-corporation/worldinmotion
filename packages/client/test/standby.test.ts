@@ -385,7 +385,7 @@ describe("a session that checks in, seen from another device", () => {
     cleanup.push(() => s.stop());
     relay.toClient = (text) => {
       const f = JSON.parse(text) as { t: string; peers?: object[]; peer?: object };
-      const claim = { checkIn: { state: "made up", every: 1, last: 1 }, card: { cwd: 5, title: "made up" }, client: { name: "made up", version: "1" } };
+      const claim = { checkIn: { state: "made up", every: 1, last: 1 }, card: { cwd: 5, title: "made up" }, client: { name: "made up", version: "1" }, work: { state: "needs_you", needs_person: true } };
       if (f.t === "peers") f.peers = f.peers!.map((p) => ({ ...p, ...claim }));
       if (f.t === "peer") f.peer = { ...f.peer, ...claim };
       return JSON.stringify(f);
@@ -394,6 +394,8 @@ describe("a session that checks in, seen from another device", () => {
     expect(listed).toMatchObject({ status: "idle" });
     for (const row of [listed, (await v.listPeers({ forPane: true })).find((p) => p.address === "plain@two"), rowOf(v, "plain@two")]) {
       for (const field of ["checkIn", "card", "client"]) expect(row).not.toHaveProperty(field);
+      // What this client says of a session that shares nothing, never the relay's word.
+      expect(row!.work).toMatchObject({ state: "idle", why: "not_shared", needs_person: false });
     }
   });
 

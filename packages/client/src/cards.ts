@@ -8,6 +8,7 @@
 import { cardSchema, sanitizeForDisplay, type Card, type ClientInfo } from "@worldinmotion/protocol";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { readText } from "./fsx.ts";
+import { sameWork } from "./work.ts";
 
 export type { Card, ClientInfo };
 
@@ -54,7 +55,7 @@ export async function cardFor(cwd: string, full: boolean, home: string): Promise
 }
 
 export function sameCard(a: Card | undefined, b: Card): boolean {
-  return a !== undefined && a.cwd === b.cwd && a.branch === b.branch && a.title === b.title && a.poll?.every === b.poll?.every && a.poll?.busy === b.poll?.busy && a.client?.name === b.client?.name && a.client?.version === b.client?.version;
+  return a !== undefined && a.cwd === b.cwd && a.branch === b.branch && a.title === b.title && a.poll?.every === b.poll?.every && a.poll?.busy === b.poll?.busy && a.client?.name === b.client?.name && a.client?.version === b.client?.version && sameWork(a.work, b.work);
 }
 
 /** The client a peer says it runs, for display beside its row: sanitized, a label only; nothing for an older client. */

@@ -5,11 +5,13 @@
 // The Board group of the Mesh view: what each agent session does, those that need the person first.
 // The words are the client's own (packages/client/src/work.ts); test/board.test.ts holds the two equal.
 
-import { oneLine, stamp } from "./display.ts";
+import { deviceOf, oneLine, stamp } from "./display.ts";
 import type { BoardState, SessionRow, Work } from "./protocol.ts";
 
-/** An offline session is listed this long, as in `wim board` (OFFLINE_SHOWN_MS in packages/client/src/board.ts; a test holds the two equal). */
+/** An offline session of this computer is listed this long, as in `wim board` (OFFLINE_SHOWN_MS in packages/client/src/board.ts; a test holds the two equal). */
 export const OFFLINE_SHOWN_MS = 24 * 3_600_000;
+/** And one of another device that says nothing about itself (STALE_PEER_MS in packages/client/src/render.ts). */
+const STALE_MS = 3_600_000;
 
 export type BoardSession = SessionRow & { work: Work };
 
@@ -22,6 +24,7 @@ export const STATE: Readonly<Record<BoardState, { label: string; icon: string; c
   stopped: { label: "Stopped", icon: "error", color: "list.errorForeground" },
   no_news: { label: "No news", icon: "warning", color: "list.warningForeground" },
   offline: { label: "Offline", icon: "circle-outline", color: "disabledForeground" },
+  standby: { label: "Standby", icon: "circle-filled", color: "charts.blue" },
   unknown: { label: "Unknown", icon: "question" },
 };
 
@@ -56,6 +59,7 @@ const WHY: Readonly<Record<string, (w: Work) => string>> = {
   refused: () => "the model refused",
   interrupted: () => "interrupted",
   turn_ended: () => "its last turn ended; this agent does not report when one starts",
+  not_shared: () => "not shared",
   silent: () => "a turn started; this agent gives no sign of life during one",
 };
 
@@ -94,17 +98,35 @@ export function wordsText(w: Work, now: number): string {
   return w.state === "working" || w.state === "no_news" ? (pick(DOES, w.doing) ?? "") : "";
 }
 
-const ORDER: readonly BoardState[] = ["working", "waiting", "idle", "unknown", "offline"];
+const ORDER: readonly BoardState[] = ["working", "waiting", "idle", "standby", "unknown", "offline"];
 
 /** How many sessions need the person. None of them is offline, so none is one that `boardRows` leaves out. */
 export const needing = (sessions: Iterable<SessionRow>): number => [...sessions].filter((s) => s.work?.needs_person === true).length;
 
-/** The rows that have a `work`, but for those offline for over a day, in the client's order: what needs the person first, longest first. */
+/** Whether `wim board` lists the session no more. One of another device keeps its last words for as long as the relay lists it. */
+function isOver(s: BoardSession, now: number): boolean {
+  const gone = now - (s.work.since ?? now);
+  return s.work.state === "offline" && (s.local ? gone > OFFLINE_SHOWN_MS : s.card === undefined && gone > STALE_MS);
+}
+
+/** The rows that have a `work`, but for those long offline (isOver), in the client's order: what needs the person first, longest first. */
 export function boardRows(sessions: Iterable<SessionRow>, now: number): BoardSession[] {
-  const rows = [...sessions].filter((s): s is BoardSession => s.work !== undefined && !(s.work.state === "offline" && now - (s.work.since ?? now) > OFFLINE_SHOWN_MS));
+  const rows = [...sessions].filter((s): s is BoardSession => s.work !== undefined).filter((s) => !isOver(s, now));
   const rank = (r: BoardSession): number => (r.work.needs_person ? -1 : ORDER.indexOf(r.work.state === "stopped" ? "idle" : r.work.state));
   return rows.sort((a, b) => rank(a) - rank(b) || (a.work.needs_person ? (a.work.since ?? 0) - (b.work.since ?? 0) : 0) || (a.address < b.address ? -1 : 1));
 }
+
+/** The devices on the board, `here` first, each with how many of its sessions are busy, of its slots or of those that run. */
+export function boardDevices(rows: readonly BoardSession[], here: string | undefined, slots: Readonly<Record<string, number>>): { device: string; busy: number; of: number }[] {
+  const names = [...new Set(rows.map((r) => deviceOf(r.address)))].sort((a, b) => Number(b === here) - Number(a === here) || (a < b ? -1 : 1));
+  return names.map((device) => {
+    const own = rows.filter((r) => deviceOf(r.address) === device);
+    const busy = own.filter((r) => r.work.state === "working" || r.work.state === "no_news").length;
+    return { device, busy, of: pick(slots, device) ?? own.filter((r) => r.work.state !== "offline").length };
+  });
+}
+
+export const busyText = (d: { busy: number; of: number }): string => (d.of === 0 ? "" : `${d.busy} of ${d.of} busy`);
 
 export function needText(n: number): string {
   return n === 0 ? "" : `${n} ${n === 1 ? "needs" : "need"} you`;
