@@ -693,7 +693,7 @@ export class MeshSession extends EventEmitter {
   /** Settles once the relay heard of a turn's end, or did not (tellEnd). */
   private telling: Promise<unknown> = Promise.resolve();
   /** This session's own card as the relay stores it, read back after `ready` (keptCard). */
-  private echoed: { link: Link | undefined; card: Card; pk: string | undefined; keyed: Set<string> } | undefined;
+  private echoed: { link: Link | undefined; card: Card; pk: string | undefined; keyed: Set<string>; audience: string } | undefined;
   private readonly seen: SeenStore;
   private readonly seqs: SeqStore;
   private readonly o: SessionOptions;
@@ -751,7 +751,7 @@ export class MeshSession extends EventEmitter {
   private readonly assignments = new Map<string, boolean>();
   private askWaiters = new Map<string, (p: Plaintext & { kind: "result" }, from: string, framed: { rendered: string; informs?: true }) => void>();
   private myCard: Card | undefined;
-  /** The devices with a prekey that the last card had a box for (audienceOf). */
+  /** The devices the last card had a box for, a v0.1 one too (audienceOf). */
   private cardAudience = "";
   private cardAt = 0;
   /** The prekey id the last card carried, so a rotation is published at once. */
@@ -1683,6 +1683,9 @@ export class MeshSession extends EventEmitter {
         else void this.idleNotice(f.of, knownIdleWhy(f.why)).catch((e: unknown) => this.log(`wim: notice: ${(e as Error).message}`));
         return;
       case "error":
+        // The relay did not keep that card, and no request waits for this: it is owed again, also with
+        // nothing new to say. When it was sent still counts, so it goes within the limit of one a minute.
+        if (f.ref === "card.set") this.myCard = undefined;
         // Other refusals go to the request that waits for them; one for an arm has no waiter.
         // On the inbound queue, so two refusals never both place themselves on the one arm in flight.
         if (f.ref === "notify_idle") this.inbound = this.inbound.then(() => this.armRefused(f)).catch((e: unknown) => this.log(`wim: watches: ${(e as Error).message}`));
@@ -1866,7 +1869,7 @@ export class MeshSession extends EventEmitter {
     else this.cards.set(key, labels);
     if (key === `${this.device.id}/${this.state.sid}`) {
       const keyed = Object.entries(frame.boxes).filter(([, box]) => "s" in box).map(([id]) => id);
-      this.echoed = { link, card: opened.value.card, pk: frame.pk?.id, keyed: new Set(keyed) };
+      this.echoed = { link, card: opened.value.card, pk: frame.pk?.id, keyed: new Set(keyed), audience: audienceOf(Object.keys(frame.boxes)) };
     }
     this.emit("peers");
   }
@@ -3294,11 +3297,14 @@ export class MeshSession extends EventEmitter {
     const sharing = asked && shared !== false;
     const poll = checks();
     const ids = this.roster.devices.map((d) => d.id).filter((id) => !sharing || id === this.device.id || policyLevel(this.config, id) === "deliver");
-    const audience = audienceOf(ids.filter((id) => this.cardKeyed.has(id)));
+    // Those that get a box: with v0.1 boxes accepted, one with no prekey does too. A recovery record never does.
+    const strict = await this.refusesLegacy();
+    const acting = new Set(this.roster.devices.filter((d) => !isRecoveryName(d.name)).map((d) => d.id));
+    const audience = audienceOf(ids.filter((id) => acting.has(id) && (!strict || this.cardKeyed.has(id))));
     const work = sharing ? await cardWork(this.files, this.relayOffset, this.now()) : undefined;
     const labels = this.o.cwd === undefined || shared === false ? {} : await cardFor(this.o.cwd, shared === "full", this.o.userHome ?? homedir());
     const card: Card = { ...labels, ...work, ...(poll === undefined ? {} : { poll }), ...(this.o.client === undefined || shared === false ? {} : { client: this.o.client }) };
-    this.publishCard(link, card, await this.cardFrame(force || rotated || widened || audience !== this.cardAudience || beatDue(this.myCard?.work, card.work, this.now() - this.cardAt), card, ids, await this.refusesLegacy()), before, audience);
+    this.publishCard(link, card, await this.cardFrame(force || rotated || widened || audience !== this.cardAudience || beatDue(this.myCard?.work, card.work, this.now() - this.cardAt), card, ids, strict), before, audience);
   }
 
   /**
@@ -3326,7 +3332,7 @@ export class MeshSession extends EventEmitter {
     this.myCard = s.card;
     this.cardPk = s.pk;
     this.cardKeyed = s.keyed;
-    this.cardAudience = audienceOf([...s.keyed]);
+    this.cardAudience = s.audience;
     return true;
   }
 

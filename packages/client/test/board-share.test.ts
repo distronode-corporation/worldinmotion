@@ -10,13 +10,14 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { Peer, WorkInfo } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { BOARD_FILE, boardCommand, busyText, groups, otherRows, readBoardSettings, RELAY_AGAIN_MS, SHARE_FILE, sharesWork, shareTerms } from "../src/board.ts";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { runEvents } from "../src/events.ts";
 import { createMesh, decideJoin, issueInvite, joinMesh, revokeDevice } from "../src/admin.ts";
 import { MeshFiles, type Policy } from "../src/mesh.ts";
-import { beatDue, CARD_BEAT_MS, cardWork, sameWork, say, SILENT_COMMAND_MS, SILENT_MS, theirWork, turnBegan, WORK_FILE, type Shown, type Work } from "../src/work.ts";
-import { cardsSent, FS, knowsPrekey, makeMesh, newDevice, openSession, RELAY, RelayHarness, run, said, sleep, term, until, type TestDevice } from "./helpers.ts";
+import { beatDue, CARD_BEAT_MS, cardWork, sameWork, say, sayRefusal, SILENT_COMMAND_MS, SILENT_MS, theirWork, turnBegan, WORK_FILE, type Shown, type Work } from "../src/work.ts";
+import { cardsSent, FS, knowsPrekey, makeMesh, newDevice, openSession, RELAY, RelayHarness, run, said, sleep, term, until, windowOpen, type TestDevice } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -369,6 +370,103 @@ describe("sharing between real sessions", () => {
     expect(row()!.work).toMatchObject({ state: "offline", said: { text: "Building the installer" }, needs_person: false });
     expect(Math.abs(row()!.work!.said!.at - said)).toBeLessThan(2000);
     expect(otherRows(near.knownPeers(), [], now()).map((r) => r.address)).toContain("web@one");
+  });
+
+  it("sends a line of the full length with an emoji, which every release's schema counts as 120 characters", async () => {
+    const w = await three();
+    let ahead = 0;
+    const now = (): number => Date.now() + ahead;
+    w.relay.now = now;
+    const near = await w.open(w.two, "near", { now });
+    const web = await w.open(w.one, "web", { now, sharesWork: async () => true });
+    await cardsSent(near, web);
+    await until(() => knowsPrekey(web, w.two.device.id), 5000, "its prekey");
+    const line = `${"a".repeat(119)}😀`;
+    expect([line.length, [...line].length]).toEqual([121, 120]);
+    expect(sayRefusal(line)).toBeUndefined();
+    // The card as a client up to 2.3 reads it: `max` counts code points there too.
+    expect(z.strictObject({ title: z.string().max(120).optional() }).safeParse({ title: line }).success).toBe(true);
+    await write(web, working());
+    await say(web.files, line, false, now(), FS);
+    ahead += 61_000;
+    await until(() => near.knownPeers().find((p) => p.address === "web@one")?.work?.said?.text === line, 5000, "the whole line");
+  });
+
+  it("sends a card the relay refused again, unchanged as it is, within the limit of one a minute", async () => {
+    const w = await three();
+    let ahead = 0;
+    const now = (): number => Date.now() + ahead;
+    w.relay.now = now;
+    let share = true;
+    const log: string[] = [];
+    const near = await w.open(w.two, "near", { now });
+    const web = await w.open(w.one, "web", { now, cwd: w.one.root, tickMs: 3_600_000, sharesWork: async () => share, log: (l) => void log.push(l) });
+    await cardsSent(near, web);
+    await until(() => knowsPrekey(web, w.two.device.id), 5000, "its prekey");
+    // The relay refuses a card when two connections shortly before spent what it allows.
+    let refusing = false;
+    w.relay.toRelay = (text) => (refusing && text.startsWith('{"t":"card.set"') && text.includes('"session":"web"') ? text.replace('"to":["*"]', '"to":["*","*"]') : text);
+    const count = (): number => w.relay.sentByClients.filter((t) => t.startsWith('{"t":"card.set"') && t.includes('"session":"web"')).length;
+    const pass = async (ms: number): Promise<void> => {
+      ahead += ms;
+      await web.tick();
+      await cardsSent(web);
+    };
+    const row = () => near.knownPeers().find((p) => p.address === "web@one");
+    const refused = (): boolean => (web as unknown as { myCard: unknown }).myCard === undefined;
+    await write(web, working({ state: "needs_you", why: "permission" }));
+    refusing = true;
+    await pass(61_000);
+    const sent = count();
+    await until(refused, 5000, "the refusal");
+    refusing = false;
+    // Not at once, and then with nothing new to say.
+    await pass(30_000);
+    expect(count()).toBe(sent);
+    await pass(31_000);
+    expect(count()).toBe(sent + 1);
+    await until(() => row()?.work?.why !== "not_shared", 5000, "the state after all");
+    // The same for sharing turned off: what was shared does not stand because of one refusal.
+    share = false;
+    refusing = true;
+    await pass(61_000);
+    await until(refused, 5000, "the refusal");
+    refusing = false;
+    await pass(61_000);
+    await until(() => row()?.work?.why === "not_shared", 5000, "the withdrawal");
+    // One that the relay took is not sent again.
+    const last = count();
+    await pass(61_000);
+    expect(count()).toBe(last);
+  });
+
+  it("withdraws the card from a device that got a v0.1 box when the trust in it ends, with no other change", async () => {
+    const w = await three();
+    let ahead = 0;
+    const now = (): number => Date.now() + ahead;
+    w.relay.now = now;
+    const web = await w.open(w.one, "web", { ...(await windowOpen(w.one)), now, tickMs: 3_600_000, sharesWork: async () => true });
+    await cardsSent(web);
+    expect(knowsPrekey(web, w.two.device.id)).toBe(false);
+    await write(web, working({ state: "idle" }));
+    await say(web.files, "Finished the installer", false, now(), FS);
+    const frames = (): string[] => w.relay.sentByClients.filter((t) => t.startsWith('{"t":"card.set"') && t.includes('"session":"web"'));
+    const boxes = (): string[] => Object.keys((JSON.parse(frames().at(-1)!) as { msg: { boxes: object } }).msg.boxes).sort();
+    const pass = async (): Promise<void> => {
+      ahead += 61_000;
+      await web.tick();
+      await cardsSent(web);
+    };
+    await pass();
+    expect(boxes()).toEqual([w.one.device.id, w.two.device.id].sort());
+    const before = frames().length;
+    await pass();
+    // Nothing changed: the audience is compared, not only remembered.
+    expect(frames()).toHaveLength(before);
+    await w.trust(w.one, w.two, "hold");
+    await pass();
+    expect(frames()).toHaveLength(before + 1);
+    expect(boxes()).toEqual([w.one.device.id]);
   });
 
   it("follows share_cards on a connected session that shares nothing", async () => {
