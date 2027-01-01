@@ -80,6 +80,11 @@ describe("runProgram", () => {
     expect((await runProgram(process.execPath, ["-e", "process.exit(0)"], "x".repeat(1 << 20))).code).toBe(0);
     await expect(runProgram("wim-no-such-program-here", [])).rejects.toMatchObject({ code: "ENOENT" });
   });
+
+  it("adds the variables it is given to its own environment", async () => {
+    const script = "process.stdout.write(process.env.WIM_DIALOG_TEXT+process.env.PATH)";
+    expect((await runProgram(process.execPath, ["-e", script], "", { env: { WIM_DIALOG_TEXT: "text" } })).stdout).toBe(`text${process.env["PATH"]!}`);
+  });
 });
 
 describe("runProgram's time limit and abort", () => {

@@ -173,6 +173,17 @@ describe("runJob", () => {
     expect(Object.values(pipes).every((p) => p.destroyed)).toBe(true);
   });
 
+  it("is a timeout when the runner goes as soon as it is asked to, whatever it says of its end", async () => {
+    const child = Object.assign(new EventEmitter(), { pid: 4242, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+    const kills: string[] = [];
+    const killGroup = (_pid: number, signal: string): void => {
+      kills.push(signal);
+      child.emit("close", 0, null);
+    };
+    const out = await runJob(await stub("", { timeoutMs: 10, killGraceMs: 60_000 }), req, { spawn: () => child as unknown as ChildProcess, killGroup });
+    expect([out, kills[0]]).toEqual([{ kind: "timeout" }, "SIGTERM"]);
+  });
+
   it("times out a child that never got a pid", async () => {
     const child = Object.assign(new EventEmitter(), { pid: undefined, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
     const spec = await stub("", { timeoutMs: 10, killGraceMs: 10 });
