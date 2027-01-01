@@ -119,6 +119,48 @@ describe("a session whose key is known", () => {
   }, 30_000);
 });
 
+describe("a session this process runs", () => {
+  it.each(Object.keys(WAYS))("is not taken a second time by its %s, and keeps its lock", async (way) => {
+    const w = await world(way);
+    const first = await w.open();
+    expect(first.sid).toBe(w.old.sid);
+    const o = sessionOpts(w.one, w.mesh, w.relay, { name: first.state.name, kind: first.state.kind });
+    expect(await MeshSession.reopen(o, first.sid)).toBeUndefined();
+    if (way === "claim") await expect(w.open()).rejects.toThrow("cannot take role@one");
+    else {
+      const second = await w.open();
+      expect(second.sid).not.toBe(first.sid);
+      await second.stop();
+    }
+    expect(await first.files.holds()).toBe(true);
+    // Another process sees it held still.
+    expect(await new SessionFiles(first.mesh, first.sid, { ...FS, pid: LIVE_PID }).claim()).toBe(false);
+    await first.stop();
+    expect((await MeshSession.reopen(o, first.sid).then(async (s) => (await s?.stop(), s)))?.sid).toBe(first.sid);
+  }, 30_000);
+
+  it("is given up once: a second release takes the lock from nobody", async () => {
+    const w = await world("key");
+    const [one, other] = [1, 2].map(() => new SessionFiles(w.old.mesh, w.old.sid, FS)) as [SessionFiles, SessionFiles];
+    // Two at once: one of them has it.
+    expect((await Promise.all([one.claim(), other.claim()])).sort()).toEqual([false, true]);
+    await one.release();
+    expect(await one.holds()).toBe(false);
+    const elsewhere = new SessionFiles(w.old.mesh, w.old.sid, { ...FS, pid: LIVE_PID });
+    expect(await elsewhere.claim()).toBe(true);
+    await one.release();
+    expect(await elsewhere.holds()).toBe(true);
+    await elsewhere.release();
+  }, 30_000);
+
+  it("is another one than a dead process of the same pid left: that lock is taken over", async () => {
+    const w = await world("renamed");
+    await fs.writeFile(w.old.files.liveLock, String(FS.pid));
+    expect(await w.old.files.holds()).toBe(false);
+    expect((await w.open()).sid).toBe(w.old.sid);
+  }, 30_000);
+});
+
 /** From here on the relay gives a returning session the name it asks for, whatever waits for it, as one before 3.0 does. */
 function renamesAtOnce(relay: RelayHarness, mesh: string): void {
   (relay.relays.get(mesh)!.relay as unknown as { mailToName: () => boolean }).mailToName = () => false;

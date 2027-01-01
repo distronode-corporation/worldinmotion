@@ -337,6 +337,19 @@ describe("the rename tool", () => {
     await spooled(server.current!, (i) => i.kind === "notice" && i.rendered.includes("took over release@one"));
   });
 
+  it("with take, goes to the offline session of that name, not to this one that has the name too", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const old = await openSession(devices[0]!, mesh, relay, { name: "earlier", kind: "claude-code" });
+    await old.stop();
+    // The relay forgot it after a day, and gave its name to this session.
+    await old.files.save({ ...(await old.files.load())!, name: "release" });
+    const { server, call, first } = await mcp(devices[0]!, mesh, relay, { name: "release" });
+    expect(textOf(await call("rename", { name: "release", take: true }))).toMatch(/it took over that offline session/);
+    expect(server.current!.sid).toBe(old.sid);
+    expect([await old.files.holds(), await first.files.holds()]).toEqual([true, false]);
+  });
+
   it("with take, a free name is a plain rename; a live holder or no record is refused; a fresh session that holds something stays offline", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);

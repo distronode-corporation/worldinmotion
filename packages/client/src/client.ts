@@ -978,9 +978,10 @@ export class MeshSession extends EventEmitter {
   /**
    * A claim of the session named `o.name` (the MCP `rename` tool's `take`): opened, not started,
    * or undefined when no session on this device has that name. Refused as `claimState` refuses.
+   * `besides`: the asking session, which can have that name too and is never the one it finds.
    */
-  static async claim(o: SessionOptions): Promise<MeshSession | undefined> {
-    const state = await MeshSession.claimState(o);
+  static async claim(o: SessionOptions, besides?: string): Promise<MeshSession | undefined> {
+    const state = await MeshSession.claimState(o, besides);
     return state === undefined ? undefined : MeshSession.opened(o, state);
   }
 
@@ -1045,8 +1046,9 @@ export class MeshSession extends EventEmitter {
     state = { ...state, name: sessionName(state.name, o.kind), ...(o.cwd === undefined ? {} : { cwd: o.cwd }) };
     const files = new SessionFiles(o.mesh, state.sid, o.env);
     try {
-      // A new session's directory is new, so this claim cannot find another holder.
-      await files.claim();
+      // The lock of an earlier one is taken already (hold). A new one's directory is new, so this claim
+      // cannot find another holder.
+      if (made) await files.claim();
       // Whether this holder takes handed-over sends, so a one-off command neither hands a send to
       // a session that does not take them nor mistakes that session for a watch.
       await files.markHandover(o.handover === true);
@@ -1161,8 +1163,8 @@ export class MeshSession extends EventEmitter {
    * or only a session of another kind has it, the claim is refused out loud: never a `name-N`,
    * never a replaced connection. Undefined when no session on this device has the name.
    */
-  private static async claimState(o: SessionOptions): Promise<SessionState | undefined> {
-    const mine = await MeshSession.findClaim(o);
+  private static async claimState(o: SessionOptions, besides?: string): Promise<SessionState | undefined> {
+    const mine = await MeshSession.findClaim(o, besides);
     if (mine === undefined) return undefined;
     const address = `${o.name}@${o.device.name}`;
     // One that stopped just now and is another's or over by its last state had a live holder too.

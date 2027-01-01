@@ -156,6 +156,10 @@ body line with a bracket.
   the offline session of the name and ended it with what waited in it.
 - **Night watch places no further call when every alert closed just before it.** It did not look again after the
   last seconds of the wait. A look that fails no longer ends a call either: the calls go on.
+- **`rename` with `take` finds the offline session also when this session has the same name.** Before, it could take this
+  very session a second time in the same process, and peers then dropped messages it sent. A session that runs is now
+  taken by nobody else, not by its own process either. In a container, where every start can get the same process
+  number, a session that a stopped one left no longer counts as running.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.

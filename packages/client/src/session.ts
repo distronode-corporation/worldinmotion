@@ -157,6 +157,13 @@ export function parseSessionState(raw: unknown): SessionState | undefined {
  */
 export const IDLE_MARK = /^idle ([0-9]{1,15})$/;
 
+/**
+ * The liveness locks this process took and has not given back. A lock file that names this pid does
+ * not tell: a process that died may have had the same one (after a reboot, or in a container, where
+ * every start can get the same pid), and its lock is free to take.
+ */
+const taken = new Set<string>();
+
 /** The directory tree of one session (design.md, state on disk). */
 export class SessionFiles {
   readonly dir: string;
@@ -245,14 +252,37 @@ export class SessionFiles {
     await writeJson(this.statePath, state, this.env);
   }
 
-  /** Marks this process as the session's live holder. False when another live process holds it. */
-  claim(): Promise<boolean> {
-    return claimLock(this.liveLock, this.env);
+  /** This session's liveness lock in `taken`. */
+  private get own(): string {
+    return `${this.env.pid} ${this.liveLock}`;
+  }
+
+  /**
+   * Marks this process as the session's live holder. False when another live process holds it, and
+   * also when this one does already: two holders in one process would use a message number twice,
+   * and the first to stop would give the lock up for both.
+   */
+  async claim(): Promise<boolean> {
+    if (taken.has(this.own)) return false;
+    taken.add(this.own);
+    let got = false;
+    try {
+      got = await claimLock(this.liveLock, this.env);
+    } finally {
+      if (!got) taken.delete(this.own);
+    }
+    return got;
   }
 
   /** Gives up the liveness lock, while this process still holds it: one another process holds is left alone. */
-  release(): Promise<void> {
-    return releaseLock(this.liveLock, this.env);
+  async release(): Promise<void> {
+    if (!taken.has(this.own)) return;
+    try {
+      await releaseLock(this.liveLock, this.env);
+    } finally {
+      // Last, so that no claim here takes the lock file that is about to go for its own.
+      taken.delete(this.own);
+    }
   }
 
   /** Refreshes the liveness lock's heartbeat while this process holds it, for readers in other pid namespaces (fsx refreshLock). */
@@ -261,8 +291,8 @@ export class SessionFiles {
   }
 
   /** Whether this process holds the liveness lock (a UI's events process that runs the session itself). */
-  holds(): Promise<boolean> {
-    return lockMine(this.liveLock, this.env);
+  async holds(): Promise<boolean> {
+    return taken.has(this.own) && (await lockMine(this.liveLock, this.env));
   }
 
   isLiveElsewhere(): Promise<boolean> {

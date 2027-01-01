@@ -904,7 +904,7 @@ export class WimMcp {
     await this.confirmTake(s, name, left);
     const o = this.sessionOpts!;
     // Checked again, now with its lock: another process may have taken it while the person answered.
-    const next = await MeshSession.claim({ ...o, name });
+    const next = await MeshSession.claim({ ...o, name }, s.sid);
     if (next === undefined) throw new ClientError(`cannot take ${name}: that offline session is gone`, "not_found");
     // The session given up no longer wakes this agent; use() points `wim hook` at the one taken over.
     await removePointer(s.files.dir, s.files.env);
