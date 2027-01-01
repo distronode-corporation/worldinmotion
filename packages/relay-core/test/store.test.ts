@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { dropMesh, meshCount, migrate, repair, SCHEMA_VERSION, SqlStore, type ExpiryRow, type IdleRow, type SessionRow } from "../src/index.ts";
@@ -638,13 +639,57 @@ describe("repair", () => {
     expect(repair(db, 9)).toBe(0);
   });
 
-  it("gives every message below the acknowledged cursor a new one, in order, after the others", () => {
+  /** What a relay of 2.3.0 left when it stopped after one statement and then ran on (stopped-2.3/make.ts). */
+  type Left = {
+    tale: string;
+    session: { sid: string; acked: number; delivered: number; nextCursor: number } & Record<string, string | number>;
+    queue: ({ cur: number; id: string; queuedAt: number; msg: string } & Record<string, string | number>)[];
+    held: { cursor: number; seqs: Record<string, number>; taken: string[] };
+  };
+  const left = JSON.parse(readFileSync(new URL("stopped-2.3/cases.json", import.meta.url), "utf8")) as Left[];
+
+  it.each(left)("a 2.3 relay's queue reaches its session in the order it was taken: $tale", ({ session: row, queue, held }) => {
+    const { db, s } = place();
+    const insert = (table: string, r: Record<string, string | number>) =>
+      db.exec(`INSERT INTO ${table} (mesh, ${Object.keys(r).join(", ")}) VALUES (?${", ?".repeat(Object.keys(r).length)})`, MESH, ...Object.values(r));
+    insert("sessions", { ...row, resume: "" });
+    for (const q of queue) insert("queue", q);
+    const from = (q: { msg: string }) => JSON.parse(q.msg) as { from: { sid: string }; seq: number };
+    // By the client's rules: a message it has is not taken again, and none older than one it took from that sender.
+    const fresh = queue.filter((q) => from(q).seq > (held.seqs[from(q).from.sid] ?? 0)).map((q) => q.id);
+    repair(db, 9);
+    const after = s.getSession(row.sid)!;
+    const all = s.queue(row.sid, 0);
+    expect(all.map((i) => i.id)).toEqual(queue.map((q) => q.id));
+    expect(all[0]!.cur).toBeGreaterThan(after.acked);
+    expect(after.nextCursor).toBeGreaterThan(all.at(-1)!.cur);
+    // The writer comes back with its cursor, as in `auth`.
+    const seqs = { ...held.seqs };
+    const got: string[] = [];
+    for (const i of s.queue(row.sid, Math.max(after.acked, Math.min(held.cursor, after.delivered)))) {
+      const { from: sender, seq } = from(i);
+      if (seq <= (seqs[sender.sid] ?? 0)) continue;
+      seqs[sender.sid] = seq;
+      got.push(i.id);
+    }
+    expect(got).toEqual([...new Set(fresh)]);
+    expect(repair(db, 9)).toBe(0);
+  });
+
+  it("has such queues with mail below the acknowledged cursor, and with a clock that was set back", () => {
+    const reused = left.filter((c) => c.queue.length > 1 && c.queue[0]!.cur <= c.session.acked);
+    expect(reused.length).toBeGreaterThan(0);
+    expect(reused.some((c) => c.queue.some((q, i) => i > 0 && q.queuedAt < c.queue[i - 1]!.queuedAt))).toBe(true);
+  });
+
+  it("gives a queue with mail below the acknowledged cursor new ones, in the same order", () => {
     const { db, s } = place();
     s.putSession({ ...session("A"), acked: 3, delivered: 3, nextCursor: 2 });
     for (const cur of [2, 1, 4]) s.enqueue(item("A", cur));
     repair(db, 9);
-    expect(s.queue("A", 3).map((i) => [i.id, i.cur])).toEqual([["A4", 4], ["A1", 5], ["A2", 6]]);
-    expect(s.getSession("A")!.nextCursor).toBe(7);
+    expect(s.queue("A", 3).map((i) => [i.id, i.cur])).toEqual([["A1", 5], ["A2", 6], ["A4", 8]]);
+    expect(s.getSession("A")!.nextCursor).toBe(9);
+    expect(repair(db, 9)).toBe(0);
   });
 
   it("gives a CI notice queued without its message row one that names no sender", () => {

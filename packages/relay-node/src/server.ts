@@ -267,9 +267,10 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
     const pre = await ciPrecheck(text, { enabled: true, keys: (iss, kid) => ciKeys.key(iss, kid), now: Date.now() });
     if (!pre.ok) return answerCi(res, pre.answer);
     const mesh = meshFor(meshId);
-    let answer: CiAnswer = { status: 503, body: { t: "error", code: "unavailable", message: "the relay could not take the notice; try again later" } };
-    event(meshId, mesh, (r) => void (answer = r.ci(pre.req, { source, ...(pre.github === undefined ? {} : { github: pre.github }) })));
-    answerCi(res, answer);
+    let answer!: CiAnswer;
+    const taken = event(meshId, mesh, (r) => void (answer = r.ci(pre.req, { source, ...(pre.github === undefined ? {} : { github: pre.github }) })));
+    // What the relay answered counts only once it is committed.
+    answerCi(res, taken ? answer : { status: 503, body: { t: "error", code: "unavailable", message: "the relay could not take the notice; try again later" } });
     dropUnused(meshId, mesh);
   };
   server.on("request", (req, res) => {

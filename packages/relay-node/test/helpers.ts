@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { X509Certificate } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import type { ClientRequestArgs } from "node:http";
 import { connect as tlsConnect, type ConnectionOptions, type TLSSocket } from "node:tls";
 import {
@@ -24,7 +25,8 @@ import {
   type DeviceKeys,
   type Roster,
 } from "@worldinmotion/protocol";
-import { afterEach, expect, onTestFinished } from "vitest";
+import { MeshRelay } from "@worldinmotion/relay-core";
+import { afterEach, expect, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { start, type RunningRelay } from "../src/index.ts";
 
@@ -169,3 +171,26 @@ export async function mesh(url: string) {
 
 export const seal = (r: Roster, d: Device, s: { sid: string; name: string }, to: string[], seq: number, recipient: string | string[]) =>
   sealMessage({ roster: r, sender: { deviceId: d.id, keys: d.keys }, session: s.name, sid: s.sid, to, seq, at: Date.now(), text: "hi", recipients: [recipient].flat() });
+
+const exec = DatabaseSync.prototype.exec;
+/** The next event in which a relay's `method` runs is worked out to its end, and then its COMMIT fails (a full disk). */
+export function failCommitAfter(method: "ci" | "onMessage"): void {
+  let armed = false;
+  const run = MeshRelay.prototype[method] as (this: MeshRelay, ...args: unknown[]) => unknown;
+  const calls = vi.spyOn(MeshRelay.prototype, method).mockImplementationOnce(function (this: MeshRelay, ...args: unknown[]) {
+    const out = run.apply(this, args);
+    armed = true;
+    return out;
+  } as never);
+  const commits = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql: string) {
+    if (armed && sql === "COMMIT") {
+      armed = false;
+      throw new Error("database or disk is full");
+    }
+    exec.call(this, sql);
+  });
+  onTestFinished(() => {
+    calls.mockRestore();
+    commits.mockRestore();
+  });
+}

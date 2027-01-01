@@ -29,7 +29,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "
 import { start, type RunningRelay } from "../src/index.ts";
 import { fetchJwks } from "../src/server.ts";
 import { githubClaims, issuer, type Issuer } from "./ci-issuer.ts";
-import { Dial, scratchDir } from "./helpers.ts";
+import { Dial, failCommitAfter, scratchDir } from "./helpers.ts";
 import { b64u, randomBytes, rosterRef, signAuth, ulid } from "@worldinmotion/protocol";
 
 let iss: Issuer;
@@ -204,6 +204,16 @@ describe("relay-node CI senders", () => {
     const body = JSON.stringify({ t: "ci.prekey", device: laptop.id, via: "github" });
     expect(await post(r.port, `/v1/${roster.mesh}/ci`, body)).toMatchObject({ status: 503, json: { code: "unavailable" } });
     expect(await post(r.port, `/v1/${roster.mesh}/ci`, body)).toMatchObject({ status: 200 });
+  });
+
+  it("answers 503, not the success it had worked out, when the commit fails, and takes the notice when it is sent again", async () => {
+    const r = await relay();
+    const m = await ciMesh(r.relayUrls[0]!);
+    const path = `/v1/${m.r.mesh}/ci`;
+    const body = JSON.stringify(await githubSend(m));
+    failCommitAfter("ci");
+    expect(await post(r.port, path, body)).toMatchObject({ status: 503, json: { code: "unavailable" } });
+    expect(await post(r.port, path, body)).toMatchObject({ status: 200, json: { t: "ci.sent", status: "routed" } });
   });
 });
 

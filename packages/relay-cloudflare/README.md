@@ -114,6 +114,9 @@ An admin device can also delete its mesh at once, whatever this setting (`wim me
 section 11): the object closes every socket on it with 4005, deletes all of its storage, gives its
 place in the mesh count back, and logs a `deleted` event with the admin's device id.
 
+Either way the mesh's rows go in one commit, before anyone is told. If the object stops before its
+storage is cleared and its place given back, its alarm or the next dial finishes that.
+
 ## `/v1/info`
 
 `GET <prefix>/v1/info` answers 200 with a small public JSON document, without touching a Durable

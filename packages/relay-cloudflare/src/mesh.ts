@@ -4,7 +4,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { CLOSE, fitsUtf8, LIMITS, parseCiRequest, parseClientFrame, parseRecoverAuthFrame, type CiRequest, type GithubSeen } from "@worldinmotion/protocol";
-import { MemoryStore, MeshRelay, migrate, repair, SqlStore, type CiAnswer, type Conn, type ConnState, type RdvOutcome, type SqlDb } from "@worldinmotion/relay-core";
+import { dropMesh, MemoryStore, MeshRelay, migrate, repair, SqlStore, type CiAnswer, type Conn, type ConnState, type RdvOutcome, type SqlDb } from "@worldinmotion/relay-core";
 import { relayConfig, type CfRelayConfig, type Env } from "./config.ts";
 import { RDV_NAME } from "./rdv.ts";
 import { REGISTRY_NAME } from "./registry.ts";
@@ -91,8 +91,6 @@ export class MeshDurableObject extends DurableObject<Env> {
    * so the event awaits it before it ends, and the answer goes out in the event's turn.
    */
   private rdvPending: Promise<void> = Promise.resolve();
-  /** Set by the relay when an admin's `mesh.delete` was accepted; the event then drops the mesh. */
-  private deleted = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -149,10 +147,8 @@ export class MeshDurableObject extends DurableObject<Env> {
           this.event((relay) => relay.onClose(conn));
         }
         await this.rdvPending;
-        // An admin deleted the mesh: the relay answered and closed every socket; the storage goes.
-        if (this.deleted) await this.forget();
         // A place reserved in the mesh count for a create that did not create is given back.
-        else if (reserved && this.savedMesh() === undefined) await this.registry().release();
+        if (reserved && this.savedMesh() === undefined) await this.registry().release();
       }
       await this.settle();
     });
@@ -179,8 +175,9 @@ export class MeshDurableObject extends DurableObject<Env> {
       if (this.savedMesh() !== undefined || ws !== undefined) {
         const now = Date.now();
         if (this.savedMesh() !== undefined) this.trackIdle();
-        if (typeof this.idleSince === "number" && this.idleSince + this.config().idleMeshDays! * DAY <= now) return this.expire();
+        const expired = typeof this.idleSince === "number" && this.idleSince + this.config().idleMeshDays! * DAY <= now;
         const swept = this.event((relay) => {
+          if (expired) return this.expire(relay);
           this.sweepStale(relay, now);
           relay.tick(now);
         });
@@ -223,8 +220,10 @@ export class MeshDurableObject extends DurableObject<Env> {
     this.after = [];
     this.undo = [];
     try {
+      // Built before the transaction: what that writes (a repair, sessions whose socket is gone) is whole by itself.
+      const relay = this.relay();
       this.db.transaction(() => {
-        run(this.relay());
+        run(relay);
         this.persistIfCreated();
       });
     } catch (err) {
@@ -292,7 +291,7 @@ export class MeshDurableObject extends DurableObject<Env> {
           log: (event, fields) => void this.after.push(() => console.log(JSON.stringify({ event, mesh: meshId, ...fields }))),
           allowSource: () => this.allowed,
           admitMesh: () => this.admitted,
-          deleteMesh: () => void this.after.push(() => void (this.deleted = true)),
+          deleteMesh: () => this.deleteRows(),
           rdvPut: (put, answer) => {
             const stub = this.env.RDV.get(this.env.RDV.idFromName(RDV_NAME));
             const done = (outcome: RdvOutcome): void => void this.event(() => answer(outcome));
@@ -324,8 +323,11 @@ export class MeshDurableObject extends DurableObject<Env> {
    */
   private repairOnce(): void {
     if (this.db.one("SELECT 1 AS done FROM cf_host WHERE k = 'repaired'") !== undefined) return;
-    const rows = repair(this.db, Date.now());
-    this.db.exec("INSERT INTO cf_host (k, v) VALUES ('repaired', '1')");
+    let rows = 0;
+    this.db.transaction(() => {
+      rows = repair(this.db, Date.now());
+      this.db.exec("INSERT INTO cf_host (k, v) VALUES ('repaired', '1')");
+    });
     if (rows > 0) console.log(JSON.stringify({ event: "repaired", mesh: this.meshId, rows }));
   }
 
@@ -392,38 +394,52 @@ export class MeshDurableObject extends DurableObject<Env> {
       this.db.exec("DELETE FROM cf_host WHERE k = 'idle'");
       this.idleSince = null;
     } else if (!active && this.idleSince === null) {
-      this.idleSince = Date.now();
-      this.db.exec("INSERT INTO cf_host (k, v) VALUES ('idle', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", String(this.idleSince));
+      const now = Date.now();
+      this.db.exec("INSERT INTO cf_host (k, v) VALUES ('idle', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", String(now));
+      this.idleSince = now;
     }
   }
 
   /**
    * Deletes a mesh no session has used for `WIM_IDLE_MESH_DAYS`: closes any socket still before
-   * auth on it, then forgets the mesh.
+   * auth on it, and deletes its rows.
    */
-  private async expire(): Promise<void> {
-    this.event((relay) => {
-      for (const ws of this.ctx.getWebSockets()) {
-        relay.onClose(this.conn(ws));
-        this.conn(ws).close(CLOSE.goingAway, "mesh expired");
-      }
-    });
-    console.log(JSON.stringify({ event: "expired", mesh: this.meshId, idleMeshDays: this.config().idleMeshDays }));
-    await this.forget();
+  private expire(relay: MeshRelay): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      relay.onClose(this.conn(ws));
+      this.conn(ws).close(CLOSE.goingAway, "mesh expired");
+    }
+    this.deleteRows();
+    this.after.push(() => console.log(JSON.stringify({ event: "expired", mesh: this.meshId, idleMeshDays: this.config().idleMeshDays })));
   }
 
   /**
-   * After idle expiry or an admin's `mesh.delete`: deletes all storage, gives the mesh's place in
-   * the mesh count back, and drops the relay, so the next event finds no mesh here.
+   * In the event of an idle expiry or an admin's `mesh.delete`: deletes every row of the mesh, so it is
+   * gone with the commit, before anyone is told. The row left in `cf_host` is for `finish`.
    */
-  private async forget(): Promise<void> {
+  private deleteRows(): void {
+    dropMesh(this.db, this.meshId);
+    this.db.exec("DELETE FROM cf_host");
+    this.db.exec("INSERT INTO cf_host (k, v) VALUES ('deleted', ?)", crypto.randomUUID());
+    this.after.push(() => {
+      this.relayInstance = undefined;
+      this.saved = undefined;
+      this.idleSince = undefined;
+    });
+  }
+
+  /**
+   * After a deletion, what cannot be in its commit: gives the mesh's place in the mesh count back and
+   * clears the storage, the row that says it is still to do last. When it fails or the object stops, the
+   * alarm or the next event does it again; the registry counts a deletion once, by its id.
+   */
+  private async finish(): Promise<void> {
+    if (this.savedMesh() !== undefined || this.db.one("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'cf_host'") === undefined) return;
+    const row = this.db.one("SELECT v FROM cf_host WHERE k = 'deleted'");
+    if (row === undefined) return;
+    await this.ctx.storage.setAlarm(Date.now() + HEARTBEAT_MS);
+    await this.registry().release(String(row["v"]));
     await this.ctx.storage.deleteAll();
-    await this.registry().release();
-    this.relayInstance = undefined;
-    this.memory = undefined;
-    this.saved = undefined;
-    this.idleSince = undefined;
-    this.deleted = false;
   }
 
   /**
@@ -457,7 +473,10 @@ export class MeshDurableObject extends DurableObject<Env> {
   }
 
   private serial(fn: () => Promise<void>): Promise<void> {
-    const run = this.queue.then(fn);
+    const run = this.queue.then(async () => {
+      await this.finish();
+      await fn();
+    });
     // A failed event must not block the ones after it; the failure still reaches its caller.
     this.queue = run.catch(() => undefined);
     return run;
@@ -466,11 +485,12 @@ export class MeshDurableObject extends DurableObject<Env> {
   // ---- storage and the alarm ----
 
   /**
-   * After every event: an object that never held a mesh and has no live socket left deletes all
+   * After every event: a mesh it deleted is cleared away; an object that never held a mesh and has no live socket left deletes all
    * of its storage (any alarm, and the tables an earlier version wrote on every dial); otherwise
    * the alarm is armed.
    */
   private async settle(exact = false): Promise<void> {
+    await this.finish();
     if (this.savedMesh() === undefined) {
       if (this.ctx.getWebSockets().every((ws) => attachment(ws).state.phase === "closed")) return this.ctx.storage.deleteAll();
     } else this.trackIdle();

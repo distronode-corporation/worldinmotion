@@ -9,6 +9,9 @@ import type { Env } from "./config.ts";
 /** The registry object's name: there is one for the whole Worker. */
 export const REGISTRY_NAME = "registry";
 
+/** How long a deletion's id is kept, so that one told of again is not counted twice. */
+const RELEASED_MS = 30 * 86_400_000;
+
 /**
  * How many meshes the relay holds, for the `WIM_MAX_MESHES` cap. A mesh object calls it only on
  * a `create` (`reserve` first, `release` if that create then fails) and when it deletes an
@@ -49,8 +52,20 @@ export class MeshRegistry extends DurableObject<Env> {
     return sql.exec<{ v: string }>("SELECT v FROM secrets WHERE k = 'source'").one().v;
   }
 
-  /** One mesh fewer: a reservation that did not create, or a mesh that was deleted. */
-  release(): void {
-    this.set(Math.max(0, this.count() - 1));
+  /**
+   * One mesh fewer: a reservation that did not create, or a mesh that was deleted. A deletion has an
+   * id, since an object that did not hear the answer tells of it again; it counts once.
+   */
+  release(id?: string): void {
+    this.ctx.storage.transactionSync(() => {
+      if (id !== undefined) {
+        const sql = this.ctx.storage.sql;
+        sql.exec("CREATE TABLE IF NOT EXISTS released (id TEXT PRIMARY KEY, at INTEGER NOT NULL)");
+        sql.exec("DELETE FROM released WHERE at <= ?", Date.now() - RELEASED_MS);
+        if (sql.exec("SELECT id FROM released WHERE id = ?", id).toArray().length > 0) return;
+        sql.exec("INSERT INTO released (id, at) VALUES (?, ?)", id, Date.now());
+      }
+      this.set(Math.max(0, this.count() - 1));
+    });
   }
 }
