@@ -61,6 +61,30 @@ afterEach(async () => {
 });
 
 describe("the real wim events output, read by the extension", () => {
+  it("names a second window by the address the relay gave it", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const one = devices[0]!;
+    const first = await openSession(one, mesh, relay, { name: "vscode", kind: "cli" });
+    cleanup.push(() => first.stop());
+    const session = await MeshSession.open(sessionOpts(one, mesh, relay, { name: "vscode", kind: "vscode" }));
+    const stop = new AbortController();
+    const store = new Store();
+    const write = (line: string): void => {
+      const p = parseLine(line);
+      if (p.kind === "event") store.apply(p.event);
+    };
+    const running = runEvents({ session, mesh: new MeshFiles(one.home.meshDir(mesh), FS), env: FS, device: one.device, version: "test", input: new PassThrough(), signal: stop.signal, now: Date.now, fetch: async () => new Response(), write });
+    cleanup.push(async () => {
+      stop.abort();
+      await running;
+      await session.stop();
+    });
+    await until(() => store.synced && store.connection.state === "open");
+    expect(session.address).not.toBe("vscode@one");
+    expect(store.self).toBe(session.address);
+  });
+
   it("parses every line, keeps one held row per session, and answers requests", async () => {
     const relay = new RelayHarness();
     // Untrusted: what device two sends is held, so held events flow.

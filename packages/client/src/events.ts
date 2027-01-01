@@ -1014,7 +1014,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   });
   s.on("connection", (state: string, detail?: string) => {
     synced = false;
-    emit("connection", { state, ...(detail === undefined ? {} : { detail }) });
+    // The relay may have given another name than the one asked for (a second VS Code window).
+    emit("connection", { state, ...(state === "open" ? { session: s.address } : {}), ...(detail === undefined ? {} : { detail }) });
     if (state === "open") void snapshot().catch(() => undefined);
   });
   s.on("peers", () => {

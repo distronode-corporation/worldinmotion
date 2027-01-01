@@ -120,7 +120,7 @@ export type KeysAt = "local" | "signer";
 
 export type WimEvent =
   | { type: "hello"; at: number; version: string; device: { name: string; id: string }; keys?: KeysAt; agent?: string; session: string; relay: string; mesh: string }
-  | { type: "connection"; at: number; state: "connecting" | "open" | "closed"; detail?: string }
+  | { type: "connection"; at: number; state: "connecting" | "open" | "closed"; detail?: string; session?: string }
   | {
       type: "snapshot";
       at: number;
@@ -387,7 +387,8 @@ function event(o: Obj, type: string, at: number): WimEvent | undefined {
       });
     }
     case "connection":
-      return compact({ type, at, state: oneOf(o, "state", ["connecting", "open", "closed"] as const), detail: opt(o, "detail", str) });
+      // `session` was added in 3.0.
+      return compact({ type, at, state: oneOf(o, "state", ["connecting", "open", "closed"] as const), detail: opt(o, "detail", str), session: opt(o, "session", str) });
     case "snapshot":
       return {
         type,

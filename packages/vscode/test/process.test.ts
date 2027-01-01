@@ -236,10 +236,13 @@ describe("EventsProcess", () => {
         return { cmd: "wim", args: [], env: {}, cwd: "/" };
       },
     });
+    h.advance(STABLE_MS);
     h.proc.start();
     expect(h.states).toEqual(["starting", "exited: bad session name"]);
-    fail = false;
+    // It waits longer each time: nothing ran, so nothing ran well.
     h.timers.fire(BACKOFF_MS[0]!);
+    fail = false;
+    h.timers.fire(BACKOFF_MS[1]!);
     expect(h.children.length).toBe(1);
 
     const t = harness({

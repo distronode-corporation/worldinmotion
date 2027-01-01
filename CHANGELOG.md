@@ -62,6 +62,10 @@ body line with a bracket.
 
 ### Fixed
 
+- **VS Code: five repairs.** A second window shows and announces its own messages, not those of the first. A send that
+  every recipient refused is a warning, not "sent". A device that replaces a removed one under the same name
+  stays listed. The unread count no longer counts messages that are not kept. After a setting that cannot work,
+  the client is started again less and less often, not every second.
 - **`wim ci` watching GitHub no longer uses more memory with every run.**
 - **The A2A gateway keeps a canceled task canceled, and its time limit counts from the start.** A cancel during the
   send to the mesh was undone when the send ended, and a send that hung held the task for ever.

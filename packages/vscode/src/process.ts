@@ -220,7 +220,7 @@ export class EventsProcess {
     this.opts.log(`wim events ${detail}`);
     this.opts.onState("exited", detail);
     // No `stopped` check is needed: stop() detaches the child first, so its exit returns above.
-    if (this.now() - this.startedAt >= STABLE_MS) this.attempt = 0;
+    if (child !== undefined && this.now() - this.startedAt >= STABLE_MS) this.attempt = 0;
     const wait = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)]!;
     this.attempt += 1;
     this.opts.log(`restarting in ${wait / 1000} s`);

@@ -100,7 +100,10 @@ function reportSent(result: unknown): void {
   const r = result as SendResult;
   const rows = Array.isArray(r.results) ? (r.results as { to?: unknown; status?: unknown }[]) : [];
   const parts = rows.map((x) => `${String(x.to)}: ${String(x.status)}`);
-  void vscode.window.showInformationMessage(notice(`worldinmotion: sent. ${parts.length > 0 ? parts.join(", ") : "No recipients reported."}`));
+  const said = parts.length > 0 ? parts.join(", ") : "No recipients reported.";
+  // Any other status is a refusal.
+  if (rows.some((x) => ["routed", "queued", "held"].includes(String(x.status)))) void vscode.window.showInformationMessage(notice(`worldinmotion: sent. ${said}`));
+  else void vscode.window.showWarningMessage(notice(`worldinmotion: not sent. ${said}`));
 }
 
 /** The selection with its place, `path:start-end`, path relative to the workspace. */
