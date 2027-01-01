@@ -4,7 +4,7 @@
 
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { nextRoster, type Roster } from "@worldinmotion/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Attachment, MeshDurableObject } from "../src/index.ts";
 import { createMesh, dev, meshStub, Session, Socket } from "./helpers.ts";
 
@@ -60,6 +60,37 @@ describe("hibernation", () => {
     writer.sock.close();
     const offline = await root.sock.next((f) => f["t"] === "peer" && f["peer"]["status"] === "offline");
     expect(offline["peer"]["address"]).toBe("writer@laptop");
+  });
+
+  it("gives a session to its new socket while the close of the old one is still to be handled, and leaves it there", async () => {
+    const m = await createMesh();
+    const root = new Session(m.mesh, m.admin, "root");
+    await root.connect(m.genesis);
+    const a = new Session(m.mesh, m.admin, "a");
+    await a.connect(m.genesis);
+    const stub = meshStub(m.mesh);
+    // The handling of the next close waits for the test, as it does for an event before it in the object's queue.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let handled!: Promise<void>;
+    await runInDurableObject(stub, (o: MeshDurableObject) => {
+      const close = o.webSocketClose.bind(o);
+      o.webSocketClose = (ws) => (handled = held.then(() => close(ws)));
+    });
+    const listed = (): Promise<number> => runInDurableObject(stub, (_o, state) => state.getWebSockets().filter((ws) => (ws.deserializeAttachment() as Attachment).state.sid === a.sid).length);
+    expect(await listed()).toBe(1);
+    a.sock.close();
+    await vi.waitFor(async () => expect(await listed()).toBe(0));
+    expect(handled).toBeInstanceOf(Promise);
+
+    expect(await a.connect(m.genesis)).toMatchObject({ t: "ready", sid: a.sid, name: "a" });
+    await runInDurableObject(stub, async () => {
+      release();
+      await handled;
+    });
+    const f = root.seal(m.genesis, [a.address], [m.admin.id]);
+    expect(await root.sock.ask(f, "sent")).toMatchObject({ results: [{ status: "routed" }] });
+    expect(await a.sock.next("deliver")).toMatchObject({ msg: f });
   });
 
   it("marks sessions offline whose sockets closed while the object was evicted", async () => {

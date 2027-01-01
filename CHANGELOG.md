@@ -53,6 +53,9 @@ body line with a bracket.
 
 ### Fixed
 
+- **A session that connects again while its old connection is closing gets its answer.** On a relay on
+  Cloudflare the sign-in could fail when the old connection was gone but its close was not handled yet.
+  The fix is in the relay, so a relay you host needs the update.
 - **A night watch alert that no session takes is phoned on time when the computer's clock is set back.** The
   wait for the session went by that clock, so setting it back by an hour could delay the call by as much.
 - **A device that joins again after a refused join gets its answer.** `wim join` with a second invite

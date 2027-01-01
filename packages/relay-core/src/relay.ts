@@ -290,7 +290,20 @@ export class MeshRelay {
     if (st === undefined || st.phase === "closed") return;
     this.host.setState(conn, { ...st, phase: "closed" });
     // A disconnect is not an end: the session keeps its name, queue, rooms and leases.
-    if (st.phase === "authed") this.goOffline(this.store.getSession(st.sid!)!);
+    if (st.phase !== "authed") return;
+    const s = this.holds(conn, st);
+    if (s !== undefined) this.goOffline(s);
+  }
+
+  /**
+   * The session an authenticated connection speaks for, or undefined once it has none: another
+   * connection has it, or it ended or was forgotten, before the host told of this one's close (see
+   * `claim`). A row with no connection counts as its own: an instance built after the socket went
+   * marked it so (reconcile) and told nobody, which the close then does.
+   */
+  private holds(conn: Conn, st: ConnState): SessionRow | undefined {
+    const s = this.store.getSession(st.sid!);
+    return s !== undefined && s.ended === null && (s.conn === null || s.conn === conn.id) ? s : undefined;
   }
 
   /**
@@ -591,8 +604,10 @@ export class MeshRelay {
       if (own.resume !== hash(f.session.resume)) return "the session id is not available without its resume secret";
       if (own.conn !== null) {
         // The same process reconnecting before its old socket was noticed as gone.
-        const old = this.connFor(own)!;
-        this.shut(old, this.host.getState(old)!, CLOSE.replaced, "replaced by a new connection");
+        // A host may have dropped that socket from its list and not told of the close yet: then nothing is
+        // left to shut, and what still comes from it finds the session in other hands (holds).
+        const old = this.connFor(own);
+        if (old !== undefined) this.shut(old, this.host.getState(old)!, CLOSE.replaced, "replaced by a new connection");
       }
       return { ...own, name: this.freeName(f.device, name, sid) };
     }
@@ -746,7 +761,8 @@ export class MeshRelay {
     }
     const f: ClientFrame = parsed.value;
     if (f.t === "card.set" && !fitsUtf8(text, this.limits.cardFrameBytes)) return this.error(conn, "too_large", "card is too large", f.t);
-    const s = this.store.getSession(st.sid!)!;
+    const s = this.holds(conn, st);
+    if (s === undefined) return;
     const now = this.host.now();
     switch (f.t) {
       case "auth":

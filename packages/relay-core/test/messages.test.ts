@@ -376,6 +376,77 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
     expect(extra.conn.closed?.code).toBe(CLOSE.limited);
   });
 
+  describe("a connection the host no longer lists, whose close it has not told yet", () => {
+    /** Two sessions online, and the connection of `b` gone like that. */
+    const gone = () => {
+      const w = world(kind, ["laptop"]);
+      const b = new Client(w.h, w.members[0]!, "b");
+      b.connect();
+      const old = b.conn;
+      w.h.conns.delete(old.id);
+      return { w, b, old };
+    };
+    const arrives = (w: ReturnType<typeof world>, b: Client): void => {
+      expect(w.root.send([b.address])).toMatchObject({ t: "sent", results: [{ status: "routed" }] });
+      expect(b.conn.of("deliver")).toHaveLength(1);
+      expect(w.root.frame({ t: "peers" })[0]!["peers"]).toEqual([expect.objectContaining({ address: "b@laptop", status: "idle" })]);
+    };
+
+    it("gives its session to the connection that signs in again, and its late close takes nothing back", () => {
+      const { w, b, old } = gone();
+      expect(b.connect()[0]).toMatchObject({ t: "ready", sid: b.sid, name: "b" });
+      expect(old.closed).toBeUndefined();
+      w.h.relay.onClose(old);
+      arrives(w, b);
+      // The one that has the session still takes it offline.
+      w.h.drop(b.conn);
+      expect(w.root.frame({ t: "peers" })[0]!["peers"]).toEqual([expect.objectContaining({ address: "b@laptop", status: "offline" })]);
+    });
+
+    it.each([false, true])("has no say over that session any more: a late bye (ended: %s) is not taken", (ended) => {
+      const { w, b, old } = gone();
+      b.connect();
+      old.take();
+      w.h.sendFrame(old, { t: "bye", ended });
+      w.h.sendFrame(old, { t: "peers" });
+      expect(old.take()).toEqual([]);
+      w.h.relay.onClose(old);
+      arrives(w, b);
+    });
+
+    it("leaves the session ended when the connection that took it over ended it", () => {
+      const { w, b, old } = gone();
+      b.connect();
+      b.frame({ t: "bye", ended: true });
+      const row = w.h.store.getSession(b.sid);
+      w.h.advance(1000);
+      w.root.conn.take();
+      w.h.relay.onClose(old);
+      expect(w.h.store.getSession(b.sid)).toEqual(row);
+      expect(w.root.conn.take()).toEqual([]);
+    });
+
+    it("still speaks for it in an instance built meanwhile, and its close tells the others", () => {
+      const { w, b, old } = gone();
+      w.h.hibernate();
+      w.root.conn.take();
+      // Sent just before it closed.
+      w.h.sendFrame(old, b.seal([w.root.address]));
+      expect(w.root.conn.of("deliver")).toHaveLength(1);
+      w.h.relay.onClose(old);
+      expect(w.root.conn.last("peer")["peer"]).toMatchObject({ address: "b@laptop", status: "offline" });
+    });
+
+    it("may close after its device was revoked and its session forgotten", () => {
+      const { w, b, old } = gone();
+      publish(w, { revoke: [w.members[0]!.id] });
+      expect(w.h.store.getSession(b.sid)).toBeUndefined();
+      w.h.sendFrame(old, { t: "peers" });
+      w.h.relay.onClose(old);
+      expect(w.root.frame({ t: "peers" })[0]!["peers"]).toEqual([]);
+    });
+  });
+
   describe("a device at its session cap forgets a dead session (#225)", () => {
     const CAP = { limits: { sessionsPerDevice: 3, sessionsPerMesh: 6 } };
 
