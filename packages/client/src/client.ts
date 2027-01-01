@@ -2247,7 +2247,7 @@ export class MeshSession extends EventEmitter {
 
   /** The receiving checks of SPEC section 6, in order, then policy, the breaker and the spool. */
   private async check(msg: SendFrame, parked = false): Promise<"accepted" | "dropped" | "behind"> {
-    if (!parked && this.parkedStuck !== undefined) await this.parkedFirst();
+    if (!parked) await this.parkedFirst();
     let r = await this.openFresh(msg);
     if (!r.ok && r.reason === "roster_behind" && this.link !== undefined) {
       const before = this.roster.seq;
@@ -2381,13 +2381,17 @@ export class MeshSession extends EventEmitter {
   private parkedSaid = "";
   /** The fault of this computer that ended the last retry of the parked messages before its end, if one did. */
   private parkedStuck: unknown;
+  /** The roster (its seq) under which every parked message was looked at; undefined from the start of a retry until it came to its end. */
+  private parkedSeen: number | undefined;
 
   /**
-   * retryParked, before a new message is checked: accepted now, it would have its sender's parked ones
-   * refused later, for a seq that is not new. So while a fault of this computer keeps one of them from
-   * being checked, a new message meets the same fault: not acknowledged, and delivered again.
+   * The one rule for a new message: it is checked only once every parked one was looked at under the
+   * roster of now, whatever ended the last retry or brought that roster. Accepted before, it would have
+   * its sender's parked ones refused later, for a seq that is not new. So while a fault keeps one of them
+   * from being looked at, a new message meets the same fault: not acknowledged, and delivered again.
    */
   private async parkedFirst(): Promise<void> {
+    if (this.parkedSeen === this.roster.seq) return;
     await this.retryParked();
     if (this.parkedStuck !== undefined) throw this.parkedStuck;
   }
@@ -2401,22 +2405,25 @@ export class MeshSession extends EventEmitter {
    */
   private async retryParked(): Promise<void> {
     const dir = this.files.behindDir;
+    const seq = this.roster.seq;
+    this.parkedSeen = undefined;
+    this.parkedStuck = undefined;
     let names: string[] = [];
-    let stuck: unknown;
     try {
       names = (await listDir(dir)).sort();
       this.parkedFailedReads.worked(dir);
     } catch (error) {
       // What waits in there is not known, so it holds back as one of them that cannot be read does.
       const how = this.parkedFailedReads.failed(dir);
-      if (how === "waits") this.parkedFailed("messages", (stuck = error));
+      if (how === "waits") {
+        this.parkedFailed("messages", error);
+        this.parkedStuck = error;
+        return;
+      }
       if (how === "gives_up") this.log(`wim: gave up on the messages that wait for a roster: their folder could not be read for 10 minutes, and newer messages are taken without them: ${dir} (${(error as Error).message})`);
     }
-    // Not before: until the folder was read, nothing passes.
-    this.parkedStuck = stuck;
-    if (stuck !== undefined) return;
     for (const name of names) {
-      const path = join(this.files.behindDir, name);
+      const path = join(dir, name);
       let msg: SendFrame | undefined;
       try {
         msg = (await readUndamaged(path)) as SendFrame | undefined;
@@ -2435,9 +2442,12 @@ export class MeshSession extends EventEmitter {
       // Anything that is this computer's fault holds back what comes after it, as above.
       if (this.parkedStuck !== undefined) return;
       // Checked again on a later retry if it cannot be removed yet; a repeat is dropped as seen.
-      if (outcome !== "behind") await tryRemove(path, this.o.env);
+      if (outcome !== "behind") {
+        await tryRemove(path, this.o.env).catch((e: unknown) => this.log(`wim: parked message ${name} is done with and could not be removed: ${(e as Error).message}`));
+      }
     }
     this.parkedSaid = "";
+    this.parkedSeen = seq;
   }
 
   /** A parked message that could not be checked now: logged, and left parked ("behind") for the next retry. */
@@ -3329,7 +3339,7 @@ export class MeshSession extends EventEmitter {
       if (this.link !== undefined) await this.card(this.link, false);
       if (this.link !== undefined) await this.sendCiRules(this.link);
       await this.retryCiParked();
-      if (this.parkedStuck !== undefined) this.retryParkedLater();
+      if (this.parkedSeen !== this.roster.seq) this.retryParkedLater();
       this.flushCiDrops();
       await this.takeWatchDrops();
       await this.pushKept();
@@ -3679,16 +3689,19 @@ export class MeshSession extends EventEmitter {
     // pass, and after 10 minutes it is carried out without that one.
     const mine = new Map<string, HeldItem>();
     const without: string[] = [];
+    let waits = false;
+    // Each in every pass, so that the 10 minutes of several run together.
     for (const { id } of d.items) {
       try {
         const item = await this.held.get(id);
         this.heldFailedReads.worked(id);
         if (item !== undefined && covers(d, item)) mine.set(id, item);
       } catch (error) {
-        if (this.heldFailedReads.failed(id) === "waits") return this.held.leaveDecision(d);
-        without.push(`wim: gave up on held message ${id}: it could not be read for 10 minutes (${(error as Error).message}), so the decision on it is not carried out and it stays held: decide it again once it can be read`);
+        if (this.heldFailedReads.failed(id) === "waits") waits = true;
+        else without.push(`wim: gave up on held message ${id}: it could not be read for 10 minutes (${(error as Error).message}), so the decision on it is not carried out and it stays held: decide it again once it can be read`);
       }
     }
+    if (waits) return this.held.leaveDecision(d);
     const first = await this.firstUse(d).catch((error: unknown) => (error as Error).message);
     if (first !== true) {
       this.log(`wim: a decision file for held messages: ${first === false ? `decision ${d.n} was acted on already (a copy)` : first}; nothing changed`);
@@ -3696,7 +3709,7 @@ export class MeshSession extends EventEmitter {
     }
     for (const line of without) this.log(line);
     // A resume releases only breaker holds (the signer signs no other for one).
-    if (d.verdict === "resume") await this.resumeNow(d.peer!, "person", new Set(mine.keys()), d.at);
+    if (d.verdict === "resume") await this.resumeNow(d.peer!, "person", [...mine.values()], d.at);
     else for (const item of mine.values()) await this.decideEach(item, d.verdict, "person");
   }
 
@@ -3813,19 +3826,20 @@ export class MeshSession extends EventEmitter {
       if (!this.signed) return this.resumeNow(peer, "person");
       const d = this.checked(decision);
       if (typeof d === "string" || d.verdict !== "resume" || d.peer !== peer) throw new ClientError(`${NEEDS_SIGNER}: ${typeof d === "string" ? d : `it does not resume ${peer}`}`, "needs_signer");
-      if (!(await this.firstUse(d))) throw new ClientError(`${NEEDS_SIGNER}: decision ${d.n} was acted on already`, "needs_signer");
+      // Before the decision is used up, as in applyDecision. One that cannot be read stays held.
       const mine = (await this.held.list()).filter((item) => covers(d, item));
-      return this.resumeNow(peer, "person", new Set(mine.map((i) => i.id)), d.at);
+      if (!(await this.firstUse(d))) throw new ClientError(`${NEEDS_SIGNER}: decision ${d.n} was acted on already`, "needs_signer");
+      return this.resumeNow(peer, "person", mine, d.at);
     });
   }
 
   /**
-   * The resume itself; `only`: release just these of what the pause held (a signed decision's).
+   * The resume itself; `only`: release just these of what the pause held (a signed decision's, as read for it).
    * `before`: a signed decision's time; it lifts only a pause that started by then, so a copy of
    * it played later lifts no pause that came after. Each item released on its own: one that fails
    * is logged and stays held, and the rest go.
    */
-  private async resumeNow(peer: string, by: DecidedBy, only?: ReadonlySet<string>, before?: number): Promise<number> {
+  private async resumeNow(peer: string, by: DecidedBy, only?: readonly HeldItem[], before?: number): Promise<number> {
     const device = this.roster.devices.find((d) => d.name === peer.slice(peer.indexOf("@") + 1));
     if (device === undefined) return 0;
     const pause = this.breaker.kept().find((p) => p.peer === device.id);
@@ -3838,9 +3852,9 @@ export class MeshSession extends EventEmitter {
       this.emit("breaker", { peer, state: "resumed" });
     }
     let n = 0;
-    for (const item of await this.held.list()) {
-      if (item.device !== device.id || item.reason !== "breaker" || (only !== undefined && !only.has(item.id))) continue;
-      if (await this.decideEach(item.id, "approve", by)) n++;
+    for (const item of only ?? (await this.held.list())) {
+      if (item.device !== device.id || item.reason !== "breaker") continue;
+      if (await this.decideEach(item, "approve", by)) n++;
     }
     return n;
   }
