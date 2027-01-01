@@ -62,6 +62,7 @@ body line with a bracket.
 
 ### Fixed
 
+- **`wim history` shows a receipt that came very fast also with a small `--limit`.**
 - **In Claude Code, **Give to Claude** keeps the message in the pane when Claude did not take it,** after a Stop for
   one. Before, it was then marked as dealt with. And a message is not handed out a second time by `inbox`
   after the plugin could not write how far it had got.

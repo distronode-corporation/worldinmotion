@@ -175,14 +175,19 @@ export class History {
    */
   async query(opts: { peer?: string; limit?: number; before?: number; max?: number; receipts?: boolean } = {}): Promise<HistoryEntry[]> {
     const limit = Math.min(opts.max ?? HISTORY_MAX, Math.max(1, opts.limit ?? 20));
+    // A quick receipt is written before the sent entry it is for, so the scan goes on past the last
+    // entry shown, to one sent over a minute before the oldest sent one shown.
+    let until = Number.POSITIVE_INFINITY;
     const out: HistoryEntry[] = [];
     const receipts = new Receipts();
     await this.scan(
       (entry) => {
+        if (out.length >= limit) return entry.dir === "out" && entry.at < until;
         if (opts.before !== undefined && !(entry.at < opts.before)) return false;
         if (opts.peer !== undefined && !entry.peer.split(",").includes(opts.peer)) return false;
         out.push(opts.receipts === true && entry.dir === "out" ? receipts.attach(entry) : entry);
-        return out.length >= limit;
+        if (opts.receipts === true && entry.dir === "out") until = Math.min(until, entry.at - 60_000);
+        return out.length >= limit && until === Number.POSITIVE_INFINITY;
       },
       (r) => receipts.add(r),
     );
