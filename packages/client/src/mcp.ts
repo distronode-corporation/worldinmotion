@@ -510,7 +510,9 @@ export class WimMcp {
     // As MeshSession.deliver does: only an item that may start a turn (mayStartTurn) is pushed.
     // Taken once pushed; one that cannot be pushed stops this, and it and the rest wait for inbox.
     if (this.o.channel) {
-      for (const item of await s.spool.unread()) {
+      const { items, whole } = await s.spool.unreadNow();
+      if (!whole) s.pushLater();
+      for (const item of items) {
         if (!mayStartTurn(item)) continue;
         if (!(await this.pushChannel(s, item).then(() => true, () => false))) break;
         await s.take(item.cursor);

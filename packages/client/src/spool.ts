@@ -141,7 +141,9 @@ export class Spool {
     // was left when the item went (a crash between the two, a mark too busy to go).
     const marks = await listDir(spool.pushedDir);
     const names = await spool.names();
-    for (const name of marks) if (!names.includes(name)) await tryRemove(join(spool.pushedDir, name), env);
+    const here = new Set(names);
+    // One that cannot be removed is harmless, as no item gets that number again: the session opens all the same.
+    for (const name of marks) if (!here.has(name)) await tryRemove(join(spool.pushedDir, name), env).catch(() => false);
     const onDisk = names.map((n) => Number(NAME.exec(n)![1]));
     spool.last = Math.max(last, await spool.cursor(), ...onDisk);
     return spool;

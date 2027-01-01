@@ -15,7 +15,7 @@ import { MeshFiles } from "../src/mesh.ts";
 import { listSessions, SessionFiles, SessionKeys } from "../src/session.ts";
 import { writePoll } from "../src/standby.ts";
 import { FakeCodex } from "./codex-fake.ts";
-import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, term, type TestDevice } from "./helpers.ts";
+import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, type TestDevice } from "./helpers.ts";
 
 const NAME = "codex-headless";
 const BUSY = `${NAME} is busy with another wim command on this device (a \`wim send --wait\`, say): try again when it ends, or use --as <name>.`;
@@ -295,6 +295,86 @@ describe("a name that another terminal session of this device has at the relay",
     expect(await run(later, "inbox", "--as", NAME)).toBe(0);
     expect(said(later)).toBe(`Nothing new for ${NAME}@one.`);
     expect((await names(w.files)).sort()).toEqual([NAME, `${NAME}-2`]);
+  }, 30_000);
+
+  /** NAME's files are lost and its session is offline at the relay; one try put its own session aside. */
+  async function aside(w: World) {
+    const lost = await older(w);
+    await lost.stop();
+    await fs.rm(lost.files.dir, { recursive: true });
+    const keys = new SessionKeys(w.files, FS, () => w.relay.now());
+    await keys.forget(`cli:${NAME}`, lost.sid);
+    expect(await run(term(w.one.root, w.relay), "inbox", "--as", NAME)).toBe(1);
+    return { keys, second: (await keys.lookup(`aside:${NAME}`))! };
+  }
+
+  it("asks with the session put aside or not at all, and ends nothing, while another command reads that one", async () => {
+    const w = await unused();
+    const { second } = await aside(w);
+    const reading = await openSession(w.one, w.mesh, w.relay, { name: `${NAME}-2`, kind: "cli", env: OTHER, sessionKey: `aside:${NAME}` });
+    expect(reading.sid).toBe(second.sid);
+    const before = w.relay.sentByClients.length;
+    const sessions = await listSessions(w.files);
+    const t = term(w.one.root, w.relay);
+    expect(await run(t, "inbox", "--as", NAME, "--take")).toBe(3);
+    expect(said(t)).toBe(BUSY);
+    // It did not even connect.
+    expect(w.relay.sentByClients.slice(before).filter((x) => x.includes('"t":"auth"'))).toEqual([]);
+    expect(await listSessions(w.files)).toEqual(sessions);
+    // A send needs no session of that name to itself: it goes on, as beside any terminal session.
+    const s = term(w.one.root, w.relay);
+    expect(await run(s, "send", "peer@two", "hello", "--as", NAME)).toBe(0);
+    await reading.stop();
+    // Free again: the next try asks with it, without claiming or ending it, and a send still goes on.
+    const again = term(w.one.root, w.relay);
+    expect(await run(again, "inbox", "--as", NAME, "--take")).toBe(1);
+    expect(await run(s, "send", "peer@two", "hello", "--as", NAME)).toBe(0);
+    expect(w.relay.sentByClients.slice(before).filter((x) => x.includes('"ended":true'))).toEqual([]);
+    const saved = (await new SessionFiles(w.files, second.sid, FS).load())!;
+    expect([saved.name, saved.claims]).toEqual([`${NAME}-2`, undefined]);
+  }, 30_000);
+
+  it("says why when it cannot connect to ask, and keeps the session put aside", async () => {
+    const w = await unused();
+    const { keys, second } = await aside(w);
+    w.relay.down = true;
+    const t = term(w.one.root, w.relay, { connectMs: 100 });
+    expect(await run(t, "inbox", "--as", NAME)).toBe(1);
+    expect(said(t)).toMatch(/^wim: .* \(conn/);
+    expect((await keys.lookup(`aside:${NAME}`))?.sid).toBe(second.sid);
+  }, 30_000);
+
+  it("never answers for the name with the session put aside, also when the command died as it did that", async () => {
+    const w = await unused();
+    const { keys, second } = await aside(w);
+    expect((await w.peer.send(`${NAME}-2@one`, "TO THE SECOND")).results[0]!.status).toBe("queued");
+    // Left by a command that died between the two: the key, and the name the session first asked for.
+    await keys.remember(`cli:${NAME}`, second.sid, second.resume);
+    const files = new SessionFiles(w.files, second.sid, FS);
+    await files.save({ ...(await files.load())!, asked: NAME, cwd: "/work" });
+    w.relay.now = () => Date.now() + 25 * 3_600_000;
+    w.relay.tick();
+    const t = term(w.one.root, w.relay, { now: w.relay.now, cwd: "/work" });
+    t.stop.abort();
+    expect(await run(t, "watch", "--as", NAME)).toBe(0);
+    const r = term(w.one.root, w.relay, { now: w.relay.now, cwd: "/work" });
+    expect(await run(r, "inbox", "--as", NAME)).toBe(0);
+    expect(said(r)).toBe(`Nothing new for ${NAME}@one.`);
+    expect(await keyOf(w.files)).not.toBe(second.sid);
+    expect((await files.load())!.name).toBe(`${NAME}-2`);
+  }, 30_000);
+
+  it("reopens exactly the session it is given", async () => {
+    const w = await unused();
+    const made = await older(w);
+    const o = sessionOpts(w.one, w.mesh, w.relay, { name: "other", kind: "cli" });
+    expect(await MeshSession.reopen(o, made.state)).toBeUndefined();
+    await made.stop();
+    // Its file cannot be read: what was read before stands.
+    await fs.writeFile(made.files.statePath, "{");
+    const back = (await MeshSession.reopen({ ...o, sessionKey: "k" }, made.state))!;
+    expect([back.sid, back.state.name, back.takenOver]).toEqual([made.sid, NAME, false]);
+    await back.stop();
   }, 30_000);
 
   it("goes on with a session this device has had under another name", async () => {

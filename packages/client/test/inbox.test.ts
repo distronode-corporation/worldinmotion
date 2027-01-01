@@ -91,7 +91,7 @@ describe("wim inbox", () => {
     expect((await inboxRun(root, relay)).printed).toHaveLength(0);
   }, 30_000);
 
-  it("--as the name of a live Claude Code session refuses, and registers no <name>-2 (issue #38)", async () => {
+  it("--as the name of a live Claude Code session refuses, however often, and keeps the one <name>-2 that peers may have written to (issue #38)", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
     const tab = await openSession(devices[0]!, mesh, relay, { name: "distronode-2", kind: "claude-code" });
@@ -104,8 +104,18 @@ describe("wim inbox", () => {
       "wim: distronode-2@one is a claude-code session on this device (idle): its messages go to that session, not to a terminal. `wim history --session distronode-2` shows what it received; for a terminal session of your own, pick another name with --as <name>.",
     );
     expect(said(t)).not.toContain("Nothing new");
-    // The throwaway registration ended at once: no distronode-2-2 lingers in peers.
-    await until(async () => !(await watcher.listPeers()).some((p) => p.address.startsWith("distronode-2-")));
+    // Ten more tries, of a read and of a send: the one session stays, offline, and there is no other.
+    for (let i = 0; i < 20; i++) {
+      const more = term(devices[0]!.root, relay);
+      expect(await run(more, ...(i % 2 === 0 ? ["inbox"] : ["send", "watcher@two", "not sent"]), "--as", "distronode-2")).toBe(1);
+      expect(more.err).toEqual([t.err.at(-1)]);
+    }
+    const extra = (await watcher.listPeers()).filter((p) => p.address.startsWith("distronode-2-"));
+    expect(extra.map((p) => [p.address, p.status])).toEqual([["distronode-2-2@one", "offline"]]);
+    expect((await watcher.send("distronode-2-2@one", "KEEP THIS")).results[0]!.status).toBe("queued");
+    const second = term(devices[0]!.root, relay);
+    expect(await run(second, "inbox", "--as", "distronode-2-2")).toBe(0);
+    expect(said(second)).toContain("KEEP THIS");
     // The same name for a terminal session of its own works as before once it is free.
     await tab.stop({ ended: true });
     open.splice(open.indexOf(tab), 1);

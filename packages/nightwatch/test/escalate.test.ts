@@ -244,6 +244,16 @@ describe("the attempt loop", () => {
     expect(h.lines).toContain("next attempt in 116s");
   });
 
+  it("places the next call when it is due although a sleep returned late", async () => {
+    const h = harness([[MACHINE], [PRESSED]]);
+    // The first sleep is the look at the call, the second the first of the gap.
+    h.clock.onSleep = (c) => {
+      if (c.sleeps === 2) c.late(90_000);
+    };
+    expect((await escalate(req(), h.deps)).outcomes).toEqual(["machine", "acknowledged"]);
+    expect(h.provider.createdAt[1]! - h.provider.createdAt[0]!).toBe(120_000);
+  });
+
   it("follows a long attempt with the minimum gap", async () => {
     const h = harness([[HUMAN], [PRESSED]]);
     const r = await escalate(req({ pressWindowSeconds: 600, intervalSeconds: 30 }), h.deps);

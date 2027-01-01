@@ -474,6 +474,33 @@ describe("wim mcp", () => {
     expect(Object.keys(file.seen)).toContain(`01J00000000000000000000008 push ${s2.sid}`);
   });
 
+  it("pushes what a busy file kept back at the start once it can be read, with no new message", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const options = sessionOpts(devices[0]!, mesh, relay, { name: "agent", kind: "claude-code", ...BY_HAND, env: { ...FS, platform: "win32", secureWindowsState: async () => true } });
+    const first = await connect({ session: options, channel: true, sessionKey: "start" });
+    const s1 = (await first.server.start())!;
+    const write = (n: number) => s1.spool.write({ kind: "msg", from: "x@two", device: "d2", id: `01J0000000000000000000002${n}`, at: Date.now(), rendered: `item ${n}` });
+    const items = [await write(1), await write(2), await write(3)];
+    await first.server.close();
+    const file = join(s1.spool.dir, itemName(items[1]!.cursor));
+    let busy = true;
+    const real = { readFile: fsOps.readFile, sleep: fsOps.sleep };
+    cleanup.push(async () => void Object.assign(fsOps, real));
+    fsOps.readFile = (path) => (busy && path === file ? Promise.reject(Object.assign(new Error("in use"), { code: "EBUSY" })) : real.readFile(path));
+    fsOps.sleep = () => real.sleep(0);
+    const second = await connect({ session: options, channel: true, sessionKey: "start" });
+    const s2 = (await second.server.start())!;
+    expect(s2.sid).toBe(s1.sid);
+    const pushed = (): unknown[] => second.notes.filter((n) => n.method === "notifications/claude/channel").map((n) => n.params!["content"]);
+    await pass(s2);
+    expect(pushed()).toEqual(["item 1"]);
+    busy = false;
+    await pass(s2);
+    expect(pushed()).toEqual(["item 1", "item 2", "item 3"]);
+    expect(await s2.spool.unread()).toEqual([]);
+  }, 30_000);
+
   it.each([false, true])("pushes a message once although its file stays busy past the dedupe window (restarted meanwhile: %s)", async (restarts) => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);

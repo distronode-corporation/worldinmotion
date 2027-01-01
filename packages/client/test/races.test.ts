@@ -178,6 +178,8 @@ describe("busy files on Windows", () => {
     await spool.take(2);
     expect((await spool.sweep()).map((i) => i.id)).toEqual(["02"]);
     expect(await marks()).toEqual(["000000000002.json", "000000000003.json"]);
+    // Nor does it keep the session from opening again.
+    expect((await (await Spool.open(dir, win, 0)).unread()).map((i) => i.id)).toEqual(["03"]);
     fsOps.rm = real.rm;
     // The next open removes the mark whose item is gone, and no other.
     const again = await Spool.open(dir, win, 0);

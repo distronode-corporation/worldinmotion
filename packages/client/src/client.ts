@@ -931,6 +931,20 @@ export class MeshSession extends EventEmitter {
     return state === undefined ? undefined : MeshSession.opened(o, state);
   }
 
+  /**
+   * The session `saved` and no other, under its own name: opened, not started, or undefined while
+   * another process runs it. Not a claim: nobody takes a name over here.
+   */
+  static async reopen(o: SessionOptions, saved: SessionState): Promise<MeshSession | undefined> {
+    const files = new SessionFiles(o.mesh, saved.sid, o.env);
+    if (!(await files.claim())) return undefined;
+    // Read again with the lock: a holder that stopped just before wrote its last state after `saved` was read.
+    const state = (await files.load().catch(ignore)) ?? saved;
+    const session = await MeshSession.opened({ ...o, name: state.name }, { ...state, asked: state.name });
+    session.takenOver = false;
+    return session;
+  }
+
   /** `open` once a claim, if any, has found its session (`claimed`, its lock already taken). */
   private static async opened(o: SessionOptions, claimed: SessionState | undefined): Promise<MeshSession> {
     const now = o.now ?? Date.now;
@@ -2708,6 +2722,11 @@ export class MeshSession extends EventEmitter {
   /** Whether a list of unread items goes as far as the item `cursor`, or that one was taken meanwhile. */
   private async reaches(unread: readonly SpoolItem[], cursor: number): Promise<boolean> {
     return unread.some((i) => i.cursor >= cursor) || (await this.spool.cursor()) >= cursor;
+  }
+
+  /** The pass over the unread items at the start stopped before a busy file: housekeeping finishes it (pushKept), with no new message. */
+  pushLater(): void {
+    this.cutShort = Math.max(1, this.cutShort);
   }
 
   /**

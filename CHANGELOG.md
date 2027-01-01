@@ -56,7 +56,9 @@ body line with a bracket.
 - **`wim inbox` no longer misses waiting mail when the Codex waker looks at the same moment.** It opened a
   second session, such as `codex-headless-2`, and said that nothing was new. Now it waits for the check
   to end. Of two `wim inbox` started at once for one session, the second says that the session is busy.
-  Nor does `wim watch` start on a second session when another command takes the name first.
+  Nor does `wim watch` start on a second session when another command takes the name first. A session that
+  got another name than you asked for, such as `codex-headless-2`, now stays offline under that name for a
+  day, so a message a peer sent to it is not lost.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.

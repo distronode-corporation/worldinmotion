@@ -14,6 +14,7 @@ import { codexCommand, codexName, runChild, wait, type CodexDeps } from "../src/
 import { HEADLESS_CONFIG, headlessRules } from "../src/codexheadless.ts";
 import { controlSocket, LABELS, panelWakeText } from "../src/codexwake.ts";
 import { MeshFiles } from "../src/mesh.ts";
+import { SessionFiles, SessionKeys } from "../src/session.ts";
 import { FakeCodex } from "./codex-fake.ts";
 import { presenceOf } from "../src/standby.ts";
 import { cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, term, until } from "./helpers.ts";
@@ -497,6 +498,22 @@ describe("wim codex from the command line", () => {
     open.push(second);
     await second.send("codex-headless@imac", "PEER TEXT: lost");
     expect(await round("it was stopped")).toContain("the sender was not told: no task, message or file");
+    // Nor is one answered while another command reads the session: no other session is made for it, and none is ended.
+    const interrupt = f.handlers.get("turn/interrupt")!;
+    const files = new MeshFiles(join(root, "meshes", mesh), FS);
+    const sid = (await new SessionKeys(files, FS, Date.now).lookup("cli:codex-headless"))!.sid;
+    const live = new SessionFiles(files, sid, { ...FS, pid: LIVE_PID });
+    f.handlers.set("turn/start", ask);
+    f.handlers.set("turn/interrupt", async (params, conn) => {
+      await until(() => live.claim(), 10_000, "the session between two checks");
+      return interrupt(params, conn);
+    });
+    const sent = relay.sentByClients.length;
+    await second.send("codex-headless@imac", "PEER TEXT: busy");
+    expect(await round("it was stopped")).toContain("the sender was not told: codex-headless is busy with another wim command");
+    expect(relay.sentByClients.slice(sent).filter((x) => x.includes('"ended":true'))).toEqual([]);
+    await live.release();
+    f.handlers.set("turn/interrupt", interrupt);
     // One whose sender has ended is refused by the relay: said too, and told nobody.
     f.handlers.set("turn/start", ask);
     const gone = await openSession(devices[1]!, mesh, relay, { name: "gone" });

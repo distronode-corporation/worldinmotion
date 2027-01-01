@@ -222,7 +222,9 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
     }
     if (outcome === "stopped") return { acknowledged: false, stopped: true, attempts: attempt, outcomes };
     if (attempt === req.call.attempts) break;
-    let wait = Math.max(begin + req.call.intervalSeconds * 1000 - deps.steady(), MIN_GAP_MS);
+    // A due time, not a count of the sleeps: one that returns late must not put the call off by as much.
+    const due = Math.max(begin + req.call.intervalSeconds * 1000, deps.steady() + MIN_GAP_MS);
+    let wait = due - deps.steady();
     log(`next attempt in ${Math.round(wait / 1000)}s`);
     const step = deps.pollMs ?? POLL_MS;
     while (wait > 0) {
@@ -232,7 +234,7 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
       }
       const slice = Math.min(step, wait);
       await deps.sleep(slice);
-      wait -= slice;
+      wait = due - deps.steady();
     }
   }
   const attempts = outcomes.length;

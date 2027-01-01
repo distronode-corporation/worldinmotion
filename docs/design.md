@@ -271,8 +271,8 @@ is distronode-2@laptop, not distronode@laptop: another session on this device ho
 peers distronode-2@laptop; messages sent to distronode@laptop do not reach this session." `/wim
 status` shows the current address. A terminal command (`wim inbox`, `wim send`, `wim watch`) never takes a `name-N`
 that way when the name belongs to a session of another kind on this device (a Claude Code tab,
-say): it ends the registration at once and refuses, naming that session, since the name's
-messages go to it. `wim mcp` takes its session offline (`bye { ended: false }`, not `ended: true`) when stdin closes,
+say): it refuses, naming that session, since the name's messages go to it. The session it made
+stays offline under the name it got, as [History](#history) says for a name another terminal session has. `wim mcp` takes its session offline (`bye { ended: false }`, not `ended: true`) when stdin closes,
 on SIGINT, SIGTERM or SIGHUP, and when its parent process goes away (checked every 5 seconds). A
 closed Claude Code tab can be resumed (`claude --continue`, `claude --resume`), so its session is
 kept like any offline one:
@@ -763,7 +763,8 @@ sessions of one name. It waits at most 5 seconds in all, for that lock and for a
 waker also compare the name the relay gave. A session they just made that got `name-N` stays
 offline under that name, since a peer may have written to it: the relay drops it after a day with
 nothing queued. It is never taken for the name asked for, and the next try only asks with it whether
-the name is still taken, so there is one at most. The command says that the name is busy, or that
+the name is still taken, so there is one at most. While another command reads that one, the answer is
+"busy", and nothing connects. The command says that the name is busy, or that
 the files of the session that has it are not in this state directory. `wim history` and the
 `history` tool show, for each recipient of a sent item, its furthest known state: the newest
 receipt, else the relay's status when it was sent (recorded with the item as `sent`, a list of `{
