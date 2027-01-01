@@ -6,10 +6,11 @@
 
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { CLOSE, createGenesisRoster, nextRoster, type Roster } from "@worldinmotion/protocol";
-import { MeshRelay, SqlStore } from "@worldinmotion/relay-core";
+import { MeshRelay, SqlStore, type SqlDb } from "@worldinmotion/relay-core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Attachment } from "../src/index.ts";
 import { HEARTBEAT_MS } from "../src/mesh.ts";
+import { MeshRegistry } from "../src/registry.ts";
 import { createMesh, dev, meshId, meshStub, ORIGIN, registered, Session, Socket } from "./helpers.ts";
 
 /** An event throws in the middle: right after the store's `nth` call of `method` wrote its rows. */
@@ -25,7 +26,7 @@ function stopAfter(method: "enqueue" | "addHistory" | "insertRoster" | "trimExpi
 }
 
 /** The next call of a relay's `method` fails. */
-function failOnce(method: "onOpen" | "onClose" | "tick" | "ci"): void {
+function failOnce(method: "onOpen" | "onMessage" | "onClose" | "tick" | "ci"): void {
   const spy = vi.spyOn(MeshRelay.prototype, method).mockImplementationOnce(() => {
     throw new Error(`no ${method}`);
   });
@@ -205,6 +206,155 @@ describe("one event, one commit", () => {
     const sent = await w.root.sock.ask(w.root.seal(w.roster, [w.writer.address, third.address], [w.laptop.id]), "sent");
     expect(sent["results"]).toHaveLength(2);
     expect(await third.sock.next("deliver")).toMatchObject({ cursor: 1 });
+  });
+});
+
+/** The object's next commit fails once its event was worked out to the end (a full database). */
+function failCommit(mesh: string): Promise<void> {
+  return runInDurableObject(meshStub(mesh), (o) => {
+    const db = (o as unknown as { db: SqlDb }).db;
+    const { transaction } = db;
+    db.transaction = (fn) => {
+      db.transaction = transaction;
+      transaction(() => {
+        fn();
+        throw new Error("database or disk is full");
+      });
+    };
+  });
+}
+
+describe("a commit that fails", () => {
+  it("answers a CI request with 503, whatever the relay had worked out", async () => {
+    const w = await two();
+    errors();
+    const ask = () => SELF.fetch(`${ORIGIN}/v1/${w.mesh}/ci`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.78" }, body: JSON.stringify({ t: "ci.prekey", device: w.laptop.id, via: "github" }) });
+    const whole = (await ask()).status;
+    expect(whole).not.toBe(503);
+    await failCommit(w.mesh);
+    expect((await ask()).status).toBe(503);
+    expect((await ask()).status).toBe(whole);
+  });
+
+  it("leaves a mesh that was to be deleted as it was, and tells nobody it is gone", async () => {
+    const w = await two();
+    errors();
+    await failCommit(w.mesh);
+    w.root.sock.send({ t: "mesh.delete", mesh: w.mesh });
+    expect((await w.root.sock.closedWith()).code).toBe(CLOSE.failed);
+    expect(w.root.sock.frames.map((f) => f["t"])).not.toContain("mesh.deleted");
+    await again(w.root, w.roster);
+    w.root.sock.send(w.root.seal(w.roster, [w.writer.address], [w.laptop.id]));
+    expect(await w.writer.sock.next("deliver")).toMatchObject({ cursor: 1 });
+  });
+
+  it("reports a repair only once it is kept", async () => {
+    const w = await two();
+    errors();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    onTestFinished(() => void log.mockRestore());
+    await runInDurableObject(meshStub(w.mesh), (_o, state) => {
+      state.storage.sql.exec("DELETE FROM cf_host WHERE k = 'repaired'");
+      state.storage.sql.exec("UPDATE sessions SET nextCursor = 0 WHERE name = 'writer'");
+    });
+    await evictDurableObject(meshStub(w.mesh));
+    failOnce("onMessage");
+    w.root.sock.send({ t: "peers" });
+    await w.root.sock.closedWith();
+    await w.writer.sock.ask({ t: "peers" }, "peers");
+    expect(log.mock.calls.filter(([l]) => String(l).includes('"event":"repaired"'))).toHaveLength(1);
+  });
+
+  it("starts the idle time again when it could not be written", async () => {
+    const w = await two();
+    await runInDurableObject(meshStub(w.mesh), (o) => {
+      const at = o as unknown as { db: SqlDb; trackIdle(): void; relayInstance: MeshRelay };
+      const active = vi.spyOn(at.relayInstance, "active").mockReturnValue(false);
+      const exec = vi.spyOn(at.db, "exec").mockImplementationOnce(() => {
+        throw new Error("database or disk is full");
+      });
+      expect(() => at.trackIdle()).toThrow("full");
+      at.trackIdle();
+      expect(at.db.one("SELECT COUNT(*) AS n FROM cf_host WHERE k = 'idle'")).toEqual({ n: 1 });
+      active.mockRestore();
+      exec.mockRestore();
+    });
+  });
+});
+
+describe("a mesh that goes", () => {
+  const DAY = 86_400_000;
+  const ways = {
+    "an admin deletes": async (w: Awaited<ReturnType<typeof two>>) => {
+      w.root.sock.send({ t: "mesh.delete", mesh: w.mesh });
+      await w.root.sock.next("mesh.deleted");
+      await w.root.sock.closedWith();
+    },
+    "nobody used for too long": async (w: Awaited<ReturnType<typeof two>>) => {
+      for (const s of [w.root.sock, w.writer.sock, w.sock]) s.close();
+      await vi.waitFor(async () => expect(await w.rows("SELECT k FROM cf_host WHERE k = 'idle'")).toHaveLength(1));
+      await w.rows(`UPDATE cf_host SET v = '${Date.now() - 31 * DAY}' WHERE k = 'idle'`);
+      await evictDurableObject(meshStub(w.mesh));
+    },
+  };
+  /** What fails right after the mesh went: the object's own cleanup, or the call to the registry. */
+  const stops = {
+    "its storage is not cleared": (w: Awaited<ReturnType<typeof two>>) =>
+      runInDurableObject(meshStub(w.mesh), (_o, state) => void vi.spyOn(state.storage, "deleteAll").mockRejectedValueOnce(new Error("stopped here"))),
+    "the registry is not reached": async () => {
+      const spy = vi.spyOn(MeshRegistry.prototype, "release").mockImplementationOnce(() => {
+        throw new Error("stopped here");
+      });
+      onTestFinished(() => void spy.mockRestore());
+    },
+  };
+  for (const [who, go] of Object.entries(ways)) {
+    for (const [what, stop] of Object.entries(stops)) {
+      it(`stays gone when ${what} at first, and gives its place back once (a mesh ${who})`, async () => {
+        const w = await two();
+        const before = await registered();
+        const sweep = () => runDurableObjectAlarm(meshStub(w.mesh)).catch(() => undefined);
+        await go(who === "an admin deletes" ? (await stop(w), w) : w);
+        if (who !== "an admin deletes") {
+          await stop(w);
+          await sweep();
+        }
+        // Nothing of the mesh is left, though the cleanup has not been through.
+        expect(await w.rows("SELECT (SELECT COUNT(*) FROM rosters) + (SELECT COUNT(*) FROM sessions) AS n")).toEqual([{ n: 0 }]);
+        await evictDurableObject(meshStub(w.mesh));
+        // The alarm finishes it.
+        await sweep();
+        expect(await w.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'")).toEqual([]);
+        expect(await runInDurableObject(meshStub(w.mesh), (_o, state) => state.storage.getAlarm())).toBeNull();
+        expect(await registered()).toBe(before - 1);
+        const sock = await Socket.open(w.mesh);
+        sock.send(w.root.authFrame((await sock.next("hello"))["nonce"] as string, w.roster));
+        expect(await sock.next("error")).toMatchObject({ code: "unauthorized", message: "unknown mesh" });
+      });
+    }
+  }
+
+  it("is cleared before its id is used again, and the new mesh keeps its own place", async () => {
+    const w = await two();
+    const before = await registered();
+    await stops["its storage is not cleared"](w);
+    await ways["an admin deletes"](w);
+    const made = await createMesh(w.mesh);
+    const root = new Session(w.mesh, made.admin, "root");
+    await root.connect(made.genesis);
+    expect(await registered()).toBe(before);
+    expect(await w.rows("SELECT k FROM cf_host WHERE k = 'deleted'")).toEqual([]);
+  });
+
+  it("is tried again a heartbeat later when it could not be expired", async () => {
+    const w = await two();
+    errors();
+    await ways["nobody used for too long"](w);
+    await failCommit(w.mesh);
+    await runDurableObjectAlarm(meshStub(w.mesh));
+    expect(await w.rows("SELECT COUNT(*) AS n FROM rosters")).toEqual([{ n: 2 }]);
+    const at = await runInDurableObject(meshStub(w.mesh), (_o, state) => state.storage.getAlarm());
+    expect(at! - Date.now()).toBeGreaterThan(HEARTBEAT_MS - 5_000);
   });
 });
 

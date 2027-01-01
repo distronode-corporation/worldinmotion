@@ -131,6 +131,9 @@ body line with a bracket.
 - **On the hosted relay, a device that vanished is shown offline within about 6 minutes again.** Each time the
   relay paused and woke, the silent time was counted from the start, so a frozen client could look connected
   for hours and senders saw `routed`.
+- **A mesh deleted on the Cloudflare relay cannot come back.** The relay said a mesh was deleted before it
+  had deleted it, so a stop at that moment left the mesh in place. It is now deleted first, and so is a mesh
+  that expired. Its place in the mesh count comes back too, once, when the relay stops before that.
 
 ### Security
 
