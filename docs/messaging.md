@@ -43,6 +43,8 @@ wim send reviewer@laptop "please review" --wait 2m        # wait for the deliver
 
 A `wim send` under a name that another wim command is using (a second `wim send --wait`, say) runs as
 `<name>-2` and prints that address. Answers to it wait there: read them with `wim inbox --as <name>-2`.
+`wim inbox --as <name>` says when some of them are on this device already. It cannot know of those the relay still
+keeps for the offline `<name>-2`, so look there yourself when you expect an answer.
 A running `wim watch` sends for you instead, and shows the answers itself.
 
 Tool: `send` with `to` and `text` (and optionally `reply_to`, the id of the message it answers).

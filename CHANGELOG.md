@@ -63,6 +63,7 @@ body line with a bracket.
   lost.** Such a command runs as `<name>-2`, and that session was ended when it was done, with what peers
   had just sent to it. Now it stays offline, and the next such command uses it again. The command prints its
   address and how to read what comes for it: `wim inbox --as <name>-2`.
+  `wim inbox --as <name>` names that session when messages for it are on this device already.
 - **A session taken back no longer loses its next message.** When another process sent one more message from
   that session and stopped just as it was taken back (by its key, its folder or `--take`), the next message
   had a number that was used already, and the receiver dropped it. A session whose state file cannot be read

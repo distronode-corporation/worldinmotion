@@ -43,7 +43,7 @@ import { checkingIn, standbyNote } from "./standby.ts";
 import { deviceForgotLines, deviceToForget, ForgottenList, isForgotten, sessionForgotLines, sessionToForget } from "./forgotten.ts";
 import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
-import type { Spool, SpoolItem } from "./spool.ts";
+import { Spool, type SpoolItem } from "./spool.ts";
 import { LIMITS } from "@worldinmotion/protocol";
 import { BOARD_USAGE, boardCommand, readBoardSettings } from "./board.ts";
 import { agentEnv, canConfirm, cannotConfirm, canShowSecret, confirmTyped, fetchHeldCode, holdForShow, notAPerson, personOnly, requirePerson, showPaths, SHOW_WINDOW_MINUTES, type ShowKind } from "./secretout.ts";
@@ -505,7 +505,7 @@ class Ctx {
     const keys = new SessionKeys(o.mesh, this.fsEnv, this.io.now);
     const first = async (): Promise<MeshSession> => {
       for (let n = 1; ; n++) {
-        const sessionKey = `send:${name}:${n}`;
+        const sessionKey = sendKey(name, n);
         const known = await keys.lookup(sessionKey);
         const saved = known === undefined ? undefined : await new SessionFiles(o.mesh, known.sid, this.fsEnv).load();
         if (saved === undefined || saved.ended === true) {
@@ -537,6 +537,36 @@ class Ctx {
     // The command is done and said how: a count that cannot be had changes nothing of that.
     const waiting = await waitingHere(s.spool);
     this.io.err(`wim: this ran as ${s.address}, as ${name} is in use. Answers to it are kept there, not under ${name}: \`wim inbox --as ${as}\` shows them${waiting === undefined ? "" : ` (${waiting} waiting now)`}.`);
+  }
+
+  /**
+   * Says how many messages wait in the sessions kept for `name` (beside, putAside): those that are on
+   * this device already, as the files say. What the relay still keeps for an offline one is not known
+   * here. Nothing is marked, and what cannot be read is left out.
+   */
+  async sayKept(name: string, files: MeshFiles): Promise<void> {
+    const keys = new SessionKeys(files, this.fsEnv, this.io.now);
+    const found = new Map<string, number>();
+    const look = async (key: string): Promise<boolean> => {
+      const known = await keys.lookup(key);
+      if (known === undefined) return false;
+      const s = new SessionFiles(files, known.sid, this.fsEnv);
+      const saved = await s.load().catch(() => undefined);
+      if (saved === undefined || saved.ended === true) return true;
+      const waiting = (await waitingHere(new Spool(s.spoolDir, this.fsEnv, saved.spool))) ?? 0;
+      if (waiting > 0) found.set(saved.name, waiting);
+      return true;
+    };
+    await look(asideKey(name)).catch(() => false);
+    for (let n = 1; await look(sendKey(name, n)).catch(() => false); n++);
+    this.sayFound(name, found);
+  }
+
+  /** The part of sayKept after its awaits, kept synchronous (see printEach). */
+  private sayFound(name: string, found: ReadonlyMap<string, number>): void {
+    if (found.size === 0) return;
+    const each = [...found].map(([as, n]) => `\`wim inbox --as ${as}\` shows ${n}`).join(", ");
+    this.io.err(`wim: messages also wait in ${found.size === 1 ? "a session" : "sessions"} that ran beside ${name}: ${each}. Only those already on this device are counted; the relay may keep more.`);
   }
 
   /** Connects a session, or says why it cannot. */
@@ -589,7 +619,7 @@ class Ctx {
       if (goesOn) return s;
       await s.stop();
     }
-    await keys.forget(asideKey(name), aside.sid);
+    // The key stays, for what waits in that session (sayKept), and to ask with it again should `name` be lost again.
     return "free";
   }
 
@@ -710,6 +740,9 @@ async function whenFree(mesh: MeshFiles, name: string, env: FsEnv, open: () => P
 
 /** The key of the session that was put aside when `name` was taken (checkName, askAgain). */
 const asideKey = (name: string): string => `aside:${name}`;
+
+/** The key of the `n`th session that `wim send` used beside another command of `name` (Ctx.beside). */
+const sendKey = (name: string, n: number): string => `send:${name}:${n}`;
 
 /** Makes the session the one that was put aside for `name`, and no longer the one its key stands for. */
 async function putAside(keys: SessionKeys, name: string, s: { sid: string; resume: string }): Promise<void> {
@@ -2542,6 +2575,14 @@ async function inbox(ctx: Ctx): Promise<number> {
   }
   const name = nameFor(ctx, "cli");
   const { files } = await ctx.mesh();
+  try {
+    return await readInbox(ctx, name, files);
+  } finally {
+    await ctx.sayKept(name, files);
+  }
+}
+
+async function readInbox(ctx: Ctx, name: string, files: MeshFiles): Promise<number> {
   if ((await liveWatcher(files, name, ctx.fsEnv)) !== undefined) {
     ctx.io.out(`A \`wim watch\` is reading as ${name} on this device: its output shows what arrives.`);
     return 0;

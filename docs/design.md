@@ -768,7 +768,8 @@ the next such command uses it again without reading what waits there. That key n
 given under a lock of its own (`send-<name>.lock`): a send that cannot have it in 5 seconds fails and sends nothing. Several at once take
 `send:<name>:2` and so on, so none waits for another, and no more sessions stay than ever ran at
 once. The command says on stderr which address it had and how many messages wait there; `wim inbox
---as name-N` reads them, and `wim inbox` under the name itself does not. `wim peers` only looks, and
+--as name-N` reads them, and `wim inbox` under the name itself does not: it says on stderr how many wait there, from this
+device's files alone (what the relay still keeps for that offline session is not counted). `wim peers` only looks, and
 ends its session when done. Meanwhile `wim watch` and `wim inbox` say the name
 is busy (try again, or `--as` another name). A command looks for a live holder of its name and opens
 the session in one step, under `meshes/<mesh>/open-<name>.lock`, so two that start together never make two

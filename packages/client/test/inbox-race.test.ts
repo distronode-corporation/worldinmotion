@@ -581,7 +581,8 @@ describe("a send while another command has the name", () => {
       w.relay.now = () => Date.now() + 25 * 3_600_000;
       w.relay.tick();
       expect(await reads(w, NAME, { now: w.relay.now })).toBe(`Nothing new for ${NAME}@one.`);
-      expect((await state(w, CLI, ASIDE)).keys).toEqual([NAME, undefined]);
+      // The one put aside is no session to ask with any more, but still the one whose mail the inbox names.
+      expect((await state(w, CLI, ASIDE)).keys).toEqual([NAME, `${NAME}-2`]);
     }
   }, 90_000);
 
@@ -728,8 +729,80 @@ describe("a send while another command has the name", () => {
     await fs.rm(holder.files.dir, { recursive: true });
     await new SessionKeys(w.files, FS, Date.now).forget(CLI, holder.sid);
     failing(ASIDE);
+    // Nor does a stop that fails hide what was wrong.
+    const stopping = MeshSession.prototype.stop;
+    vi.spyOn(MeshSession.prototype, "stop").mockImplementationOnce(async function (this: MeshSession, opts) {
+      await stopping.call(this, opts);
+      throw new Error("no stop");
+    });
     expect(await run(term(w.one.root, w.relay), "send", "peer@two", "hello", "--as", NAME)).toBe(1);
     expect((await held()).includes(true)).toBe(false);
+  }, 30_000);
+
+  it("has its mail named by the inbox of the name, from the files here alone, which marks nothing and never fails on them", async () => {
+    const w = await unused();
+    const holder = await older(w);
+    const more = (...each: string[]): string => `wim: messages also wait in ${each.length === 1 ? "a session" : "sessions"} that ran beside ${NAME}: ${each.join(", ")}. Only those already on this device are counted; the relay may keep more.`;
+    const show = (n: number, count: number): string => `\`wim inbox --as ${NAME}-${n}\` shows ${count}`;
+    const look = async (code: number, name = NAME): Promise<string[]> => {
+      const t = term(w.one.root, w.relay);
+      expect(await run(t, "inbox", "--as", name), said(t)).toBe(code);
+      return t.err;
+    };
+    await sends(w);
+    for (const text of ["ONE", "TWO"]) expect((await w.peer.send(`${NAME}-2@one`, text)).results[0]!.status).toBe("queued");
+    // At the relay alone, so nobody here knows.
+    expect(await look(3)).toEqual([]);
+    await sends(w);
+    expect(await look(3)).toEqual([more(show(2, 2))]);
+    await holder.stop();
+    for (let i = 0; i < 2; i++) expect(await look(0)).toEqual([more(show(2, 2))]);
+    // A second one, and one put aside.
+    const keys = new SessionKeys(w.files, FS, Date.now);
+    for (const [name, key] of [[`${NAME}-3`, SEND(2)], [`${NAME}-4`, ASIDE]] as const) {
+      const s = await openSession(w.one, w.mesh, w.relay, { name, kind: "cli", sessionKey: key });
+      await w.peer.send(`${name}@one`, "ANOTHER");
+      await until(async () => (await s.spool.unread()).length === 1, 3000);
+      await s.stop();
+    }
+    expect(await look(0)).toEqual([more(show(4, 1), show(2, 2), show(3, 1))]);
+    // What cannot be read is left out: a session's messages, or a key.
+    const sid = (await keys.lookup(ASIDE))!.sid;
+    const unread = Spool.prototype.unreadNow;
+    vi.spyOn(Spool.prototype, "unreadNow").mockImplementation(async function (this: Spool) {
+      if (this.dir.includes(sid)) throw new Error("EIO");
+      return unread.call(this);
+    });
+    expect(await look(0)).toEqual([more(show(2, 2), show(3, 1))]);
+    vi.restoreAllMocks();
+    // Or its state, which this inbox itself could read a moment before.
+    const two = (await keys.lookup(SEND(1)))!.sid;
+    const stop = MeshSession.prototype.stop;
+    vi.spyOn(MeshSession.prototype, "stop").mockImplementation(async function (this: MeshSession, opts) {
+      await stop.call(this, opts);
+      const load = SessionFiles.prototype.load;
+      vi.spyOn(SessionFiles.prototype, "load").mockImplementation(function (this: SessionFiles) {
+        return this.sid === two ? Promise.reject(new Error("EIO")) : load.call(this);
+      });
+    });
+    expect(await look(0)).toEqual([more(show(4, 1), show(3, 1))]);
+    vi.restoreAllMocks();
+    const lookup = SessionKeys.prototype.lookup;
+    let asides = 0;
+    vi.spyOn(SessionKeys.prototype, "lookup").mockImplementation(async function (this: SessionKeys, key) {
+      // The inbox itself looks for the one put aside first.
+      if (key === SEND(1) || (key === ASIDE && ++asides === 2)) throw new Error("EIO");
+      return lookup.call(this, key);
+    });
+    expect(await look(0)).toEqual([]);
+    expect(asides).toBe(2);
+    vi.restoreAllMocks();
+    await new SessionKeys(w.files, FS, Date.now).forget(ASIDE, sid);
+    expect(await reads(w, `${NAME}-2`)).toContain("TWO");
+    expect(await look(0)).toEqual([more(show(3, 1))]);
+    const last = new SessionFiles(w.files, (await keys.lookup(SEND(2)))!.sid, FS);
+    await last.save({ ...(await last.load())!, ended: true });
+    expect(await look(0)).toEqual([]);
   }, 30_000);
 
   it("makes no session while another command gets one, and says so", async () => {
