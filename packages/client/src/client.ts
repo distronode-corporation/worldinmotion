@@ -1158,15 +1158,15 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
-   * Ends a session this process just made and does not want, and leaves nothing of it here: no key
-   * that stands for it, no directory. One that something came for meanwhile is kept under its own
-   * name, as is one whose end the relay did not hear of (doneWithRun).
+   * Stops a session this process just made under another name than the one asked for, and keeps it
+   * under the name it got: no key, and no rule for a restart (sameProject), takes it for the other
+   * name again. It is not ended, since a peer may have written to it by now: the relay deletes what
+   * it queued for a session that ends, and drops an offline one with nothing queued after a day.
    */
-  async discard(): Promise<void> {
-    await this.stop({ ended: () => this.doneWithRun() });
+  async putAside(): Promise<void> {
+    await this.save({ asked: this.state.name });
+    await this.stop();
     await new SessionKeys(this.o.mesh, this.o.env, this.now).forget(this.o.sessionKey!, this.sid);
-    // A directory another program holds (Windows) may stay: an ended session is never opened again.
-    if (this.state.ended === true) await fs.rm(this.files.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(ignore);
   }
 
   /** Whether the relay sent something on this connection that is not acked: an end would delete it there. */

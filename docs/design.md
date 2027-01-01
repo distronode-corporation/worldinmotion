@@ -760,9 +760,11 @@ is busy (try again, or `--as` another name). A command looks for a live holder o
 the session in one step, under `meshes/<mesh>/open-<name>.lock`, so two that start together never make two
 sessions of one name. It waits at most 5 seconds in all, for that lock and for a check of
 `wim codex panel-wake`. A client before 3.0 takes no such lock, so `wim inbox`, `wim watch` and the
-waker also compare the name the relay gave: a session they just made that got `name-N` is ended and
-removed, and the command says that the name is busy, or that the files of the session that has it are
-not in this state directory. `wim history` and the
+waker also compare the name the relay gave. A session they just made that got `name-N` stays
+offline under that name, since a peer may have written to it: the relay drops it after a day with
+nothing queued. It is never taken for the name asked for, and the next try only asks with it whether
+the name is still taken, so there is one at most. The command says that the name is busy, or that
+the files of the session that has it are not in this state directory. `wim history` and the
 `history` tool show, for each recipient of a sent item, its furthest known state: the newest
 receipt, else the relay's status when it was sent (recorded with the item as `sent`, a list of `{
 to, status }`; items written by a client that predates `sent` have none and list their receipts alone).

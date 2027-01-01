@@ -191,7 +191,7 @@ describe("a name that another terminal session of this device has at the relay",
     let reads = 0;
     const spy = vi.spyOn(SessionKeys.prototype, "lookup").mockImplementation(async function (this: SessionKeys, key: string) {
       const found = await lookup.call(this, key);
-      if (++reads === 2) {
+      if (key === `cli:${NAME}` && ++reads === 2) {
         spy.mockRestore();
         expect(found).toBeUndefined();
         await (await older(w)).stop();
@@ -201,7 +201,7 @@ describe("a name that another terminal session of this device has at the relay",
     });
   }
 
-  it("is busy when an earlier version made it at the same moment, and nothing is left of the second session", async () => {
+  it("is busy when an earlier version made it at the same moment, and never takes the second session for it", async () => {
     for (const command of ["inbox", "watch"]) {
       const w = await unused();
       olderFirst(w);
@@ -210,37 +210,39 @@ describe("a name that another terminal session of this device has at the relay",
       if (command === "watch") t.stop.abort();
       expect(await run(t, command, "--as", NAME), command).toBe(command === "watch" ? 1 : 3);
       expect(said(t)).toBe(command === "watch" ? `wim: ${BUSY.slice(0, -1)}` : BUSY);
-      // Ended at the relay, and no directory and no key here: the key is free for the first one.
-      expect(atRelay(w.relay, w.mesh, w.one)).toEqual([NAME]);
-      const left = await named(w.files, NAME);
-      expect(left.map((s) => s.name)).toEqual([NAME]);
+      // The second one stays, offline, under the name it got. No key stands for it, so the first one gets it.
+      expect(atRelay(w.relay, w.mesh, w.one).sort()).toEqual([NAME, `${NAME}-2`]);
+      const first = (await named(w.files, NAME)).find((s) => s.name === NAME)!.files.sid;
       expect(await keyOf(w.files)).toBeUndefined();
       const again = term(w.one.root, w.relay);
       expect(await run(again, "inbox", "--as", NAME)).toBe(0);
       expect(said(again)).toContain("WAITING MAIL");
-      expect(await keyOf(w.files)).toBe(left[0]!.files.sid);
+      expect(await keyOf(w.files)).toBe(first);
       // A key that another process wrote since is not the second session's to take away.
       await new SessionKeys(w.files, FS, Date.now).forget(`cli:${NAME}`, "01J00000000000000000000000");
-      expect(await keyOf(w.files)).toBe(left[0]!.files.sid);
+      expect(await keyOf(w.files)).toBe(first);
     }
   }, 30_000);
 
-  it("keeps the second session when a message came for it meanwhile, under its own name", async () => {
+  it("keeps what the relay accepted for the second session but had not delivered when it stopped", async () => {
     const w = await unused();
     olderFirst(w);
-    const done = MeshSession.prototype.doneWithRun;
-    vi.spyOn(MeshSession.prototype, "doneWithRun").mockImplementation(async function (this: MeshSession) {
+    const putAside = MeshSession.prototype.putAside;
+    let undelivered = 0;
+    vi.spyOn(MeshSession.prototype, "putAside").mockImplementation(async function (this: MeshSession) {
+      w.relay.toClient = (text) => (text.startsWith('{"t":"deliver"') ? (undelivered++, undefined) : text);
       expect((await w.peer.send(`${NAME}-2@one`, "TO THE SECOND")).results[0]!.status).toBe("routed");
-      await w.peer.listPeers();
-      return done.call(this);
+      await putAside.call(this);
+      w.relay.toClient = undefined;
     });
     expect(await run(term(w.one.root, w.relay), "inbox", "--as", NAME)).toBe(3);
+    expect(undelivered).toBe(1);
     vi.restoreAllMocks();
-    expect(await keyOf(w.files)).toBeUndefined();
-    for (const [name, text] of [[`${NAME}-2`, "TO THE SECOND"], [NAME, "WAITING MAIL"]] as const) {
+    for (const [name, text, other] of [[NAME, "WAITING MAIL", "TO THE SECOND"], [`${NAME}-2`, "TO THE SECOND", "WAITING MAIL"]] as const) {
       const t = term(w.one.root, w.relay);
       expect(await run(t, "inbox", "--as", name)).toBe(0);
       expect(said(t)).toContain(text);
+      expect(said(t)).not.toContain(other);
     }
   }, 30_000);
 
@@ -251,8 +253,9 @@ describe("a name that another terminal session of this device has at the relay",
     await new SessionKeys(w.files, FS, Date.now).forget(`cli:${NAME}`, lost.sid);
     // Still connected: another process has it, so it may end.
     const busy = term(w.one.root, w.relay);
-    expect(await run(busy, "inbox", "--as", NAME)).toBe(3);
-    expect(said(busy)).toBe(BUSY);
+    busy.stop.abort();
+    expect(await run(busy, "watch", "--as", NAME)).toBe(1);
+    expect(said(busy)).toBe(`wim: ${BUSY.slice(0, -1)}`);
     await lost.stop();
     await fs.rm(lost.files.dir, { recursive: true, force: true });
     const t = term(w.one.root, w.relay);
@@ -260,14 +263,38 @@ describe("a name that another terminal session of this device has at the relay",
     expect(said(t)).toBe(
       `wim: ${NAME}@one belongs to an offline session of this device whose files are not in this state directory (${w.files.dir}), so what waits for it cannot be read here. The relay frees the name once that session was offline for 24 hours and nothing waits for it. Until then, use another name with --as <name>.`,
     );
-    expect(atRelay(w.relay, w.mesh, w.one)).toEqual([NAME]);
-    expect(await named(w.files, NAME)).toEqual([]);
+    // However often it is tried, by the waker too, one session is put aside and no more.
+    expect((await w.peer.send(`${NAME}-2@one`, "TO THE SECOND")).results[0]!.status).toBe("queued");
+    const codexHome = await scratch("cxh");
+    await fs.writeFile(join(codexHome, "config.toml"), '[analytics]\nenabled = false\n[feedback]\nenabled = false\n[otel]\nmetrics_exporter = "none"\n');
+    const f = await FakeCodex.start();
+    cleanup.push(() => f.stop());
+    f.threads([{ id: "thread-1", status: "idle" }]);
+    for (let i = 0; i < 10; i++) {
+      const command = [["inbox"], ["watch"], ["codex", "panel-wake", "--once"]][i % 3]!;
+      const again = term(w.one.root, w.relay, { codexSocket: f.path }, { CODEX_HOME: codexHome });
+      // A watch that started all the same would end at once.
+      if (command[0] === "watch") again.stop.abort();
+      await run(again, ...command, "--as", NAME);
+      expect(said(again)).toContain("whose files are not in this state directory");
+    }
+    expect(atRelay(w.relay, w.mesh, w.one).sort()).toEqual([NAME, `${NAME}-2`]);
+    expect(await names(w.files)).toEqual([`${NAME}-2`]);
+    // What came for the one put aside is read under its own name.
+    const second = term(w.one.root, w.relay);
+    expect(await run(second, "inbox", "--as", `${NAME}-2`)).toBe(0);
+    expect(said(second)).toContain("TO THE SECOND");
     // A day later.
     w.relay.now = () => Date.now() + 25 * 3_600_000;
     w.relay.tick();
+    // A watch takes back a session of its folder: never the one put aside.
+    const watching = term(w.one.root, w.relay, { now: w.relay.now });
+    watching.stop.abort();
+    expect(await run(watching, "watch", "--as", NAME)).toBe(0);
     const later = term(w.one.root, w.relay, { now: w.relay.now });
     expect(await run(later, "inbox", "--as", NAME)).toBe(0);
     expect(said(later)).toBe(`Nothing new for ${NAME}@one.`);
+    expect((await names(w.files)).sort()).toEqual([NAME, `${NAME}-2`]);
   }, 30_000);
 
   it("goes on with a session this device has had under another name", async () => {

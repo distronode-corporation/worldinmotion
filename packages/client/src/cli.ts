@@ -452,6 +452,7 @@ class Ctx {
   async session(name: string, opts: { keyed?: boolean; own?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean; polled?: (() => void) | undefined } = {}): Promise<MeshSession> {
     name = sessionName(name, "cli");
     const base = await this.sessionOptions(name, "cli", false, opts.mesh);
+    if (opts.own === true) await this.askAgain(base.mesh, name);
     // `agent`: an agent reads this session (the Codex panel's), so it is not the person's own.
     if (opts.agent === true) delete base.asks;
     let last: string | undefined;
@@ -492,10 +493,29 @@ class Ctx {
       throw new SetupError(`${(error as Error).message} (${last!})`);
     }
     if (keyed) await refuseHeldName(s, name);
-    if (opts.own === true) await refuseOtherName(s, base.mesh, name, this.fsEnv);
+    if (opts.own === true) await refuseOtherName(s, base.mesh, name, this.fsEnv, this.io.now);
     // Later, while a long command runs.
     s.on("fatal", (reason: string) => this.io.err(`wim: ${reason}`));
     return s;
+  }
+
+  /**
+   * Asks with the session put aside for `name` whether the name is still taken, and refuses the
+   * command if it is. Without this, each try would leave one more `<name>-N`, and the waker tries
+   * every few seconds. Nothing of that session is read here: what came for it waits under its own name.
+   */
+  private async askAgain(mesh: MeshFiles, name: string): Promise<void> {
+    const keys = new SessionKeys(mesh, this.fsEnv, this.io.now);
+    const aside = await keys.lookup(asideKey(name));
+    if (aside === undefined) return;
+    const saved = await new SessionFiles(mesh, aside.sid, this.fsEnv).load();
+    if (saved !== undefined && (await savedAs(mesh, name, this.fsEnv)) === undefined) {
+      const s = await this.session(saved.name);
+      const holder = s.knownPeers().find((p) => p.address === `${name}${s.address.slice(s.address.indexOf("@"))}`);
+      await this.finish(s);
+      if (holder !== undefined) throw await nameTaken(mesh, name, holder, this.fsEnv);
+    }
+    await keys.forget(asideKey(name), aside.sid);
   }
 
   private readonly ephemeral = new WeakSet<MeshSession>();
@@ -617,27 +637,31 @@ async function refuseHeldName(s: MeshSession, name: string): Promise<void> {
   );
 }
 
+/** The key of the session that was put aside when `name` was taken (refuseOtherName, askAgain). */
+const asideKey = (name: string): string => `aside:${name}`;
+
 /**
  * A command that needs the session `name` itself made a new one, and the relay gave it `<name>-2`:
  * another terminal session of this device has the name there. A client of an earlier version can
  * have made it at the same moment (it takes no `openLock`), so the mail waits in that one. The new
- * session goes again, and the command is refused. One this device had under another name before is
+ * session is put aside, and the command is refused. One this device had under another name before is
  * left as it is: no session here goes by `name`, so nothing is missed.
  */
-async function refuseOtherName(s: MeshSession, mesh: MeshFiles, name: string, env: FsEnv): Promise<void> {
+async function refuseOtherName(s: MeshSession, mesh: MeshFiles, name: string, env: FsEnv, now: () => number): Promise<void> {
   const at = s.address.indexOf("@");
   if (!s.isNew || s.address.slice(0, at) === name) return;
-  const wanted = `${name}${s.address.slice(at)}`;
-  const offline = s.knownPeers().some((p) => p.address === wanted && p.status === "offline");
-  const opens = (await savedAs(mesh, name, env)) !== undefined;
-  await s.discard();
-  // Nobody here can open it (its files are gone, or belong to another state directory), so trying again soon does not help.
-  if (offline && !opens) {
-    throw new SetupError(
-      `${wanted} belongs to an offline session of this device whose files are not in this state directory (${mesh.dir}), so what waits for it cannot be read here. The relay frees the name once that session was offline for 24 hours and nothing waits for it. Until then, use another name with --as <name>.`,
-    );
-  }
-  throw new NameBusy(name);
+  const holder = s.knownPeers().find((p) => p.address === `${name}${s.address.slice(at)}`);
+  await new SessionKeys(mesh, env, now).remember(asideKey(name), s.sid, s.state.resume);
+  await s.putAside();
+  throw await nameTaken(mesh, name, holder, env);
+}
+
+/** Why `name` cannot be had: nobody here can open the session that has it (its files are gone, or belong to another state directory), so trying again soon does not help, or it is busy. */
+async function nameTaken(mesh: MeshFiles, name: string, holder: PeerRow | undefined, env: FsEnv): Promise<SetupError> {
+  if (holder?.status !== "offline" || (await savedAs(mesh, name, env)) !== undefined) return new NameBusy(name);
+  return new SetupError(
+    `${holder.address} belongs to an offline session of this device whose files are not in this state directory (${mesh.dir}), so what waits for it cannot be read here. The relay frees the name once that session was offline for 24 hours and nothing waits for it. Until then, use another name with --as <name>.`,
+  );
 }
 
 /** A `wim watch` running now on this device under `name`, if any. */
