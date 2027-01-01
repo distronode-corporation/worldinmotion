@@ -222,6 +222,24 @@ export async function readJson(path: string): Promise<unknown> {
   return parsed.value;
 }
 
+/** How long a file that cannot be read holds back what came after it. */
+const UNREADABLE_MS = 10 * 60_000;
+
+/**
+ * Whether a file whose read just failed is to be passed over: it was written over 10 minutes ago, and
+ * ten more reads within a second fail too. Until then what came after it waits, so a fault that
+ * passes loses nothing and changes no order, and one that stays holds the rest back no longer.
+ */
+export async function givenUp(path: string): Promise<boolean> {
+  const st = await fs.lstat(path).catch(() => undefined);
+  if (st === undefined || Date.now() - st.mtimeMs < UNREADABLE_MS) return false;
+  for (let i = 0; i < 10; i++) {
+    await fsOps.sleep(100);
+    if (await fsOps.readFile(path).then(() => true, () => false)) return false;
+  }
+  return true;
+}
+
 export async function writeJson(path: string, value: unknown, env: FsEnv = realFsEnv): Promise<void> {
   await writeAtomic(path, `${JSON.stringify(value, null, 1)}\n`, env);
 }

@@ -22,6 +22,7 @@ import { MeshSession, PARKED_MAX } from "../src/client.ts";
 import { fsOps } from "../src/fsx.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionKeys } from "../src/session.ts";
+import { SignerError } from "../src/signer.ts";
 import type { SpoolItem } from "../src/spool.ts";
 import { FS, makeMesh, newDevice, openSession, prekeysOf, RelayHarness, scratch, sessionOpts, sleep, until, type TestDevice, rosterSeqs, keysOf, breakerOf } from "./helpers.ts";
 
@@ -34,8 +35,12 @@ import { FS, makeMesh, newDevice, openSession, prekeysOf, RelayHarness, scratch,
 const MANY_DEVICES_MS = 60_000;
 
 const realRm = fsOps.rm;
+const realRead = fsOps.readFile;
+const realSleep = fsOps.sleep;
+const realRename = fsOps.rename;
 const open: MeshSession[] = [];
 afterEach(async () => {
+  Object.assign(fsOps, { readFile: realRead, rename: realRename, sleep: realSleep });
   for (const s of open.splice(0)) await s.stop().catch(() => undefined);
 });
 
@@ -200,6 +205,138 @@ describe("rosters from the relay", () => {
     relay.inject(mesh, JSON.stringify({ t: "card", msg: seal(a, b) }));
     await until(() => relay.sentByClients.some((t) => t.startsWith('{"t":"cards.get"')));
     await until(async () => (await b.listPeers()).find((p) => p.address === "a@one")?.card?.cwd === "w");
+  });
+});
+
+/** Every read of a file whose path ends so fails as a bad disk does, until the function returned is called. */
+function unreadable(...ends: string[]): () => void {
+  fsOps.readFile = (p) => (ends.some((e) => p.endsWith(e)) ? Promise.reject(Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" })) : realRead(p));
+  return () => void (fsOps.readFile = realRead);
+}
+const old = (path: string): Promise<void> => fs.utimes(path, 1, 1);
+
+describe("a file that cannot be read for now", () => {
+  it("in the spool holds back what came after it: nothing is taken past it", async () => {
+    const { a, b } = await pair();
+    const [first, second] = [seal(a, b), seal(a, b)];
+    await b.receive(first);
+    await b.receive(second);
+    const readable = unreadable("000000000001.json");
+    expect(await b.inbox(false)).toEqual([]);
+    expect(await b.holdsNothing()).toBe(false);
+    readable();
+    expect((await b.inbox(false)).map((i) => i.id)).toEqual([first.id, second.id]);
+    expect(await b.inbox(true)).toEqual([]);
+  });
+
+  it("passed by the cursor, stays: no receipt says it was delivered, and it is not deleted", async () => {
+    const { a, b } = await pair();
+    await b.receive(seal(a, b));
+    const readable = unreadable("000000000001.json");
+    await b.take(1);
+    expect(await fs.readdir(b.files.spoolDir)).toContain("000000000001.json");
+    readable();
+    await b.take(1);
+    await b.tick();
+    expect(await fs.readdir(b.files.spoolDir)).not.toContain("000000000001.json");
+  });
+
+  it("in the spool for ever holds nothing back for ever: after 10 minutes it is set aside, and read from there if it ever can be", async () => {
+    const { a, b } = await pair();
+    const [first, second] = [seal(a, b), seal(a, b)];
+    await b.receive(first);
+    await b.receive(second);
+    const path = join(b.files.spoolDir, "000000000001.json");
+    await old(path);
+    fsOps.sleep = async () => undefined;
+    const readable = unreadable("000000000001.json");
+    // Where it is set aside cannot be written: it stays, and is tried again.
+    fsOps.rename = () => Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" }));
+    expect(await b.inbox(true)).toEqual([]);
+    fsOps.rename = realRename;
+    expect((await b.inbox(false)).map((i) => i.id)).toEqual([second.id]);
+    expect(await b.inbox(true)).toEqual([]);
+    readable();
+    expect((await b.inbox(false)).map((i) => i.id)).toEqual([first.id]);
+    expect(await b.inbox(true)).toEqual([]);
+  });
+
+  it("however old, is not set aside when it reads again within a second, nor before what came before it was read", async () => {
+    const { a, b } = await pair();
+    const sent = [seal(a, b), seal(a, b), seal(a, b)];
+    for (const m of sent) await b.receive(m);
+    for (const n of [1, 2]) await old(join(b.files.spoolDir, `00000000000${n}.json`));
+    const readable = unreadable("000000000001.json");
+    fsOps.sleep = async () => readable();
+    expect(await b.inbox(true)).toEqual([]);
+    unreadable("000000000002.json");
+    expect((await b.inbox(true)).map((i) => i.id)).toEqual([sent[0]!.id]);
+    readable();
+    expect((await b.inbox(false)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+  });
+
+  const park = async (b: MeshSession, msg: SendFrame): Promise<string> => {
+    const path = join(b.files.behindDir, `${msg.id}.json`);
+    await fs.mkdir(b.files.behindDir, { recursive: true });
+    await fs.writeFile(path, JSON.stringify(msg));
+    return path;
+  };
+  const retry = (b: MeshSession): Promise<void> => (b as unknown as { retryParked(): Promise<void> }).retryParked();
+
+  it("parked, is kept with everything its sender sent after it, and all of it is delivered in order", async () => {
+    const { a, b } = await pair();
+    const sid = ulid();
+    const sent = [1, 2, 3].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
+    await park(b, sent[0]!);
+    await park(b, sent[1]!);
+    const readable = unreadable(`${sent[0]!.id}.json`);
+    await retry(b);
+    expect(await fs.readdir(b.files.behindDir)).toHaveLength(2);
+    // A new one is not taken either: the relay brings it again, as after any fault of this computer.
+    await expect(b.receive(sent[2]!)).rejects.toThrow("EIO");
+    readable();
+    expect(await b.receive(sent[2]!)).toBe("accepted");
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+    expect(await fs.readdir(b.files.behindDir)).toEqual([]);
+  });
+
+  it("parked, is tried again by housekeeping, also after a signer that did not answer", async () => {
+    const { a, b } = await pair();
+    const sid = ulid();
+    const sent = [1, 2].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
+    for (const m of sent) await park(b, m);
+    const inner = b as unknown as { openFresh(m: SendFrame): Promise<unknown> };
+    const real = inner.openFresh.bind(b);
+    inner.openFresh = (m) => (m.id === sent[0]!.id ? Promise.reject(new SignerError("timeout", "the signer did not answer")) : real(m));
+    await retry(b);
+    expect(await fs.readdir(b.files.behindDir)).toHaveLength(2);
+    inner.openFresh = real;
+    await b.tick();
+    await until(async () => (await unread(b)).length === 2);
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+  });
+
+  it("parked for ever, holds nothing back after 10 minutes", async () => {
+    const { a, b } = await pair();
+    const [first, second] = [seal(a, b, { id: ulid(Date.now() - 1000) }), seal(a, b)];
+    await old(await park(b, first));
+    await park(b, second);
+    fsOps.sleep = async () => undefined;
+    unreadable(`${first.id}.json`);
+    await retry(b);
+    expect((await unread(b)).map((i) => i.id)).toEqual([second.id]);
+    expect(await fs.readdir(b.files.behindDir)).toEqual([`${first.id}.json`]);
+  });
+
+  it("with this device's prekeys: a message sealed to one that is not read yet is not dropped", async () => {
+    const { a, b } = await pair();
+    const msg = seal(a, b);
+    // A sibling session made that prekey: this one has to read it from the file.
+    (b as unknown as { prekeys: { held: unknown[] } }).prekeys.held = [];
+    const readable = unreadable("prekeys.json");
+    await expect(b.receive(msg)).rejects.toThrow("EIO");
+    readable();
+    expect(await b.receive(msg)).toBe("accepted");
   });
 });
 

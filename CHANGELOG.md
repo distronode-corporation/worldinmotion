@@ -62,6 +62,10 @@ body line with a bracket.
 
 ### Fixed
 
+- **A message is no longer lost when this computer fails to read a file for a moment.** An unread message whose
+  file could not be read was passed over, deleted and reported as delivered, and one that waited for a new
+  roster, or was sealed to a key another session had just made, was dropped. They now wait and are tried again.
+  A file that can never be read holds back what came after it for 10 minutes at most.
 - **A reloaded Codex or Antigravity panel that gets another address is told which one it may have had.** Its
   first notice names the sessions of that folder that were renamed and are offline, with their unread
   messages, and how to take one back. Before, it said so only when there were two or more.

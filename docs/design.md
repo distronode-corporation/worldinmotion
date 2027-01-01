@@ -406,8 +406,16 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   - Anything else, the frame's own (including the signer's `refused` or `bad_request` for it):
     the same backoff, and on its third failure the frame is let go with a log line, so one bad
     frame cannot stall the cursor for good.
-  - A parked message that fails when retried stays parked for the next retry (each ready and each
-    roster change); its failure is its own and never counts against another frame.
+  - A parked message that fails when retried stays parked for the next retry (each ready, each
+    roster change, and each housekeeping pass after a local fault). A failure of its own never counts
+    against another frame. A local fault ends the retry there, and a new message meets it too (not
+    acknowledged, delivered again): taken first, it would have the parked ones of its sender refused
+    for a `seq` that is not new. A parked file that cannot be read at all holds the rest back for 10
+    minutes; then it stays where it is and the rest goes on.
+- **A spool item that cannot be read now** ends the list of unread items before it, so nothing is
+  taken past it, and it is neither deleted nor receipted. Ten minutes after it was written, and after
+  ten more failed reads within a second, it is moved to the relayed box: what came after it goes on,
+  and `inbox` returns it from there if it can be read later. Its sender gets no `delivered` for it.
 
 ## The MCP server (`wim mcp`)
 

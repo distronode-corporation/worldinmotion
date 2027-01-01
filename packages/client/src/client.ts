@@ -75,7 +75,7 @@ import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciL
 import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
 import { SetupError } from "./errors.ts";
-import { ensureDir, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
+import { ensureDir, givenUp, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
@@ -1187,8 +1187,10 @@ export class MeshSession extends EventEmitter {
     await this.sweep();
     // Notices are this client's own lines (a `name-N`, say): nothing a peer sent. A relayed item the
     // cursor passed still waits in its box, where `inbox` returns it.
-    const unread = [...(await this.spool.unread()), ...(await this.spool.relayed())].filter((i) => i.kind !== "notice");
-    return unread.length + (await this.held.list()).length === 0;
+    const { items, whole } = await this.spool.unreadNow();
+    const unread = [...items, ...(await this.spool.relayed())].filter((i) => i.kind !== "notice");
+    // What cannot be read now may be a message. Held ones are counted by their files.
+    return whole && (await this.spool.relayedNow()).whole && unread.length + (await this.held.count()) === 0;
   }
 
   private async load(): Promise<void> {
@@ -1961,8 +1963,8 @@ export class MeshSession extends EventEmitter {
 
   /**
    * Opens a frame; a box for a prekey this session has not read yet is tried again after a reload.
-   * Rejects when the device's keyring cannot answer (the signer is locked or stopped): the frame
-   * is then not acknowledged, and the relay delivers it again.
+   * Rejects when the device's keyring cannot answer (the signer is locked or stopped) or the prekeys
+   * cannot be read: the frame is then not acknowledged, and the relay delivers it again.
    */
   private async openFresh(msg: SendFrame, history = false) {
     return this.retryOpen(await this.open(msg, history), msg, history);
@@ -1975,7 +1977,7 @@ export class MeshSession extends EventEmitter {
    */
   private retryOpen(first: Awaited<ReturnType<MeshSession["open"]>>, msg: SendFrame, history: boolean) {
     if (first.ok || (first.reason !== "key_expired" && first.reason !== "decrypt_failed")) return Promise.resolve(first);
-    return this.prekeys.reload().then(() => this.open(msg, history));
+    return this.prekeys.reload(true).then(() => this.open(msg, history));
   }
 
   /** Sends a frame if connected; while offline it is dropped (acks and receipts are not resent). */
@@ -2149,12 +2151,13 @@ export class MeshSession extends EventEmitter {
 
   /** The receiving checks of SPEC section 6, in order, then policy, the breaker and the spool. */
   private async check(msg: SendFrame, parked = false): Promise<"accepted" | "dropped" | "behind"> {
+    if (!parked && this.parkedStuck !== undefined) await this.parkedFirst();
     let r = await this.openFresh(msg);
     if (!r.ok && r.reason === "roster_behind" && this.link !== undefined) {
       const before = this.roster.seq;
       await this.walk(this.link, msg.roster.seq).catch((e: unknown) => this.log(`wim: ${(e as Error).message}`));
       // Messages parked behind the old roster go first, in the order they came.
-      if (!parked && this.roster.seq > before) await this.retryParked();
+      if (!parked && this.roster.seq > before) await this.parkedFirst();
       r = await this.openFresh(msg);
     }
     if (!r.ok && r.reason === "roster_behind") {
@@ -2276,16 +2279,43 @@ export class MeshSession extends EventEmitter {
     if (page?.t === "roster") await this.forkFrom(page.chain[0]!, link);
   }
 
+  /** The fault of this computer that ended the last retry of the parked messages before its end, if one did. */
+  private parkedStuck: unknown;
+
   /**
-   * Checks parked messages again. One that fails (a locked signer, a full disk) stays parked for
-   * the next retry (each ready and each roster change), and its failure is its own: it never
-   * counts against the frame whose check started this retry.
+   * retryParked, before a new message is checked: accepted now, it would have its sender's parked ones
+   * refused later, for a seq that is not new. So while a fault of this computer keeps one of them from
+   * being checked, a new message meets the same fault: not acknowledged, and delivered again.
+   */
+  private async parkedFirst(): Promise<void> {
+    await this.retryParked();
+    if (this.parkedStuck !== undefined) throw this.parkedStuck;
+  }
+
+  /**
+   * Checks parked messages again, oldest first. One that fails stays parked for the next retry (each
+   * ready and each roster change). A failure of its own (a signer's refusal) ends there; a local fault
+   * (a full disk, a read error, a locked signer) ends the retry, since those after it would be taken past it. A file
+   * that cannot be read at all holds them back for 10 minutes at most (givenUp).
    */
   private async retryParked(): Promise<void> {
-    for (const name of await listDir(this.files.behindDir)) {
+    this.parkedStuck = undefined;
+    for (const name of (await listDir(this.files.behindDir)).sort()) {
       const path = join(this.files.behindDir, name);
-      const msg = (await readJson(path).catch(() => undefined)) as SendFrame | undefined;
+      let msg: SendFrame | undefined;
+      try {
+        msg = (await readJson(path)) as SendFrame | undefined;
+      } catch (error) {
+        // Any other error is a damaged file: no retry reads it.
+        if (localFault(error)) {
+          this.parkedFailed(name, error);
+          if (!(await givenUp(path))) return;
+          this.parkedStuck = undefined;
+          continue;
+        }
+      }
       const outcome = msg === undefined ? "dropped" : await this.check(msg, true).catch((e: unknown) => this.parkedFailed(name, e));
+      if (this.parkedStuck !== undefined) return;
       // Checked again on a later retry if it cannot be removed yet; a repeat is dropped as seen.
       if (outcome !== "behind") await tryRemove(path, this.o.env);
     }
@@ -2294,6 +2324,7 @@ export class MeshSession extends EventEmitter {
   /** A parked message that could not be checked now: logged, and left parked ("behind") for the next retry. */
   private parkedFailed(name: string, error: unknown): "behind" {
     this.notOpened(`parked message ${name} kept for the next retry`, error);
+    if (localFault(error) || (error instanceof SignerError && error.transient)) this.parkedStuck = error;
     return "behind";
   }
 
@@ -2423,7 +2454,7 @@ export class MeshSession extends EventEmitter {
   private async openCi(req: OpenRequest): Promise<Opened> {
     const first = await this.prekeys.opener().open(req);
     if (first !== "key_expired" && first !== "decrypt_failed") return first;
-    await this.prekeys.reload();
+    await this.prekeys.reload(true);
     return this.prekeys.opener().open(req);
   }
 
@@ -3152,6 +3183,7 @@ export class MeshSession extends EventEmitter {
       if (this.link !== undefined) await this.card(this.link, false);
       if (this.link !== undefined) await this.sendCiRules(this.link);
       await this.retryCiParked();
+      if (this.parkedStuck !== undefined) this.retryParkedLater();
       this.flushCiDrops();
       await this.takeWatchDrops();
       await this.pushKept();
@@ -4871,7 +4903,7 @@ export class MeshSession extends EventEmitter {
     const newest = Math.max(0, ...items.map((i) => i.cursor));
     if (newest > this.spool.taken) await this.take(newest);
     // A pass that was already writing one to the box when the read began is undone here.
-    await this.spool.dismissRelayed([...this.readRelayed]);
+    await this.spool.dismissRelayed([...this.readRelayed, ...items.map((i) => i.id)]);
     this.informed(items);
   }
 

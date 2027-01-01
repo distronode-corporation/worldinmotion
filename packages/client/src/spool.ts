@@ -7,8 +7,7 @@
 // taken and sends the `delivered` receipts.
 
 import { join } from "node:path";
-import { listDir, readJson, readText, tryRemove, whileBusy, writeAtomic, writeJson, writeNew, type FsEnv } from "./fsx.ts";
-import { momentarilyBusy } from "./platform.ts";
+import { fsOps, givenUp, inDir, listDir, readJson, readText, tryRemove, whileBusy, writeAtomic, writeJson, writeNew, type FsEnv } from "./fsx.ts";
 
 /** `watch` is local only, never a wire kind: a night watch alert this session's own client checked (SPEC section 6a). */
 export type SpoolKind = "msg" | "task" | "result" | "file" | "notice" | "watch";
@@ -198,15 +197,15 @@ export class Spool {
 
   /**
    * Items not yet taken, oldest first. A file that does not parse is skipped. The list stops
-   * before an item that is still busy after a moment's wait (Windows), so nothing after it is
-   * handed out and taken past it: it comes first on a later call.
+   * before an item that cannot be read now (BUSY), so nothing after it is handed out and taken past
+   * it: it comes first on a later call. One that stays so for over 10 minutes is set aside (setAside).
    */
   async unread(): Promise<SpoolItem[]> {
     return (await this.unreadNow()).items;
   }
 
   /**
-   * `unread`, and whether the list is `whole`: it did not stop before a busy item. That is told by the
+   * `unread`, and whether the list is `whole`: it did not stop before one that cannot be read now. That is told by the
    * files there are, not by `highest`: a number whose write failed has no file, and none comes.
    */
   async unreadNow(): Promise<{ items: SpoolItem[]; whole: boolean }> {
@@ -215,22 +214,35 @@ export class Spool {
     for (const name of await this.names()) {
       if (Number(NAME.exec(name)![1]) <= after) continue;
       const item = await this.read(join(this.dir, name));
+      // Only one with nothing unread before it: what is set aside counts as passed by the cursor.
+      if (item === BUSY && items.length === 0 && (await this.setAside(name))) continue;
       if (item === BUSY) return { items, whole: false };
       if (item !== undefined) items.push(item);
     }
     return { items, whole: true };
   }
 
+  /** Moves an item that is given up (givenUp) to the relayed box: `inbox` returns it from there if it can ever be read. */
+  private async setAside(name: string): Promise<boolean> {
+    if (!(await givenUp(join(this.dir, name)))) return false;
+    const to = join(this.relayedDir, name);
+    return inDir(to, () => fsOps.rename(join(this.dir, name), to)).then(
+      () => true,
+      () => false,
+    );
+  }
+
   /**
    * One item file: the item, undefined when it is gone or does not parse as one, or BUSY when
-   * it is still busy after the bounded wait. A busy file is there but cannot be read yet.
+   * it is there but cannot be read now: still busy after the bounded wait, or the read failed.
    */
   private async read(path: string): Promise<SpoolItem | undefined | typeof BUSY> {
     let raw: SpoolItem | undefined;
     try {
       raw = (await whileBusy(() => readJson(path), this.env.platform)) as SpoolItem | undefined;
     } catch (error) {
-      return momentarilyBusy((error as NodeJS.ErrnoException).code, this.env.platform) ? BUSY : undefined;
+      // An error with a code is the system's (a bad disk, too many open files), not the content's.
+      return (error as NodeJS.ErrnoException).code === undefined ? undefined : BUSY;
     }
     return typeof raw?.rendered === "string" && typeof raw.id === "string" ? raw : undefined;
   }
