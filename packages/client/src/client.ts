@@ -3761,8 +3761,25 @@ export class MeshSession extends EventEmitter {
       this.log(`wim: a decision file for held messages: ${d}; nothing changed`);
       return;
     }
-    // Read before the decision is used up: while one it covers cannot be read, it waits for the next
-    // pass, and after 10 minutes it is carried out without that one.
+    const covered = await this.coveredBy(d);
+    if (covered === undefined) return;
+    const first = await this.firstUse(d).catch((error: unknown) => (error as Error).message);
+    if (first !== true) {
+      this.log(`wim: a decision file for held messages: ${first === false ? `decision ${d.n} was acted on already (a copy)` : first}; nothing changed`);
+      return;
+    }
+    for (const line of covered.without) this.log(line);
+    // A resume releases only breaker holds (the signer signs no other for one).
+    if (d.verdict === "resume") await this.resumeNow(d.peer!, "person", covered.items, d.at);
+    else for (const item of covered.items) await this.decideEach(item, d.verdict, "person");
+  }
+
+  /**
+   * The held items that the signed decision `d` covers, read before it is used up. While one cannot be
+   * read, undefined: the decision is left as a file for the next pass (applyDecision). After 10 minutes
+   * it is carried out without that one, with a line for the log in `without`.
+   */
+  private async coveredBy(d: Decision): Promise<{ items: HeldItem[]; without: string[] } | undefined> {
     const mine = new Map<string, HeldItem>();
     const without: string[] = [];
     let waits = false;
@@ -3777,16 +3794,8 @@ export class MeshSession extends EventEmitter {
         else without.push(`wim: gave up on held message ${id}: it could not be read for 10 minutes (${(error as Error).message}), so the decision on it is not carried out and it stays held: decide it again once it can be read`);
       }
     }
-    if (waits) return this.held.leaveDecision(d);
-    const first = await this.firstUse(d).catch((error: unknown) => (error as Error).message);
-    if (first !== true) {
-      this.log(`wim: a decision file for held messages: ${first === false ? `decision ${d.n} was acted on already (a copy)` : first}; nothing changed`);
-      return;
-    }
-    for (const line of without) this.log(line);
-    // A resume releases only breaker holds (the signer signs no other for one).
-    if (d.verdict === "resume") await this.resumeNow(d.peer!, "person", [...mine.values()], d.at);
-    else for (const item of mine.values()) await this.decideEach(item, d.verdict, "person");
+    if (waits) return void (await this.held.leaveDecision(d));
+    return { items: [...mine.values()], without };
   }
 
   /** Held items that a signed decision covers and that cannot be read now, by id. */
@@ -3902,10 +3911,15 @@ export class MeshSession extends EventEmitter {
       if (!this.signed) return this.resumeNow(peer, "person");
       const d = this.checked(decision);
       if (typeof d === "string" || d.verdict !== "resume" || d.peer !== peer) throw new ClientError(`${NEEDS_SIGNER}: ${typeof d === "string" ? d : `it does not resume ${peer}`}`, "needs_signer");
-      // Before the decision is used up, as in applyDecision. One that cannot be read stays held.
-      const mine = (await this.held.list()).filter((item) => covers(d, item));
+      const covered = await this.coveredBy(d);
+      // As for a session in another process: it is carried out at a later pass, and counts nothing now.
+      if (covered === undefined) {
+        this.log(`wim: a held message from ${sanitizeForDisplay(peer)} cannot be read now: its resume waits for it, for 10 minutes at most`);
+        return 0;
+      }
       if (!(await this.firstUse(d))) throw new ClientError(`${NEEDS_SIGNER}: decision ${d.n} was acted on already`, "needs_signer");
-      return this.resumeNow(peer, "person", mine, d.at);
+      for (const line of covered.without) this.log(line);
+      return this.resumeNow(peer, "person", covered.items, d.at);
     });
   }
 

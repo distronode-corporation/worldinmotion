@@ -174,6 +174,31 @@ describe("a file that cannot be read for now", () => {
     expect(await b.held.count()).toBe(2);
   }, 20_000);
 
+  it("with a held message: a signed resume given to the session is not used up, waits like one in a file, and is carried out by itself", async () => {
+    const { b, ids, d, inner, delivered } = await decided(["one"], "resume");
+    Object.defineProperty(b, "signed", { value: true });
+    const use = vi.spyOn(inner, "firstUse");
+    const readable = unreadable(`${ids[0]!}.json`);
+    expect(await b.resumePeer("a@one", d)).toBe(0);
+    expect(use).not.toHaveBeenCalled();
+    readable();
+    await until(async () => (await b.tick(), (await b.held.count()) === 0));
+    expect(await delivered()).toEqual(ids);
+  });
+
+  it("with a held message for 10 minutes: a signed resume given to the session goes on without it", async () => {
+    const { b, ids, d, delivered } = await decided(["one", "two"], "resume");
+    Object.defineProperty(b, "signed", { value: true });
+    vi.spyOn(b.held, "leaveDecision").mockResolvedValue(undefined);
+    let at = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => at);
+    unreadable(`${ids[0]!}.json`);
+    for (; at < 600_000; at += 30_000) expect(await b.resumePeer("a@one", d)).toBe(0);
+    expect(await b.resumePeer("a@one", d)).toBe(1);
+    expect(await delivered()).toEqual([ids[1]!]);
+    expect(await b.held.count()).toBe(1);
+  });
+
   it.each(["left in a file", "given to the session"])("with a held message, once a signed resume of it is used up (%s): it was read before", async (how) => {
     const { b, ids, d, inner, delivered } = await decided(["one"], "resume");
     const use = inner.firstUse.bind(b);
