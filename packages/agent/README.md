@@ -41,7 +41,8 @@ Read [Security model](#security-model) before you run one.
    `wim devices trust <worker device name> --relayed`. The worker's replies are marked relayed,
    and a device trusted only plainly holds relayed messages for approval, so without this the
    answers wait in `wim held` instead of arriving.
-5. **Write a config** (below) and a runner config, and start it:
+5. **Write a config** (below) and a runner config, which names the one directory a job may read,
+   and start it:
 
 ```sh
 wim agent serve agent.json --as agents
@@ -54,7 +55,8 @@ is stopped; its log goes to stderr. Then, from an allowed device:
 wim send agents@<worker device> "list the TODO comments in src/"
 ```
 
-`wim agent init` writes a starting config, `wim agent doctor` checks one, and
+`wim agent init` writes a starting config, with a new and empty directory for the jobs to read (or
+the one `--cwd` names), `wim agent doctor` checks one, and
 `wim agent run --once` runs one job from a request on stdin, without the mesh. For a Codex CLI or
 Antigravity CLI worker, `wim agent install --cli codex|agy` does all of this on the person's own
 user and runs it as a service (see
@@ -90,7 +92,7 @@ JSON. Unknown keys are refused, so a typo fails at startup. Times are in seconds
 | `runner.args` | `[]` | Fixed arguments. Nothing from a message is ever put on a command line. |
 | `runner.timeoutSeconds` | `1800` | Longest a job may take. A task's own deadline wins when sooner. With the privileged runner, set it above that runner's lock wait plus its own timeout plus grace (`wim agent init` writes 2760), or a job still queued behind the lock is killed. |
 | `runner.killGraceSeconds` | `15` | After the timeout, SIGTERM goes to the runner's process group, then SIGKILL this much later. |
-| `runner.passEnv` | `PATH HOME LANG LC_ALL TZ TMPDIR ANTHROPIC_API_KEY` | The only environment variables the runner inherits. Never the wake code's. |
+| `runner.passEnv` | `PATH HOME LANG LC_ALL TZ TMPDIR ANTHROPIC_API_KEY` | The only environment variables the runner inherits. Never the wake code's. The worker adds one of its own, `WIM_AGENT_STATE_DIR`: where its wim state is, so that a runner can keep a job out of it. |
 | `runner.logStderr` | `true` | Copy the runner's stderr to the worker's log, 500 characters a line at most. |
 | `limits.ledgerPath` | required | A JSON file holding today's job count, so a restart does not reset the daily cap. |
 | `limits.maxTaskChars` | `16000` | Longest message accepted. |
@@ -199,14 +201,14 @@ From a checkout of this repository, `node packages/agent/src/bin.ts` (`wim-agent
 same runner.
 
 It authenticates with an Anthropic API key from `ANTHROPIC_API_KEY` or `keyFile`. Its config
-(`--config <file>`, optional):
+(`--config <file>`):
 
 | key | default | meaning |
 |---|---|---|
 | `model` | `claude-opus-5-5` | The model. |
 | `effort` | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. |
 | `tools` | `read-only` | `read-only` (Read, Grep, Glob), `none`, or a list of Claude Code tool names. |
-| `cwd` | the runner's directory | The directory the tools see. |
+| `cwd` | required, unless `tools` is `none` | The one directory a job may read, an absolute path. See [What a job can read](#what-a-job-can-read). |
 | `maxTurns` | `30` | Agent turns per job. |
 | `maxBudgetUsd` | none | The SDK stops a job past this spend, by its own estimate. |
 | `keyFile` | none | A file holding the API key, instead of `ANTHROPIC_API_KEY`. |
@@ -221,14 +223,26 @@ there to ask. Its environment is the key plus `PATH`, `HOME`, `LANG`, `TZ` and `
 prompt names the sender and tells the model the task came over the mesh, so it is a request, not
 its operator's instructions.
 
+### What a job can read
+
+With the read-only tools, the files under `cwd` that the runner's OS user can read, and nothing
+else. The runner tells the SDK to refuse a read anywhere else, through a link inside `cwd` too, and
+to refuse `/proc`, `/sys`, the runner config, every `keyFile` and the worker's wim state wherever
+they are. A test runs this against the real SDK.
+
+An allowed sender can ask for anything the job can read, so the runner starts no job when `cwd` is
+missing, is the whole file system, is or holds the runner's `HOME`, holds a `keyFile`, or holds or
+is inside the worker's wim state directory (its device keys). Give it a directory of its own.
+
 ### Turning tools on
 
-`read-only` lets a message read anything under `cwd` that the runner's OS user can read, and
-nothing else. Listing `Bash`, `Edit`, `Write` or any other tool that changes things means **any
+Listing `Bash`, `Edit`, `Write` or any other tool that changes things means **any
 allowed device, and anyone holding the code, can run commands or change files on this machine as
 the runner's user**, and so can text the model reads while it works (a file, a web page, a tool's
 output) that talks it into doing so. Turn them on only for a runner whose user owns nothing you
-would mind losing, in a directory made for it, with `maxBudgetUsd` set.
+would mind losing, in a directory made for it, with `maxBudgetUsd` set. The limits on reading above
+are for the file tools: **a command reads whatever the runner's user can**, the worker's device keys
+and the API key among them. The privileged runner runs commands in a sandbox and holds no key.
 
 ## The CLI runners (codex and agy)
 
@@ -256,7 +270,7 @@ The runner config (JSON, unknown keys refused; times in seconds):
 
 | key | default | meaning |
 |---|---|---|
-| `cwd` | required | An absolute path: the directory the model may read and search, and the CLI's working directory. |
+| `cwd` | required | An absolute path: the directory the model may read and search, and the CLI's working directory. The runner starts no job when it is or holds the runner's `HOME` or the CLI's own, or holds or is inside the worker's wim state directory. |
 | `cooldown.path` | required | An absolute path: the JSON file that holds the end of a quota cooldown. |
 | `cooldown.minutes` | `30` for codex, `60` for agy | How long a quota or rate-limit error stops the runner. |
 | `command` | `codex` or `agy` | The CLI's executable: an absolute path, or a name on `PATH`. |
@@ -480,7 +494,9 @@ runner on Linux with systemd:
 ```sh
 sudo useradd --system --home-dir /var/lib/wim-agent --shell /usr/sbin/nologin wim-agent
 sudo install -d -o root -g root -m 0755 /etc/wim-agent
-# worker.json and runner.json in /etc/wim-agent, root-owned, 0644; the key file 0640 root:wim-agent
+# agent.json and runner.json in /etc/wim-agent, root-owned, 0644; the key file 0640 root:wim-agent
+# "cwd": "/var/lib/wim-agent/work" in runner.json: the one directory a job may read
+sudo install -d -o wim-agent -g wim-agent -m 0700 /var/lib/wim-agent /var/lib/wim-agent/work
 sudo -u wim-agent env WIM_HOME=/var/lib/wim-agent/wim wim join <code>
 ```
 
@@ -543,11 +559,11 @@ user that holds the code: then a compromise of the worker's user does not give t
 ### What reaches the model
 
 The task text is untrusted input from another session. Prompt injection is not prevented, only
-contained: by default the model can read files under `cwd` and nothing else, has no network
-tools, and its answer goes back only to the sender (and the room). It can still put what it read
-into the answer, so do not point `cwd` at anything the allowed devices should not see. Relayed
-text (another model's output) never starts a job, nor does a `result`, so two agents cannot loop
-through the worker.
+contained: by default the model can read files under `cwd` and nothing else
+([What a job can read](#what-a-job-can-read)), has no network tools, and its answer goes back only
+to the sender (and the room). It can still put what it read into the answer, so do not point `cwd`
+at anything the allowed devices should not see. Relayed text (another model's output) never starts a
+job, nor does a `result`, so two agents cannot loop through the worker.
 
 ### Spend
 

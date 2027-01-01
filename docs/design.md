@@ -116,9 +116,14 @@ $WIM_HOME/
     ci-jwks.json         0600  the CI providers' public keys this device fetched, with when (a cache)
     sessions/<sid>/
       session.json             name, kind, resume secret (0600), cursor, rooms
+      session.copy.json        a second copy of the whole of it (0600), for when it is lost: written
+                               first, when more than a counter changed (When session.json is lost)
+      session.json.damaged     a session.json that could not be used, as it was found
       spool/                   inbound items for the agent (see below)
       spool/cursor             last item name the agent has taken
       relayed/                 relayed items, beside the spool: shown to the person, never a turn
+      pushed/                  one empty file for each spool item pushed as a channel notification, so
+                               one that stays unread is not pushed again; removed with the item
       presence                 "busy", "busy-mesh" or "idle", written by the plugin; or written by
                                `wim hook`: "busy" at a turn start (never over "busy-mesh"),
                                "busy-mesh" before a wake, and "idle <n>" (a new turn mark) at
@@ -168,9 +173,13 @@ $WIM_HOME/
                                for longer reports them as presence instead of the marks in
                                `presence`. It counts for three intervals after `at`
       live.lock                the pid of the process running the session now
+      offline.lock             held by a command that edits these files while no process runs the session
       handover                 the same pid while that process takes handed-over sends (`wim watch`)
       control/                 sends handed to that watch by one-off `wim send`s, and its answers
     roster.lock                admin signing lock (H1)
+    claude.lock                held while a mapping in claude/ is written or removed
+    open-<name>.lock           held while a command looks for the CLI session <name> and opens it
+    send-<name>.lock           held while a send beside another command of <name> gets its session
   agents/<name>/         0700  a CLI worker made by `wim agent install --cli` (its service is
                                `wim-agent-<name>` under systemd, `dev.worldinmotion.agent.<name>`
                                under launchd); written by the install; uninstall removes the
@@ -216,7 +225,12 @@ by name and the open has no session key, the rule takes back the one offline ses
 not ended, whose `origin` is the name asked for, keeping its renamed address, and the agent gets one
 notice that names that address and counts the unread messages, held items and leases that came with
 it. With two or more such sessions it takes none, and the new session's first notice names each
-with its unread count on this device and points at `rename` with `take`. A live session is never
+with its unread count on this device and points at `rename` with `take`. It does so in two more cases: a
+process still held the renamed session as this one started (a panel's old
+one, as it shut down) and let go of it before the relay answered, or the offline session of the name
+itself was taken back, which may have been another panel's. It names only sessions that mail can
+wait for: those the relay still lists, or with something unread on this device. The look runs once, at
+the first `ready`, for at most a second. A live session is never
 taken this way, and the scan runs under `meshes/<mesh>/renamed.lock`, so two panels reloading at
 once cannot each take one of a pair.
 
@@ -226,6 +240,68 @@ held, boxed, parked or left at the relay, no room and no lease; never one given 
 valid `WIM_NAME`, whatever its name is by then. It lets a housekeeping pass under way finish (for up
 to 2 seconds), takes in no more messages, writes the ones it has, looks, and only then says goodbye.
 When any of that is in doubt it goes offline as any other session does.
+
+Every way to take a session back (its session key, the two rules above, a claim) goes by the state read once the session's lock is held,
+never by the read that found it: its last holder can have sent one more message since, and a message
+number used twice makes the receiver drop the second message. A state file whose read fails opens
+nothing. One that is damaged (not JSON, or not this session's state) counts as none, so it stops no
+command that looks through the sessions.
+
+**When session.json is lost,** gone or damaged, whoever opens the session goes on from
+`session.copy.json`, by its key, its folder, a rename or a claim alike. It is the same session: its
+id, secret, directory, queue, rooms, address and leases stay its own. A damaged file is kept as
+`session.json.damaged`, and one line says what happened. Three rules hold for the two files:
+
+- **The copy is the whole state, never a choice of fields.** One function writes both, each atomically:
+  the copy first, and only when something other than `seq`, `cursor`, `spool` or `derivedUntil` changed since
+  this process wrote one (each open writes one), then session.json. So a message costs no second write.
+  A session that goes on from the copy is marked as derived for the full window, whatever the copy says.
+- **session.json is what counts while it is whole,** but for an `ended` in the copy, also when the copy is newer (a stop between the two
+  writes) or older (a run of an earlier version of wim, which writes no copy). A copy left by such a run
+  is used only when session.json is lost too, and then says what was so before that run.
+- **Only who holds `live.lock` goes on from the copy.** Commands that look may read it, but never write a
+  state from it. The opener writes both files, with the raised count, before anything is sent.
+
+Either file with a version field (`v`) above this version's was written by a newer one: the open is
+refused, as is a decision on what that session holds, and nothing is touched. When the copy is lost too, a new session takes the key, with a secret of its
+own: with the old secret the relay would hand it mail for addresses that the earlier one gave up, which it knows
+nothing of, and that would be acknowledged unread. What waits for the earlier session stays at the relay until it runs out; the
+new session's first notice names that address, if the relay still lists it.
+
+What each field of session.json is after a loss, and after a stop between the two writes:
+
+| Field | session.json lost | Stop between the copy and session.json |
+|---|---|---|
+| `v`, `sid`, `resume` | the copy's, always the same | the same in both |
+| `name`, `asked`, `origin`, `address`, `formerly` | the copy's; the relay gives `name` and `address` again at `ready` | the older ones, as after a stop before both writes; `ready` corrects `name` and `address`. A rename is written as asked for first, in `formerly` |
+| `kind`, `cwd` | the copy's; the opener's own where it gives one | set again at the next open |
+| `rooms` | the copy's | the older list. A join is written before the relay is asked and a leave after its answer, so the list has every room the relay has this session in |
+| `leases`, `leaseUntil` | the copy's | the older ones, checked with the relay at `ready` |
+| `claims` | the copy's | that claim is not in `wim status` |
+| `ended` | the copy's: a new session | ended, by the copy alone when its `resume` is the same: an end is for good |
+| `restored` (said at the next `ready`) | set by the opener | the copy is used again, and it is set again |
+| `seq` | the time in ms, or 2^32 above the copy's if that is higher | raised once more, which receivers accept |
+| `cursor` | the copy's older one; the higher of it and the relay's at `ready` | what comes again is dropped by the seen records (`seen.json` of the mesh) |
+| `spool` | the highest of the copy's, `spool/cursor`, and the items in `spool/` and `relayed/` | the same |
+
+`seq` needs only to be higher than every one used, as receivers take any higher one. The time in ms is above any
+count from 1. 2^32 is more messages than a session sends between two opens. A copy whose count is within
+2 x 2^32 of the largest safe integer is not used: that is after about a million losses.
+
+No other file in the directory depends on session.json, so a loss of that leaves them as they are. Each is written
+on its own, so a stop leaves it as before or as after:
+
+| File | After a stop between it and the next write |
+|---|---|
+| `spool/<n>`, `spool/cursor`, `relayed/`, `pushed/` | an item is written before its record in `seen.json` and its `ack`, so after a stop between those it comes again and can be there twice, but is never lost; no number is used twice; a mark without its item is removed at the next open |
+| `held/`, `dismiss/` | an item is in the spool before it leaves `held/`: the next pass finds it there and delivers it once; a mark that was not carried out is carried out then |
+| `history.jsonl` | may lack the last line of what the spool has |
+| `watches.json`, `tasks.json`, `sent-tasks.json`, `ci-parked.json`, `breaker.json` | read at the next open, and compared with the relay or the clock there |
+| `behind/` | messages that wait for a newer roster, acknowledged once they are here; looked at again at each `ready` |
+| `read/`, `presence`, `work.json`, `said.json`, `poll.json`, `hook-announced.json`, `codex-*.json` | hints: the next writer puts them right, at worst one wake or line more |
+| `files/` | a file without its item is a leftover |
+| `control/`, `handover` | a request whose answer is missing is reported as of unknown outcome |
+| `live.lock`, `offline.lock` | the next process finds its owner dead and takes it over |
 
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside
 `--as <name>`, `WIM_TAKE=1` beside `WIM_NAME` (for `wim mcp`, too), or the MCP `rename` tool's
@@ -268,8 +344,8 @@ is distronode-2@laptop, not distronode@laptop: another session on this device ho
 peers distronode-2@laptop; messages sent to distronode@laptop do not reach this session." `/wim
 status` shows the current address. A terminal command (`wim inbox`, `wim send`, `wim watch`) never takes a `name-N`
 that way when the name belongs to a session of another kind on this device (a Claude Code tab,
-say): it ends the registration at once and refuses, naming that session, since the name's
-messages go to it. `wim mcp` takes its session offline (`bye { ended: false }`, not `ended: true`) when stdin closes,
+say): it refuses, naming that session, since the name's messages go to it. The session it made
+stays offline under the name it got, as [History](#history) says for a name another terminal session has. `wim mcp` takes its session offline (`bye { ended: false }`, not `ended: true`) when stdin closes,
 on SIGINT, SIGTERM or SIGHUP, and when its parent process goes away (checked every 5 seconds). A
 closed Claude Code tab can be resumed (`claude --continue`, `claude --resume`), so its session is
 kept like any offline one:
@@ -296,12 +372,21 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   `require_signer`. A session already running keeps the plaintext keys it read; once it reads a
   sealed prekey it cannot open, it acknowledges nothing more on that connection and says once that
   it needs a restart, and the relay delivers those messages again to the restarted session. The
-  key file is replaced by one atomic rename, so the identity survives an interruption; a prekey
-  left in the clear is sealed by the signer on the next schedule. A session that read sealed
+  prekey files are all read first, so one that cannot be read changes nothing. Then the key file is
+  replaced by one atomic rename, before any prekey is sealed: it holds the key they are sealed with, so
+  none is ever sealed with a key that is not on disk. After an interruption a second encrypt with the
+  same passphrase finishes it; until then a prekey left in the clear still works, and the signer seals
+  it on the next schedule. A session that read sealed
   prekeys before a `decrypt` and a new `encrypt` (a new data key) reads the file again when a box
   does not open, and opens it then.
-  `wim signer decrypt` (signer stopped) writes the same keys back in the clear, opens the sealed
-  prekeys and clears `require_signer`.
+  `wim signer decrypt` (signer stopped) reads every prekey file and opens every sealed prekey before it
+  writes one, and writes the key file last, so a second decrypt finishes one that was interrupted. A
+  secret that does not open, of a prekey still in its time, is dropped only after a yes: the command
+  says how many, and without an answer it changes nothing. It also clears `require_signer`.
+  An encrypt, a decrypt and the last steps of a signer start run one at a time, under `agent/start.lock`,
+  and read the key file once they hold it. A second encrypt then says that the device is already
+  encrypted, a second decrypt that it is not encrypted, and one that waited 10 seconds that another
+  command is using the keys. A signer whose key file changed while it was starting does not run.
 - `wim signer start` asks for the passphrase and starts `wim signer serve` detached from the
   terminal; the child reads the passphrase on stdin and prints `ready <pid> <endpoint>` or
   `error <why>`. Detached, it keeps running after the terminal or VS Code closes, and ends at log
@@ -401,8 +486,43 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   - Anything else, the frame's own (including the signer's `refused` or `bad_request` for it):
     the same backoff, and on its third failure the frame is let go with a log line, so one bad
     frame cannot stall the cursor for good.
-  - A parked message that fails when retried stays parked for the next retry (each ready and each
-    roster change); its failure is its own and never counts against another frame.
+  - A parked message that fails when retried stays parked for the next retry (each ready, each
+    roster change, and each housekeeping pass after a local fault). A failure of its own never counts
+    against another frame. A new message is checked only once every parked one was looked at under the
+    newest roster, whatever ended the last retry. A retry takes the oldest first, and those of one sender session by their `seq`,
+    as an id may be older than its place. It judges them all under one roster: when a newer one comes
+    meanwhile, it starts again from the oldest, four times at most, and it asks the relay once for all. So a local fault ends the retry there, and a new message meets it too (not
+    acknowledged, delivered again): taken first, it would have the parked ones of its sender refused
+    for a `seq` that is not new.
+- **Mail from before a rename.** The relay answers a rename at once, while mail for the old name may still be
+  queued, on its way or waiting here to be checked. So the session keeps the addresses it had
+  (`formerly` in `session.json`, at most 16, each for as long as a message can still be fresh) and takes a
+  message, or a CI notice, that names one and was sent before the address was given up. The same holds
+  when a `ready` gives it another name. An address it asked for in a rename is one of them from before the
+  relay is asked until that refuses it (a seventeenth, if need be): with no answer, the relay may have done it. The next `ready` says
+  which name the session has. A 2.x relay then gives the old one back; mail it took for the other still arrives.
+- **A join, a leave, a rename or a question for the session's own row that is not answered in time** ends the
+  connection at once. The relay's answers do not say which request they are for, so a late one would be taken
+  for the next one's. The next connection comes at once, and after that later each time, as for a relay that cannot be reached.
+- **A file whose reads fail** (or the folder of the parked messages) is never taken as an empty one. In the spool, the list of unread items ends
+  before it, so nothing is taken past it, and it is neither deleted nor receipted; a parked one ends the
+  retry. Housekeeping looks again at each pass. After 10 minutes in which every read failed it is given
+  up, once, so it does not hold back later mail for ever. The time counts from the first failed read, on a
+  clock that setting the time does not move, and is kept in the process: a restart starts it again, and a
+  read that works ends it.
+  - The session's log (stderr of `wim mcp`, `wim watch`) then has one line that starts with "wim: gave up
+    on" and names the file. Nothing else tells the person.
+  - A signed decision waits in the same way while a held message it covers cannot be read. Given up, it is
+    carried out for the others; that message stays held, to be decided again.
+  - While a spool file cannot be read, it may be a held item that was delivered just before a stop. So nothing
+    held is released, the log says so once, and a signed approval or resume, a mark, a resume another command left
+    and the release after a cool-down all wait for it unused. An item that the spool, the relayed box or its mark
+    shows as delivered is taken out of `held/`, by its name, also when its own file cannot be read.
+  - An unread item is moved to the relayed box. `inbox` returns it from there if it can be read later; it
+    starts no turn, and its sender gets no `delivered`.
+  - A parked message stays where it is. Once a later message of the same sender is taken, it is refused if
+    it can ever be read, for its `seq`. This is the one case left in which an acknowledged message is lost
+    to a failed read.
 
 ## The MCP server (`wim mcp`)
 
@@ -465,6 +585,7 @@ block of JSON):
 | `held` | `{}` | `{ held: [{ id, from, kind, at, preview }] }` |
 | `confirm` | `{ ids }` | `{ approved: [id] }`: has Claude Code ask the person, in its own form, whether to approve these held items, and approves on a yes those that did not change meanwhile. The form has each item's text, at most 4,000 characters of it with the cut said, and items that do not fit one form together are asked about in several. Refused when the keys are in the signer, whose decision it takes then. For a task held because the session does not ask (SECURITY-MODEL section 7.2); the model cannot answer the form |
 | `leases` | `{}` | `{ leases: [{ name, holder, expires_at }] }` (`expires_at` in ms; `name` is the plain name when this device knows it, else the key) |
+| `board` | `{ columns? }` (how many a row's words get) | `{ need, rows: [{ address, device, kind, state, says, words, needs_person, folder?, branch? }], devices: [{ device, busy }], scope }`: the board in finished words, from the same function and in the same order as `wim board`, for the pane, which only draws it. It reads files and what the session already knows of its peers, and asks the relay nothing |
 | `status` | `{}` | `{ address, device, mesh, relay, signer, held, state_dir, state_dir_why }` for an open session (`relay` is `connected` or `connecting`; `signer` says whether the keys are in the signer), else `{ problem, state_dir, state_dir_why }`. `/wim status` prints it |
 | `permit` | `{ tool, input, cwd }` (`input`: the tool's input as JSON text) | the output of a `PermissionRequest` hook: `{ hookSpecificOutput: { hookEventName, decision } }` once the person decided at the device they chose, else `{}`, which decides nothing. Called by the plugin's hook in `hooks.json`, not by the mod, so it carries no token; it answers only about the call it is given |
 | `permit-done` | `{ tool, input }` | `{ ok: true }`: that call was decided here, so the open request for it is closed at the other device; of several same calls, none is before all of them were decided |
@@ -534,7 +655,7 @@ that turns them into what is shown, so every view says the same.
 - **No guess.** An agent with a turn-end hook only (Antigravity), or one whose turn-start entry is not
   installed, is `unknown` after a turn end too: nothing would say that the next turn began.
 - **Asking for the line** is one setting of the person's, `board.json` in the state directory
-  (`{ v: 1, lines, language? }`, `wim board on` and `off`, refused in an agent's shell). `wim mcp` reads it
+  (`{ v: 1, lines, language?, slots? }`, locked writes; `wim board on` and `off`, refused in an agent's shell). `wim mcp` reads it
   once, as it starts, and offers `board` only then. A file it cannot read counts as off. The
   reminder after 5 minutes of a turn is a fixed text the plugin adds to a tool's result (`tool.call`
   `context`): it reaches the model inside that turn or not at all, and can start none.
@@ -543,6 +664,27 @@ that turns them into what is shown, so every view says the same.
   the version. `classic.Stop` says what is still due after a turn, and `classic.StopFailure` that a
   limit ended it; both are in 2.1.321. `tool.run`, which says that an approved call begins, is not:
   so a prompt about a helper agent's call shows as open until that call ends.
+
+**Other devices.** Sharing is a decision for one mesh, since the question names that mesh's devices: it is in
+`board-share.json` in the mesh's directory (`{ v: 1, share }`; `wim board share on|off`, the person's, asked first).
+`board.json` holds `slots` by device id. A session reads its mesh's file before each card
+(`SessionOptions.sharesWork`), then `mesh.json` again: where the sharing file cannot be read or understood, no card goes out at all
+(the one without sharing is for every device, with folder and branch), the next pass tries again, and the person is
+told once. With sharing on and `share_cards` not `false`, `cardWork` puts the line in the card's `title` and the state in `work` (SPEC section 17),
+and the card gets boxes for this device and those whose policy is `deliver` alone. `deliver-relayed` is not among
+them: such a device passes on text from bots and CI, and the requirement names `deliver`.
+A card is compared without its last sign of life and activity; those alone send it again every 5 minutes of a
+turn. The reader (`theirWork`) goes by the relay's presence first, also for `idle` after a card that still says
+`unknown` with no reason, when the session reported that itself since (`presence`), and `MeshSession` drops what an older
+card said when a newer one, verified, cannot be opened. An awaited session's address is not put in the
+card. A line's `earlier` is known to a reader only while a turn runs, since the card has no field for
+when the latest turn began.
+
+`wim board` opens a session for that only when the mesh has another device, waits at most 5 seconds for the
+relay, and ends the session for good afterwards. With `--watch` it reads the mesh's devices again once a minute, asks
+the relay again if that failed, and
+leaves the other devices' rows out while the connection is down, since they are of the past. An agent that
+runs it, or `wim events`, sees the cards of trusted devices only, as with the `peers` tool.
 
 ## What peers see of a session
 
@@ -690,8 +832,13 @@ The release, the person's decisions and every received message run one at a time
 inbound queue, so none interleaves with another; the housekeeping pass only puts them there and
 never waits on a slow frame. An item the person or a release delivered is recorded as seen, so a
 copy the relay brings again (its frame was not acknowledged) is dropped. Stopping a session waits
-for the pass under way and the last `breaker.json` write. An offline `wim held resume` takes the
-session's liveness lock while it edits its files.
+for the pass under way and the last `breaker.json` write. A decision given while no process
+runs the session (`wim held approve`, `refuse`, `resume`, the clean-up of `wim held list`) takes the session's liveness lock
+while it edits its files, inside `offline.lock`, under which such commands take turns. Of two
+terminals that approve one message at once, the second waits for the first and then says that it is
+not held. A session that opens meanwhile waits too. While a process runs the session, the command leaves the
+decision for it as a mark, as long as the message is still held. An approval stops, and the message
+stays held, while a file in the spool cannot be read: it may be that message, delivered already.
 
 `wim held list` shows each running pause first (`paused  <peer>'s device -> <session>  breaker:
 <rule with its numbers>; until <time>...`), then the held items, a breaker hold with its rule.
@@ -751,9 +898,28 @@ receipt yet". Exit codes: 0 when every recipient was routed or queued and no rec
 accepted (`unknown`, say) or a receipt says `refused` or `expired`; 3 when a running `wim watch`
 took the send but did not report back. While it waits it holds the
 CLI session's name like any running command: only a session whose `handover` file names the
-process holding `live.lock` counts as a `wim watch`, so a second `wim send` meanwhile sends on a
-throwaway session of its own instead of handing over, and `wim watch` and `wim inbox` say the name
-is busy (try again, or `--as` another name). `wim history` and the
+process holding `live.lock` counts as a `wim watch`, so a second `wim send` or `wim
+wait-idle` meanwhile runs in a session of its own, `name-N`, instead of handing over. A peer may
+answer that one at any time, so it is never ended: it stays offline under its key `send:<name>:1`, and
+the next such command uses it again without reading what waits there. That key never expires, and it is
+given under a lock of its own (`send-<name>.lock`): a send that cannot have it in 5 seconds fails and sends nothing. Several at once take
+`send:<name>:2` and so on, so none waits for another, and no more sessions stay than ever ran at
+once. The command says on stderr which address it had and how many messages wait there; `wim inbox
+--as name-N` reads them, and `wim inbox` under the name itself does not: it says on stderr how many wait there, from this
+device's files alone (what the relay still keeps for that offline session is not counted). `wim peers` only looks, and
+ends its session when done. Meanwhile `wim watch` and `wim inbox` say the name
+is busy (try again, or `--as` another name). A command looks for a live holder of its name and opens
+the session in one step, under `meshes/<mesh>/open-<name>.lock`, so two that start together never make two
+sessions of one name. It waits at most 5 seconds in all, for that lock and for a check of
+`wim codex panel-wake`. A client before 3.0 takes no such lock, so `wim inbox`, `wim watch` and the
+waker also compare the name the relay gave. A terminal command's session belongs to the name it is
+given: `asked` is that name then, so no later open takes it for another one. What waits for it is for
+the address it had, where the person was told to look. So one they asked `name` for that got `name-N` stays
+offline under that name, since a peer may have written to it: the relay drops it after a day with
+nothing queued. It is never taken for the name asked for, and the next try only asks with it whether
+the name is still taken (`wim send` goes on in it, beside a terminal session), so there is one at most. While another command reads that one, the answer is
+"busy", and nothing connects. The command says that the name is busy, or that
+the files of the session that has it are not in this state directory. `wim history` and the
 `history` tool show, for each recipient of a sent item, its furthest known state: the newest
 receipt, else the relay's status when it was sent (recorded with the item as `sent`, a list of `{
 to, status }`; items written by a client that predates `sent` have none and list their receipts alone).
@@ -880,8 +1046,10 @@ receipt from it arrives.
   and answers `{ isDelivered }` with the relay's status. Other sends pass to the engine.
 - **ListAgents.** A `tool.call` hook on `ListAgents` appends the mesh's peers to the result, marked
   `kind: worldinmotion`.
-- **Pane.** `/wim` opens a pane: peers (status, rooms), the last messages, the held queue with
-  approve and refuse, and current leases.
+- **Pane.** `/wim` opens a pane: the board (the `board` op), the held queue with approve and refuse
+  right after the sessions that need the person, the last messages, and folded: offline sessions, relayed and
+  quiet items, leases, other peers. While it is open, a timer asks for the board every 3 seconds and gives an answer up after 2. A
+  failed, late or old answer is never left standing: the pane says that the board cannot be read.
 - **Remote approvals.** `hooks.json` has a `PermissionRequest` hook of type `mcp_tool` that calls
   `_internal` `permit`. Claude Code runs it beside its own dialog and takes the first answer; when
   the person answers here it aborts the hook on a plain no or Escape, and on neither a yes nor a no with

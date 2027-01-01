@@ -7,6 +7,7 @@
 // importing this module never loads the Claude Agent SDK.
 
 export { DEFAULT_PASS_ENV, loadConfig, PROFILE_NAME, type WorkerConfig } from "./config.ts";
+export { STATE_DIR_ENV, workdirProblem } from "./workdir.ts";
 export { codeMatches, parseProfile, stripCode, type ProfileParse } from "./gate.ts";
 export { DailyLedger, RateLimit, utcDay } from "./limits.ts";
 export {
@@ -46,6 +47,6 @@ export {
   type WorkerOptions,
 } from "./worker.ts";
 export { builtInRunner, METADATA_ADDRESSES, MIN_NODE, nodeSupported, PLACEHOLDER, placeholders, privilegedRunner, runDoctor, SUDOERS_PATH, type Check, type DoctorDeps, type DoctorInput, type FileStat, type PrivilegedView } from "./doctor.ts";
-export { allowProblem, initNotes, LIMITS, PRIVILEGED_PEER_TIMEOUT, privilegedTemplate, workerTemplate, type AuthMode, type InitMode, type InitOptions } from "./init.ts";
+export { allowProblem, initNotes, LIMITS, PRIVILEGED_PEER_TIMEOUT, privilegedTemplate, runnerTemplate, workerTemplate, type AuthMode, type InitMode, type InitOptions } from "./init.ts";
 export { exitFor, parseRequest, runOnce, type OnceIO } from "./once.ts";
 export { lookupUser, probe, PROBE_SCRIPT, serviceNoNewPrivs, type NoNewPrivs, type ExecFile, type ProbeAnswer, type ProbeOp, type Spawn, type UserId } from "./probe.ts";

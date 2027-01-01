@@ -16,7 +16,7 @@
 
 import { LIMITS, PAUSE_MAX_MS, type PauseInfo } from "@worldinmotion/protocol";
 import type { Pause } from "./breaker.ts";
-import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
+import { readJson, readUndamaged, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 import { listSessions, SessionFiles } from "./session.ts";
 
@@ -62,9 +62,9 @@ export async function readPauses(path: string, now: number): Promise<PauseRow[]>
   return (await readBreakerFile(path)).pauses.filter((r) => r.until > now);
 }
 
-/** All of `breaker.json`, what is well formed in it: ended pauses too. A damaged or missing file reads as empty. */
+/** All of `breaker.json`, what is well formed in it: ended pauses too. A damaged or missing file reads as empty; a read that failed rejects, since its pauses may stand. */
 export async function readBreakerFile(path: string): Promise<BreakerFile> {
-  const raw = (await readJson(path).catch(() => undefined)) as Partial<Record<keyof BreakerFile, unknown>> | undefined;
+  const raw = (await readUndamaged(path)) as Partial<Record<keyof BreakerFile, unknown>> | undefined;
   const pauses = Array.isArray(raw?.pauses) ? raw.pauses.filter(isPauseRow) : [];
   const released = Object.fromEntries(
     Object.entries(typeof raw?.released === "object" && raw.released !== null ? raw.released : {}).filter(([, at]) => Number.isSafeInteger(at)),

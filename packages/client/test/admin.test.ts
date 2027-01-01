@@ -23,7 +23,7 @@ import {
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMesh, decideJoin, Invites, issueInvite, joinMesh, promoteDevice, publishRoster, recoverMesh, revokeDevice } from "../src/admin.ts";
+import { createMesh, decideJoin, Invites, issueInvite, joinMesh, promoteDevice, publishRoster, recoverMesh, RecoveryUnclear, revokeDevice, rotateRecovery } from "../src/admin.ts";
 import { MeshSession } from "../src/client.ts";
 import { DROPPED_MAX, PENDING_MAX, PendingJoins, type PendingRow } from "../src/joins.ts";
 import { MeshFiles, setDevicePolicy } from "../src/mesh.ts";
@@ -81,6 +81,9 @@ describe("invites and joining", () => {
     const joiner = await newDevice("newbox");
     const inv = await issueInvite(admin, { ttlMs: 60_000, auto: false, now: Date.now });
     expect(inv.code.startsWith("wim1_")).toBe(true);
+    // The relay starts the joiner's chain at this roster, whatever another admin publishes meanwhile.
+    const created = relay.sentByClients.map((t) => JSON.parse(t) as { t: string; pin?: unknown }).find((f) => f.t === "invite.create");
+    expect(created!.pin).toEqual(parseInvite(inv.code).pin);
     let shownToJoiner = "";
     let shownToAdmin = "";
     admin.once("join", (body) => {
@@ -1232,11 +1235,11 @@ describe("recovery", () => {
     const files = new MeshFiles(devices[0]!.home.meshDir(mesh), FS);
     const chain: Roster[] = [];
     for (const seq of await rosterSeqs(files)) chain.push((await files.loadRoster(seq))!);
-    return { mesh, chain, code: recoveryCode!, relay };
+    return { mesh, chain, code: recoveryCode!, relay, devices };
   }
 
   /** The relay accepts the recovery identity here, to exercise the client side end to end. */
-  function recoveryRelay(chain: Roster[], opts: { refuse?: string; publish?: "close" | "confirm" | "error" | "drop" | "silent" } = {}) {
+  function recoveryRelay(chain: Roster[], opts: { refuse?: string; publish?: "close" | "confirm" | "error" | "drop" | "silent"; after?: (published: Roster) => object } = {}) {
     let published: Roster | undefined;
     const dialer: Dialer = async () =>
       scripted((sent, push, close) => {
@@ -1244,7 +1247,8 @@ describe("recovery", () => {
         if (f.t === "auth" && f.purpose === "recover" && opts.refuse !== undefined) {
           push({ t: "error", code: "unauthorized", message: opts.refuse, ref: "auth" });
           close(4003);
-        } else if (f.t === "auth") push({ t: "recover.ready", roster: chain.at(-1) });
+        } else if (f.t === "auth" && f.purpose !== "recover" && opts.after !== undefined) push(opts.after(published!));
+        else if (f.t === "auth") push({ t: "recover.ready", roster: chain.at(-1) });
         if (f.t === "roster.get") push({ t: "roster", chain: chain.slice(f.from! - 1, f.from! + 1), more: f.from! + 1 < chain.length });
         if (f.t === "roster.publish") {
           published = f.roster;
@@ -1286,9 +1290,105 @@ describe("recovery", () => {
     await expect(recoverMesh({ ...base, revoke: ["ghost"], dialer: recoveryRelay(chain).dialer, confirm: async () => true })).rejects.toThrow(/no device named ghost/);
     await expect(recoverMesh({ ...base, dialer: recoveryRelay(chain, { refuse: "not_recovery" }).dialer, confirm: async () => true })).rejects.toThrow(/refused the recovery connection: not_recovery/);
     await expect(recoverMesh({ ...base, dialer: recoveryRelay(chain, { publish: "error" }).dialer, confirm: async () => true })).rejects.toThrow(/refused the recovery roster/);
-    await expect(recoverMesh({ ...base, dialer: recoveryRelay(chain, { publish: "drop" }).dialer, confirm: async () => true })).rejects.toThrow(/closed the recovery connection \(1006\)/);
+    await expect(recoverMesh({ ...base, dialer: recoveryRelay(chain, { publish: "drop" }).dialer, answerMs: 50, confirm: async () => true })).rejects.toThrow(/closed the recovery connection \(1006\)/);
     await expect(recoverMesh({ ...base, answerMs: 50, dialer: recoveryRelay(chain, { publish: "silent" }).dialer, confirm: async () => true })).rejects.toThrow(/did not confirm/);
     await expect(recoverMesh({ ...base, revoke: ["recovery"], dialer: recoveryRelay(chain, { publish: "confirm" }).dialer, confirm: async () => true })).resolves.toBeDefined();
+  });
+
+  /** The relay stores the recovery roster, but its answer is lost and the connection drops; `later` says whether it can be dialled again. */
+  function answerLost(relay: RelayHarness, later: "up" | "down" = "up"): Dialer {
+    let dials = 0;
+    relay.toClient = (text) => (dials === 1 && relay.sentByClients.at(-1)!.startsWith('{"t":"roster.publish"') ? undefined : text);
+    return async (url, o) => {
+      if (++dials > 1 && later === "down") throw new Error("connect ECONNREFUSED");
+      const lost = dials === 1;
+      const sock = await relay.dialer(url, o);
+      return { ...sock, onClose: (cb) => sock.onClose((c, r) => cb(lost ? 1006 : c, r)) };
+    };
+  }
+
+  it("asks the relay as this device when the connection is lost before the answer, and finishes when it stored the roster", async () => {
+    const { code, relay, mesh, chain } = await meshWithCode();
+    const fresh = await newDevice("phoenix");
+    const done = await recoverMesh({ home: fresh.home, device: fresh.device, code, relay: RELAY, revoke: ["lost"], dialer: answerLost(relay), now: Date.now, confirm: async () => true });
+    expect(done.roster.seq).toBe(chain.at(-1)!.seq + 1);
+    const s = await openSession(fresh, mesh, relay, { name: "back" });
+    open.push(s);
+    expect(s.roster.devices.find((d) => d.id === fresh.device.id)!.role).toBe("admin");
+    expect(s.roster.devices.map((d) => d.id)).toContain(deviceIdFromSignPub(parseRecoveryCode(done.recoveryCode).signPub));
+  });
+
+  it("gives the new code when it cannot learn whether the relay stored the roster, and that code finishes the recovery", async () => {
+    const { code, relay, mesh } = await meshWithCode();
+    const fresh = await newDevice("phoenix");
+    const base = { home: fresh.home, device: fresh.device, relay: RELAY, revoke: [] as string[], now: Date.now, confirm: async () => true };
+    const unclear = (await recoverMesh({ ...base, code, dialer: answerLost(relay, "down") }).catch((e: unknown) => e)) as RecoveryUnclear;
+    expect(unclear).toBeInstanceOf(RecoveryUnclear);
+    expect(unclear.message).toBe("the relay closed the recovery connection (1006)");
+    expect(await fresh.home.meshIds()).toEqual([]);
+    relay.toClient = undefined;
+    // The old code is spent; the new one works, on the device the mesh lists already.
+    await expect(recoverMesh({ ...base, code, dialer: relay.dialer })).rejects.toThrow(/refused the recovery connection/);
+    const done = await recoverMesh({ ...base, code: unclear.recoveryCode, dialer: relay.dialer });
+    expect(done.roster.devices.filter((d) => d.id === fresh.device.id)).toHaveLength(1);
+    expect(await fresh.home.meshIds()).toEqual([mesh]);
+  });
+
+  it("refuses a code the newest roster has replaced, whatever the relay says", async () => {
+    const { chain, code, mesh, relay, devices } = await meshWithCode();
+    const { roster } = await rotateRecovery(await session(devices[0]!, mesh, relay, { name: "a" }), Date.now);
+    const fresh = await newDevice("phoenix");
+    await expect(recoverMesh({ home: fresh.home, device: fresh.device, code, relay: RELAY, revoke: [], dialer: recoveryRelay([...chain, roster]).dialer, now: Date.now, confirm: async () => true })).rejects.toMatchObject({ code: "recovery_not_admin" });
+  });
+
+  it("takes the recovery as done only when the relay accepts this device with that roster or a newer one", async () => {
+    const { chain, code } = await meshWithCode();
+    const go = async (after: (published: Roster) => object) => {
+      const { home, device } = await newDevice("phoenix");
+      return recoverMesh({ home, device, code, relay: RELAY, tls: "V".repeat(43), revoke: [], dialer: recoveryRelay(chain, { publish: "drop", after }).dialer, now: Date.now, answerMs: 1000, confirm: async () => true });
+    };
+    const ready = (roster: Roster) => ({ t: "ready", sid: ulid(), name: "recover", cursor: 0, roster, more: false, peers: [] });
+    await expect(go(() => ({ t: "error", code: "unauthorized", message: "no", ref: "auth" }))).rejects.toBeInstanceOf(RecoveryUnclear);
+    await expect(go(() => ready(chain.at(-1)!))).rejects.toBeInstanceOf(RecoveryUnclear);
+    await expect(go((r) => ready(r))).resolves.toMatchObject({ roster: { seq: chain.length + 1 } });
+    await expect(go((r) => ready({ ...r, seq: r.seq + 1 }))).resolves.toMatchObject({ roster: { seq: chain.length + 1 } });
+  });
+
+  it("makes a member that recovers an admin", async () => {
+    const { code, relay, devices } = await meshWithCode();
+    const { home } = await newDevice("elsewhere");
+    const done = await recoverMesh({ home, device: devices[1]!.device, code, relay: RELAY, revoke: [], dialer: relay.dialer, now: Date.now, confirm: async () => true });
+    expect(done.roster.devices.filter((d) => d.id === devices[1]!.device.id)).toMatchObject([{ name: "member", role: "admin" }]);
+  });
+
+  it("keeps the new code when the mesh cannot be saved here", async () => {
+    const { mesh, code, relay } = await meshWithCode();
+    const { device, home } = await newDevice("phoenix");
+    const blocked = await recoverMesh({
+      home, device, code, relay: RELAY, revoke: [], dialer: relay.dialer, now: Date.now,
+      confirm: async () => {
+        // The mesh's directory cannot be made once a file has its name.
+        await fs.mkdir(join(home.meshDir(mesh), ".."), { recursive: true });
+        await fs.writeFile(home.meshDir(mesh), "");
+        return true;
+      },
+    }).catch((e: unknown) => e as RecoveryUnclear);
+    expect(blocked).toBeInstanceOf(RecoveryUnclear);
+    expect(blocked).toMatchObject({ code: "unsaved", message: expect.stringMatching(/^the relay has the recovery roster, but this device could not save the mesh: /), recoveryCode: expect.stringMatching(/^wimrec1_/) });
+  });
+
+  it("stops at a relay whose chain goes on without ever adding to it", async () => {
+    const { chain, code } = await meshWithCode();
+    const fresh = await newDevice("phoenix");
+    let asked = 0;
+    const dialer: Dialer = async () =>
+      scripted((sent, push) => {
+        const f = JSON.parse(sent) as { t: string };
+        if (f.t === "auth") push({ t: "recover.ready", roster: { ...chain.at(-1)!, seq: 1_000_000 } });
+        if (f.t === "roster.get" && ++asked < 50) push({ t: "roster", chain: [chain[0]], more: true });
+      });
+    await expect(recoverMesh({ home: fresh.home, device: fresh.device, code, relay: RELAY, revoke: [], dialer, now: Date.now, answerMs: 1000, confirm: async () => true })).rejects.toThrow(/its roster chain goes on, but serves no more of it/);
+    expect(asked).toBe(2);
   });
 
   it("recovers through relay-core's recovery connection", async () => {

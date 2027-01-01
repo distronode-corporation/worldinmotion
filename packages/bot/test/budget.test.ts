@@ -58,19 +58,46 @@ describe("Budget", () => {
     const { budget } = await open({ dailyTokens: 100 });
     expect(budget.canSpend({ inputTokens: 50, outputTokens: 50 })).toBe(true);
     expect(budget.canSpend({ inputTokens: 51, outputTokens: 50 })).toBe(false);
-    const r = budget.reserve({ inputTokens: 30, outputTokens: 30 });
+    const r = await budget.reserve({ inputTokens: 30, outputTokens: 30 });
     expect(r).not.toBeNull();
-    expect(budget.reserve({ inputTokens: 30, outputTokens: 30 })).toBeNull();
+    expect(await budget.reserve({ inputTokens: 30, outputTokens: 30 })).toBeNull();
     await budget.settle(r!, { inputTokens: 20, outputTokens: 10 });
     expect(budget.today().inputTokens + budget.today().outputTokens).toBe(30);
     expect(budget.canSpend({ inputTokens: 35, outputTokens: 35 })).toBe(true);
+  });
+
+  it("counts a call that a crash cut short as spent after a restart, on the day it was made", async () => {
+    const { budget, options, c } = await open({ dailyUsd: 0.01 });
+    const usage = { inputTokens: 1000, outputTokens: 1000 };
+    const held = (await budget.reserve(usage))!;
+    // The bot dies here: another reads the ledger as it is.
+    const restarted = await Budget.open(options);
+    expect(restarted.today()).toMatchObject(usage);
+    expect(await restarted.reserve(usage)).toBeNull();
+    // Without a crash only what was used counts.
+    await budget.settle(held, { inputTokens: 1, outputTokens: 1 });
+    expect((await Budget.open(options)).today()).toMatchObject({ inputTokens: 1, outputTokens: 1 });
+    // One made before midnight is that day's.
+    await budget.reserve(usage);
+    c.advance(86_400_000);
+    await budget.markNotified("a@x");
+    const next = await Budget.open(options);
+    expect(next.today()).toMatchObject({ inputTokens: 0, outputTokens: 0 });
+  });
+
+  it("holds nothing for a call whose reservation could not be written", async () => {
+    const { budget, options, dir } = await open({ dailyTokens: 100 });
+    await writeFile(join(dir, "state"), "in the way");
+    await expect(budget.reserve({ inputTokens: 50, outputTokens: 50 })).rejects.toThrow();
+    expect(budget.canSpend({ inputTokens: 50, outputTokens: 50 })).toBe(true);
+    expect(options.path).toContain("state");
   });
 
   it("enforces the daily USD cap from the price table, counting calls in flight", async () => {
     const { budget } = await open({ dailyUsd: 0.01 });
     // 1000 in at $1/M + 1000 out at $5/M = $0.006
     expect(budget.cost({ inputTokens: 1000, outputTokens: 1000 })).toBeCloseTo(0.006);
-    const r = budget.reserve({ inputTokens: 1000, outputTokens: 1000 });
+    const r = await budget.reserve({ inputTokens: 1000, outputTokens: 1000 });
     expect(r).not.toBeNull();
     expect(budget.canSpend({ inputTokens: 1000, outputTokens: 1000 })).toBe(false);
     await budget.settle(r!, { inputTokens: 1000, outputTokens: 0 });

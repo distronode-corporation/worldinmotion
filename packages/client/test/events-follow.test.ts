@@ -88,6 +88,22 @@ describe("the history follower", () => {
     expect(e.texts()).toEqual(["seen", "last before rotation", "after rotation ".repeat(30), "second after"]);
   });
 
+  it("reads all of a history that rotated twice while nobody looked, however long", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const files = await otherSession(devices[0]!, mesh, relay);
+    const e = await start(devices[0]!, mesh, relay);
+    const rows = Array.from({ length: 160 }, (_, i) => `${i} ${"z".repeat(16_000)}`);
+    const text = (from: number, to: number): string => rows.slice(from, to).map((t) => entry(t)).join("");
+    appendFileSync(files.historyPath, text(0, 80));
+    renameSync(files.historyPath, join(files.dir, `history-${ulid(Date.now() - 1)}.jsonl`));
+    writeFileSync(files.historyPath, text(80, 160));
+    renameSync(files.historyPath, join(files.dir, `history-${ulid()}.jsonl`));
+    writeFileSync(files.historyPath, entry("next"));
+    await until(() => e.texts().includes("next"), 5000, "the successor");
+    expect(e.texts().map((t) => t.split(" ")[0])).toEqual([...rows.keys()].map(String).concat("next"));
+  });
+
   it("skips a damaged line and keeps the rest of the pass", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);
@@ -196,11 +212,16 @@ describe("the history follower, edges", () => {
     const broken = await otherSession(devices[0]!, mesh, relay);
     const files = await otherSession(devices[0]!, mesh, relay);
     const e = await start(devices[0]!, mesh, relay);
-    // Its address comes from its state file, which now fails to parse, on any platform.
-    writeFileSync(broken.statePath, "{ not json");
+    // Its address comes from its state file, whose read now fails, on any platform.
+    await fs.rm(broken.statePath);
+    await fs.mkdir(broken.statePath);
     appendFileSync(broken.historyPath, entry("not shown"));
     await followsOn(e, files);
     expect(e.texts()).not.toContain("not shown");
+    // A damaged one has no address to read, now or later: its messages are shown without.
+    await fs.rmdir(broken.statePath);
+    writeFileSync(broken.statePath, "{ not json");
+    await until(() => e.texts().includes("not shown"), 3000, "the message of the session with no address");
   }, 30_000);
 
   it("noFollow is 0 where the platform has no O_NOFOLLOW", () => {

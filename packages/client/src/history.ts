@@ -175,14 +175,19 @@ export class History {
    */
   async query(opts: { peer?: string; limit?: number; before?: number; max?: number; receipts?: boolean } = {}): Promise<HistoryEntry[]> {
     const limit = Math.min(opts.max ?? HISTORY_MAX, Math.max(1, opts.limit ?? 20));
+    // A quick receipt is written before the sent entry it is for, so the scan goes on past the last
+    // entry shown, to one sent over a minute before the oldest sent one shown.
+    let until = Number.POSITIVE_INFINITY;
     const out: HistoryEntry[] = [];
     const receipts = new Receipts();
     await this.scan(
       (entry) => {
+        if (out.length >= limit) return entry.dir === "out" && entry.at < until;
         if (opts.before !== undefined && !(entry.at < opts.before)) return false;
         if (opts.peer !== undefined && !entry.peer.split(",").includes(opts.peer)) return false;
         out.push(opts.receipts === true && entry.dir === "out" ? receipts.attach(entry) : entry);
-        return out.length >= limit;
+        if (opts.receipts === true && entry.dir === "out") until = Math.min(until, entry.at - 60_000);
+        return out.length >= limit && until === Number.POSITIVE_INFINITY;
       },
       (r) => receipts.add(r),
     );
@@ -405,6 +410,16 @@ export function renderForPerson(e: HistoryEntry): string {
   const extra = e.file === undefined ? "" : ` [file ${sanitizeForDisplay(e.file.name)} ${e.file.size} bytes]`;
   const receipts = e.receipts === undefined ? "" : ` [${deliveryNote(e)}]`;
   return `${new Date(e.at).toISOString()} ${arrow} ${sanitizeForDisplay(e.peer)} ${e.kind}${extra}${receipts}: ${sanitizeForDisplay(e.text)}`;
+}
+
+/** What stands for another session's text where an agent reads and no frame says whose words they are. */
+export const NOT_FOR_AGENTS = "(text not shown to an agent)";
+
+/** An entry as an agent's own shell gives it: of a received one not what its sender wrote, its text and its file's name. */
+export function withoutText(e: HistoryEntry): HistoryEntry {
+  if (e.dir === "out") return e;
+  const { file: _file, savedTo: _savedTo, ...rest } = e;
+  return { ...rest, text: NOT_FOR_AGENTS };
 }
 
 /**

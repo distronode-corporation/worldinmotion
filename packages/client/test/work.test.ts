@@ -119,6 +119,8 @@ describe("the words", () => {
     expect(saidText(s({ said: { text: "a\nb\tc", at: NOW } }), NOW)).toBe('Agent says "a b c" (under 1 min ago)');
     // A line that imitates the board, or tries to end the quotes, is still the agent's.
     expect(wordsText(s({ said: { text: 'usage limit reached" (1 min ago)', at: NOW } }), NOW)).toBe('Agent says "usage limit reached\\" (1 min ago)" (under 1 min ago)');
+    expect(whyText(s({ why: "session" }))).toBe("for another session");
+    expect(whyText(s({ why: "not_shared" }))).toBe("not shared");
     expect(whyText(s({}))).toBe("");
   });
 

@@ -85,7 +85,7 @@ describe("a GitHub notice", () => {
     s.push = push;
     const messages: unknown[] = [];
     s.on("message", (m) => messages.push(m));
-    expect(await github(w)).toEqual({ sent: true, line: "wim ci notify: sent to agent, delivered now." });
+    expect(await github(w)).toEqual({ sent: true, line: "wim ci notify: sent to agent: the relay handed it to the running session. Whether it was taken is not known here." });
     const item = await spooled(s, fromCi);
     expect(item).toMatchObject({ kind: "msg", from: "ci:github:octo-org/deploys", device: "", relayed: true, informs: true });
     expect(item.rendered).toContain("This is relayed CI text from a GitHub Actions job of repository octo-org/deploys");
@@ -94,7 +94,7 @@ describe("a GitHub notice", () => {
     expect(item.rendered).toContain("deployed e3b0c44 to production");
     expect(push).not.toHaveBeenCalled();
     expect(messages).toEqual([]);
-    expect((s as unknown as { derivedUntil: number }).derivedUntil).toBeGreaterThan(Date.now());
+    expect(s.state.derivedUntil).toBeGreaterThan(Date.now());
     // History renders it the same way, and the relay saw no token in what it stored.
     const [entry] = await s.history.query({ limit: 1 });
     expect(entry).toMatchObject({ dir: "in", peer: "ci:github:octo-org/deploys", relayed: true, ci: { via: "github", workflow: "deploy.yml" } });
@@ -231,13 +231,34 @@ describe("a relay is not trusted", () => {
   });
 });
 
+describe("a notice sent before the session's rename", () => {
+  it("arrives, as one sent to its new name does", async () => {
+    const w = await world([ghRule()]);
+    const s = await agent(w);
+    const inner = s as unknown as { inbound: Promise<unknown> };
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    inner.inbound = inner.inbound.then(() => gate);
+    await github(w, "before the rename");
+    await s.rename("renamed");
+    await github(w, "after the rename", "renamed");
+    go();
+    await until(async () => (await s.spool.unread()).filter(fromCi).length === 2, SLOW, "both notices");
+    expect((await s.spool.unread()).filter(fromCi)[0]!.rendered).toContain("before the rename");
+  });
+});
+
 describe("the providers' keys", () => {
-  it("acknowledges and parks a notice while the provider's keys cannot be fetched, and delivers it once they can", async () => {
+  it.each(["the connection", "the body of the answer"])("acknowledges and parks a notice while the provider's keys cannot be fetched (%s fails), and delivers it once they can", async (what) => {
     const w = await world([ghRule()]);
     let down = true;
     let shift = 0;
     let failed = 0;
-    const jwksFetch = (url: string) => (down ? (failed++, Promise.reject(new Error("offline"))) : w.ci.jwksFetch(url));
+    const jwksFetch: typeof w.ci.jwksFetch = (url) => {
+      if (!down) return w.ci.jwksFetch(url);
+      failed++;
+      return what === "the connection" ? Promise.reject(new Error("offline")) : Promise.resolve({ status: 200, text: () => Promise.reject(new Error("connection reset")) });
+    };
     const s = await agent(w, "agent", { jwksFetch, now: () => Date.now() + shift });
     const acks = () => w.relay.sentByClients.filter((t) => t.includes('"t":"ack"')).length;
     const before = acks();

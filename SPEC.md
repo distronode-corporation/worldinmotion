@@ -18,6 +18,11 @@ the smallest trust among their invites.
 No frame, kind or field changes, so every existing client and relay stays compatible. This is a `wim/1`
 change.
 
+Version note, unreleased: section 8 lets a session keep the name it has while mail addressed to that
+name waits for it: with another name it would have refused that mail. `ready.name` could always differ
+from the name asked for, so every existing client is compatible. It also lists the close code 1011,
+after which a client reconnects as after any other it does not know. This is a `wim/1` change.
+
 Version note, unreleased: section 4 says which fork evidence a relay takes: two rosters that each
 follow one it holds, so none at seq 1. A relay's records cover those forks and `auth` pins that do not
 match, not every fork a client can see, and each client checks the chain itself. A relay may also limit
@@ -117,6 +122,16 @@ client up to 2.3 that meets a card with `client` still learns the card's prekey 
 session without labels, and everything else works. No frame changes and the relay cannot read the
 field, so every existing client and relay is compatible and this is a `wim/1` change.
 
+Version note, unreleased: section 17 adds the optional card field `work`, by which a session whose
+person turned sharing on says what it does, and lets a card carry boxes for only some devices of the
+mesh. Only a session on a device with sharing on sends the field, so the rule for new card fields
+needs no release between reading and sending. A client up to 2.3 that has a box refuses that card
+(`plaintext_malformed`): it lists the session without labels. One without a box cannot open it and
+does the same; a client before this rule may go on showing the labels of the session's last card it
+could open. Both still take the card's prekey, and everything else works. No frame changes, and a
+relay never looked at which devices a card has boxes for, so every existing client and relay is
+compatible and this is a `wim/1` change.
+
 Version note, unreleased: section 17 adds the optional card field `poll`, by which a session that
 connects for a moment at a regular interval says so, and how a client then lists it as on standby
 between its checks. Only such a session sends the field. A client that predates it drops that card
@@ -129,12 +144,23 @@ table in section 9) is per mesh on the receiving device, counted across all of i
 reference client held 64 per session. Receiver state only, so every existing client and relay is
 compatible and this is a `wim/1` change.
 
+Version note, unreleased: section 6 (step 5) lets a session take a message sent to an address it had
+when the message was sent. Before, mail that was on its way or queued during a `rename` was refused for
+the old address and acknowledged, and so lost. The relay queues by session, so no other session gets
+that mail, and mail sent to the name later goes to whoever has it then. Receiver state only, so every
+existing client and relay is compatible and this is a `wim/1` change.
+
 Version note, unreleased: section 6 keys a receiver's dedupe and seq stores by the receiving
 session's `sid` instead of its address, whose name the relay assigns: a relay that named a session
 anew, or a rename, made an empty store, and a message still fresh was accepted a second time. It is
 state on the receiving device only; no frame changed, and the reference client carries the entries
 an older client kept by address over to the session that last held that address. Every existing
 client and relay is compatible, so this is a `wim/1` change.
+
+Version note, unreleased: section 6 lets only one session of a device take a message that names its
+address, and drops a broadcast or room message from before the receiving session began. It is state
+on the receiving device only; no frame changed. Every existing client and relay is compatible, so this is
+a `wim/1` change.
 
 Version note, unreleased: section 14 adds an optional `timeout` to `lease.acquire`, how long a
 `wait` lasts (without it a wait lasts the `ttl`, as before), and fixes three answers: a lease that
@@ -594,7 +620,8 @@ wim2-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX[@<relay>]
   authentication string still stops them.
 - **Pinned relays.** A client MUST NOT offer a short code for an invite that carries `tls`: the
   joiner, holding only the short code, would fetch the box before it had the pin. It shows the full
-  code instead.
+  code instead. A private or link-local relay is dialled only with a pin (section 2), so a client
+  neither offers nor follows a short code that names one; a full code for it needs `tls` as well.
 - **Compatibility.** Only a new frame and a new endpoint. A client that does not know `wim2-` uses
   the full code, which the admin device prints when asked (`wim invite --full`). An admin device on
   a relay that answers `rdv.put` with `unknown_type` or `unsupported` shows only the full code.
@@ -638,7 +665,9 @@ A session sends:
   device included (after the migration window: every such device that has a current prekey).
 - `seq` 0 is reserved for peer cards (section 17), which have their own seq space. Otherwise `seq`
   increases by one per message from a session (`from.sid`), across all of its recipients,
-  starting at 1 for each new sid.
+  starting at 1 for each new sid. A sender MUST use a higher `seq` for each message and MUST NOT use
+  one twice: a session that lost its count goes on from a number that is higher than any it can have
+  used. A receiver MUST NOT expect the next `seq` to be the last one plus one (see **Seq** below).
 - The **plaintext** is UTF-8 `canon` of (for `kind` `msg`; section 12 defines the other kinds):
 
 ```json
@@ -662,7 +691,9 @@ A session sends:
    the receiver MUST fetch and verify the chain up to that seq before going on, parking the message
    as above. If the seq is equal but the hash differs, the mesh is forked (section 4). A lower seq
    is fine.
-5. **Addressing.** `to` contains the receiver's own current address, or it contains `*` or a room
+5. **Addressing.** `to` contains the receiver's own current address, or an address this same session
+   had before (the relay gave it, in `ready` or by a `rename`) when `at` is no more than 5 minutes after
+   the session gave it up, or it contains `*` or a room
    the receiving session is a member of and the message is not from the receiving session itself
    (same device and sid). History (section 13) keeps the receiving session's own messages.
 6. **Freshness.** `at` is no more than 47 hours before the receiver's clock and no more than 10
@@ -685,6 +716,10 @@ A session sends:
   broadcast once. It is never keyed by the receiving address: the name in it is the one the relay
   gave in `ready` (section 8), so a relay that gave another name, or a rename, would otherwise
   start an empty store, and the same message would be accepted again while it is still fresh.
+  Since the relay also chooses which session has an address, a message whose `to` names the
+  receiving address is taken by one session of the device only: the first that takes it under that
+  address, for as long as its id is remembered. One that reaches a session only through `*` or a
+  room is dropped when its `at` is more than 10 minutes before the session began.
 - **Seq.** The receiver tracks the highest `seq` per sender (device id, sid) and receiving session
   (its `sid`, as for dedupe), and drops anything at or below it. A jump is not an error and is not reported: one session's seq
   counts its messages to all of its recipients. The receiver MAY forget a sender's entry 48 hours
@@ -1040,7 +1075,7 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   only one that holds nothing back, so never one with anything queued (section 8, the session
   cap). When the relay forgets an offline session at the end of those 24 hours, every connected
   session gets a new `peers` list. A session that said `bye` leaves a tombstone (so sends to it
-  get `ended`) for 24 hours.
+  get `ended`) for 24 hours, or until its device has left 256 newer ones.
 
 ## 8. Connection
 
@@ -1099,7 +1134,11 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   new connection takes over that name and its queue only if `hash(session.resume)` matches the
   holder's (an agent restarting keeps its messages); a matching `sid` alone is not enough, since
   sids appear in peer rows. Otherwise it gets `name-N` too. A `rename` to an offline holder's name follows the same rule, so it is
-  refused with `name_taken`. The relay answers with the name actually assigned. (Informative: a
+  refused with `name_taken`. A session that returns with its `sid` keeps the name it had, whatever
+  name it asks for, while a message or CI notice addressed to that name is queued for it after its
+  `resume.cursor`: under another name it would have to refuse that mail (section 6). It gets the name
+  it asks for, if free, at its first `auth` with none left. Mail that reaches it only through `*` or a room keeps
+  no name. The relay answers with the name actually assigned. (Informative: a
   client on the same device that holds the offline session's sid and resume secret may claim its
   name by connecting with them; this needs no other frame.)
 - **The session cap.** A device holds at most the per-device number of sessions that have not
@@ -1205,6 +1244,7 @@ with backoff after any other code.
 | 1000 | either | a normal close, such as after `bye` or when a client stops |
 | 1001 | relay | the mesh expired, or the connection sent nothing for too long |
 | 1003 | relay | the client sent a binary frame |
+| 1011 | relay | the relay could not store what a frame asked for; it did none of it |
 | 4000 | relay | `recovered`: the recovery connection's roster was published (section 4a) |
 | 4001 | relay | the connection did not authenticate in time (10 seconds, or a joiner's invite expired) |
 | 4002 | client | the relay did not answer a `ping`; a relay never sends it |
@@ -1305,6 +1345,7 @@ ignores `idle.armed`, an unknown type, and the new keys. None of them adds a key
 | idle notice offline grace | 60 seconds |
 | sessions per mesh | 256 |
 | sessions per device | 32 |
+| ended sessions remembered per device | 256, the newest |
 | live invites per device | 16 |
 | invite lifetime | 1 hour by default, at most 7 days |
 | short invite code box (section 5) | at most 4 KiB, kept until the invite's expiry and at most 1 hour, handed out 3 times |
@@ -1794,7 +1835,7 @@ escape.
 | `ping.json` | a ping and its pong, each a whole frame sealed to the other device's prekey, with the plaintexts each side opens; ping and pong plaintexts that MUST be refused |
 | `pause.json` | a `pause` with every field and one saying the pause was lifted, each a whole frame sealed to the paused device's prekey, with the plaintexts it opens; pause plaintexts that MUST be refused; and the kinds a client before `pause` knows, whose schema MUST refuse both |
 | `permit.json` | a `permit` request, its signed answer and a close, each a whole frame sealed to the receiver's prekey, with the plaintexts it opens; the request, the bytes its digest is taken over and the digest; decisions that MUST give no verdict (another call, session, device, id or expiry, late, changed or signed by another key or as another type); permit plaintexts that MUST be refused; and the kinds a client before `permit` knows, whose schema MUST refuse all three |
-| `card.json` | peer cards, each a whole frame sealed to the other device's prekey, with the plaintext it opens and the card a reader takes from it: one with every field, one with fields the reader does not know, one whose client name and version are as long as they may be, in characters outside the Basic Multilingual Plane; card plaintexts that MUST be refused; and the card fields a client up to 2.3 knows, whose strict schema MUST refuse all three |
+| `card.json` | peer cards, each a whole frame sealed to the other device's prekey, with the plaintext it opens and the card a reader takes from it: one with every field, one with `work` and one with words a reader does not know, one with a box for its own device alone (reason `no_box` at the other, which still takes its `pk`), one with fields the reader does not know, one whose client name and version are as long as they may be, in characters outside the Basic Multilingual Plane; card plaintexts that MUST be refused; and the card fields a client up to 2.3 knows, whose strict schema MUST refuse each that opens |
 | `prekey.json` | two signed prekeys with their secrets; one scheme 2 box by hand with every HPKE value (info, AAD, ephemeral secret, enc, shared secret, key, base nonce, ciphertext); a whole frame carrying `pk`, its plaintext, and tamper cases (`key_expired`, `decrypt_failed`, `bad_signature`) with the prekeys held; prekeys that MUST fail verification, with their reasons |
 | `blob.json` | a 2-chunk file with a fixed key and nonces |
 | `ci.json` | section 18: a recipient code, both audiences, a rule tag, a CI sender id and counting key; a GitHub and a GitLab notice sealed by hand (one-time key, `xk`, prekey, HPKE values, plaintext, the `ci` signature) with a fixture RSA issuer key and its JWKS; tokens that MUST be refused, with their reasons |
@@ -1813,9 +1854,11 @@ A card tells the other sessions of a mesh what a session is working on, for thei
 - A card is a sealed message (section 6) whose plaintext has `kind` `card`, no `text`, and
   `card: { "cwd"?: <at most 512 characters>, "branch"?: <at most 255>, "title"?: <at most 120>,
   "poll"?: { "every": <whole milliseconds, at least 1>, "busy"?: true },
-  "client"?: { "name": <1 to 32 characters>, "version": <1 to 64> } }`. Characters are Unicode code
+  "client"?: { "name": <1 to 32 characters>, "version": <1 to 64> },
+  "work"?: { "state": <word>, "why"?: <word>, "since": <time>, "seen"?: <time>, "doing"?: <word>,
+  "said"?: <time>, "needs_you"?: true } }`, where a word is 1 to 24 of `a` to `z` and `_`. Characters are Unicode code
   points here, so one outside the Basic Multilingual Plane counts as one.
-  It is sealed to every roster device and addressed `"to": ["*"]`, like a broadcast; any other
+  It is sealed to every roster device, or to fewer (Sharing, below), and addressed `"to": ["*"]`, like a broadcast; any other
   `to` is invalid. Its `seq` is always 0: cards have their own seq space and never collide with
   message seqs.
 - The client sends it as `card.set { msg: <send frame> }` after `ready` and whenever a field
@@ -1877,13 +1920,42 @@ A card tells the other sessions of a mesh what a session is working on, for thei
   already holds it: the relay takes one card a minute (section 9), and the card that says a turn
   runs must get through. Every command that opens the session between checks sends the same `poll`,
   since its card replaces the last one.
+- **Work.** `work` says what the agent session does, for an overview of a person's sessions. It is
+  sent only by a session on a device whose person turned sharing on.
+  - `state` is `working`, `needs_you`, `waiting`, `idle`, `stopped` or `unknown`. `why` is `permission`,
+    `question`, `plan` or `said` (the agent said that it needs the person) with `needs_you`; `job`, `wake`
+    or `session` with `waiting`; `error`, `limit`, `refused` or `interrupted` with `stopped`; `turn_ended`
+    with `unknown`. `doing` is `command`, `edit`, `read`, `web`, `agents`, `tool` or `think`. A receiver
+    treats a `state` it does not know as `unknown`, and any other word it does not know as absent.
+  - `since` is when the state began, `seen` the last sign of life (absent when the agent gives none during
+    a turn), and `said` when the line in `title` was written. `needs_you` is `true` while the agent says
+    that it needs the person. Times are in the relay's time: the sender adds the difference between
+    `hello.at` and its own clock, and the receiver takes its own away again, so a wrong clock on
+    either device does not make a line look new or old.
+  - The agent's line goes in `title`. A sender MUST NOT put a command, a path, a prompt or any text of
+    the conversation into `work` or `title`, and checks the line for secrets before it seals it.
+  - A change of `state`, `why`, `since`, `title`, `said` or `needs_you` is a changed field like any other, sent
+    at most once a minute. A change of `seen` or `doing` alone is not: while `state` is `working`, the card
+    is sent again for it at most every 5 minutes, and only when `seen` is newer than in the last one.
+  - Whether the session is connected, and busy or idle, comes from the relay's presence, which is newer:
+    `offline` and standby go before the card's state, a session the relay lists as `busy` is working
+    unless the card says `needs_you`, and one it lists as `idle` is not `working` and has no prompt open.
+    A receiver shows a working session as silent once `seen` is more than 10 minutes old, or 30 while
+    `doing` is `command`.
+- **Sharing.** With sharing on, the card is sealed only to the sender's own device and to the devices
+  whose inbound policy there is `deliver` (section 6a). `to` stays `["*"]` and the relay sends the card to
+  every session as before. It is sent again when sharing, the policy of a device or the list of
+  devices changes, within the limit of one a minute. A device with no box takes the `pk` from the
+  header as always. A receiver that cannot open a session's newer card, though its signature
+  verifies, drops the labels it had from an older one. Turning sharing off replaces the card with one
+  that has neither `work` nor the line in `title`, sealed to every device again.
 - **Client.** `client` names the program that runs the session (`name`, such as `cli`, `vscode` or
   `claude-code`) and its version (`version`, such as `2.4.0`), so that a person can see which
   devices still run an older one. It is a label like the rest of the card: a peer can claim it, it
   passes through the display escaping of section 6a, and nothing may depend on it, above all no
   choice of what to send to that peer. A session that shares no labels does not send it. A listing
   shows nothing for a session without it.
-- **Adding a card field.** A client ignores a field it does not know in `card` and in `client`: the
+- **Adding a card field.** A client ignores a field it does not know in `card`, in `client` and in `work`: the
   known fields are read as if it were not there, and the bytes MUST still be the canonical encoding
   of everything that was sent, the unknown field included (section 6, step 8). A known field that
   breaks its limits still makes the whole card `plaintext_malformed`. Clients up to 2.3 instead drop
@@ -1990,6 +2062,7 @@ KiB and `content-type: application/json`. The relay answers each with JSON.
 | 404 | `not_found` | the relay takes no CI senders (an older relay answers 404 too) |
 | 413 | `too_large` | the body is over 32 KiB |
 | 429 | `limited` | the source address is over the relay's limit for it, or over its CI budget in the mesh, or the mesh holds as many live `jti`s as it may (below); with `Retry-After` in seconds |
+| 503 | `unavailable` | the relay could not store the notice; it kept nothing of it |
 
 Every refusal in the 403 row gets the same answer, so a caller learns nothing about which check
 failed.

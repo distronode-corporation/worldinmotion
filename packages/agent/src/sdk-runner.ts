@@ -7,9 +7,12 @@
 // loads no user or project settings, and by default has read-only tools only.
 
 import { readFile as fsReadFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import { z } from "zod";
 import { RUNNER_EXIT, RUNNER_MAX_REQUEST_BYTES, type RunnerRequest } from "./runner.ts";
 import { PROFILE_NAME } from "./config.ts";
+import { STATE_DIR_ENV, workdirProblem } from "./workdir.ts";
 
 /** Tools that read the working directory and change nothing. */
 export const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"];
@@ -23,7 +26,7 @@ const ProfileSchema = z.strictObject({
   keyFile: z.string().min(1).optional(),
 });
 
-const RunnerConfigSchema = z.strictObject({
+export const RunnerConfigSchema = z.strictObject({
   model: z.string().min(1).default("claude-opus-5-5"),
   effort: Effort.default("medium"),
   /**
@@ -32,7 +35,10 @@ const RunnerConfigSchema = z.strictObject({
    * the README, "Turning tools on".
    */
   tools: Tools.default("read-only"),
-  /** The directory the tools see. Default: the runner's working directory. */
+  /**
+   * The one directory a job may read, an absolute path. Required unless `tools` is `none`: there is
+   * no default (workdir.ts).
+   */
   cwd: z.string().min(1).optional(),
   maxTurns: z.number().int().positive().max(500).default(30),
   /** The SDK stops a job that spends more than this, by its own estimate. */
@@ -106,8 +112,14 @@ export function toolOptions(tools: RunnerConfig["tools"]): { tools: string[]; al
   return { tools: [...list], allowedTools: [...list] };
 }
 
-/** Builds the SDK options for one job. Exported for the tests and the README's example. */
-export function sdkOptions(config: RunnerConfig, profile: RunnerConfig["profiles"][string], key: string, io: Pick<RunnerIO, "env" | "cwd">, abort: AbortController): Record<string, unknown> {
+/** Every key file the config names, whichever profile a job runs under. */
+const keyFiles = (config: RunnerConfig): string[] => [config, ...Object.values(config.profiles)].flatMap((p) => (p.keyFile === undefined ? [] : [p.keyFile]));
+
+/**
+ * Builds the SDK options for one job. Exported for the tests and the README's example. `denied`:
+ * files and directories the file tools never read, wherever they are.
+ */
+export function sdkOptions(config: RunnerConfig, profile: RunnerConfig["profiles"][string], key: string, io: Pick<RunnerIO, "env" | "cwd">, abort: AbortController, denied: readonly string[] = []): Record<string, unknown> {
   const env: Record<string, string> = { ANTHROPIC_API_KEY: key, CLAUDE_AGENT_SDK_CLIENT_APP: "worldinmotion-agent" };
   for (const name of ["PATH", "HOME", "LANG", "TZ", "TMPDIR"]) {
     const value = io.env[name];
@@ -122,6 +134,14 @@ export function sdkOptions(config: RunnerConfig, profile: RunnerConfig["profiles
     permissionMode: "dontAsk",
     // No user, project or local settings, hooks, CLAUDE.md or MCP servers from this machine.
     settingSources: [],
+    // The file tools read nothing outside `cwd`, through a link in it either, and never the denied
+    // paths, whatever the model asks for. The rules are POSIX paths; on Windows the first setting stands alone.
+    settings: {
+      permissions: {
+        blockReadsOutsideWorkingDirectories: true,
+        deny: ["/proc", "/sys", ...denied.map((p) => resolve(p))].filter((p) => p.startsWith("/")).flatMap((p) => [`Read(/${p})`, `Read(/${p}/**)`]),
+      },
+    },
     strictMcpConfig: true,
     mcpServers: {},
     persistSession: false,
@@ -160,6 +180,20 @@ export async function runnerMain(argv: readonly string[], io: RunnerIO): Promise
     io.stderr(`wim-agent-runner: config not read: ${(err as Error).message}`);
     return 1;
   }
+  const stateDir = io.env[STATE_DIR_ENV];
+  const secrets = keyFiles(config);
+  // Without tools a job reads nothing, so it needs no directory of its own.
+  if (config.tools !== "none") {
+    const problem =
+      config.cwd === undefined
+        ? "the config names no cwd: set it to the one directory a job may read (`--config <runner.json>`)"
+        : await workdirProblem(config.cwd, { home: io.env["HOME"] ?? homedir(), stateDir, secrets });
+    if (problem !== undefined) {
+      io.stderr(`wim-agent-runner: ${problem}`);
+      return 1;
+    }
+  }
+  const denied = [configPath, stateDir, ...secrets].filter((p) => p !== undefined);
 
   const body = await readStdin(io.stdin);
   if (body === undefined) {
@@ -205,7 +239,12 @@ export async function runnerMain(argv: readonly string[], io: RunnerIO): Promise
   io.signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const query = io.query ?? ((await import("@anthropic-ai/claude-agent-sdk")).query as unknown as QueryFn);
-    for await (const message of query({ prompt: promptFor(req), options: sdkOptions(config, profile, key, io, abort) })) {
+    // Stopped while the config, the key or the SDK was read: that abort came before the listener.
+    if (io.signal?.aborted === true) {
+      io.stderr(`wim-agent-runner: job ${req.id} stopped`);
+      return RUNNER_EXIT.timeout;
+    }
+    for await (const message of query({ prompt: promptFor(req), options: sdkOptions(config, profile, key, io, abort, denied) })) {
       const m = message as { type?: string; subtype?: string; is_error?: boolean; result?: string; num_turns?: number; total_cost_usd?: number };
       if (m.type !== "result") continue;
       io.stderr(`wim-agent-runner: job ${req.id} ${m.subtype} turns=${m.num_turns} cost_usd=${m.total_cost_usd}`);

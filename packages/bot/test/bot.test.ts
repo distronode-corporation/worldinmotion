@@ -86,6 +86,13 @@ async function setup(over: {
   return { bot, io, model: fake, budget, logs, c };
 }
 
+const immediate = setImmediate;
+/** Waits for real work (the ledger is written before a call), also while the timers are fake. */
+async function reached(what: () => boolean): Promise<void> {
+  for (let i = 0; i < 10_000 && !what(); i++) await new Promise((r) => immediate(r));
+  expect(what()).toBe(true);
+}
+
 let seq = 0;
 function msg(text: string, over: Partial<BotItem> = {}): BotItem {
   seq++;
@@ -153,6 +160,54 @@ describe("Bot", () => {
     expect(model.calls[0]?.messages).toEqual([
       { role: "user", text: "result from ci@x: build passed\n\nmessage from ci@x:\nwhat happened?" },
     ]);
+  });
+
+  it("keeps a result that comes while the model answers for the next message", async () => {
+    const { bot, model } = await setup();
+    const answer = model.behaviour;
+    model.behaviour = async (req) => {
+      model.behaviour = answer;
+      await bot.handle(msg("late result", { kind: "result" }));
+      return answer(req);
+    };
+    await bot.handle(msg("early result", { kind: "result" }));
+    await bot.handle(msg("one"));
+    await bot.handle(msg("two"));
+    expect(model.calls[1]!.messages.at(-1)!.text).toBe("result from a@x: late result\n\nmessage from a@x:\ntwo");
+  });
+
+  it("counts the new message and the results with it against maxChars", async () => {
+    const { bot, io, model } = await setup();
+    await bot.handle(msg("x".repeat(25_000), { kind: "task", id: "t" }));
+    expect(model.calls).toEqual([]);
+    expect(io.sent).toEqual([{ to: "a@x", text: "declined: text is over the 24000 characters this bot sends to its model", opts: { reply_to: "t", kind: "result", status: "declined" } }]);
+    for (const c of ["y", "z"]) await bot.handle(msg(c.repeat(1500), { kind: "result" }));
+    await bot.handle(msg("w".repeat(22_000)));
+    // The newest result fits, the one before it does not.
+    expect(model.calls[0]!.messages[0]!.text).toMatch(/^result from a@x: z+\n\nmessage from a@x:\nw+$/);
+  });
+
+  it("makes no call it cannot write down first, and says that it failed", async () => {
+    const { bot, io, model, budget, logs } = await setup();
+    vi.spyOn(budget, "reserve").mockRejectedValue(new Error("disk full"));
+    await bot.handle(msg("hi", { kind: "task", id: "t" }));
+    expect(model.calls).toEqual([]);
+    expect(io.sent).toEqual([{ to: "a@x", text: MODEL_FAILED, opts: { reply_to: "t", kind: "result", status: "failed" } }]);
+    expect(logs.at(-1)).toContain("disk full");
+  });
+
+  it("makes no call for a task whose deadline passes while that is written, and charges nothing", async () => {
+    const { bot, io, model, budget, c } = await setup();
+    const reserve = budget.reserve.bind(budget);
+    vi.spyOn(budget, "reserve").mockImplementation(async (u) => {
+      const held = await reserve(u);
+      c.advance(1000);
+      return held;
+    });
+    await bot.handle(msg("late", { kind: "task", id: "t", deadline: c.now() + 1000 }));
+    expect(model.calls).toEqual([]);
+    expect(io.sent[0]).toMatchObject({ text: "deadline passed before the task started", opts: { status: "timeout" } });
+    expect(budget.today()).toMatchObject({ inputTokens: 0, outputTokens: 0 });
   });
 
   it("does not answer bots unless configured", async () => {
@@ -267,9 +322,11 @@ describe("Bot", () => {
           authClient: { getRequestHeaders: async () => new Headers({ authorization: "Bearer t" }) },
         } as unknown as VertexOptions["googleAuthOptions"],
       });
-      const { bot, io, budget } = await setup({ model: vertex, dailyTokens: 400 });
+      const { bot, io, budget, logs } = await setup({ model: vertex, dailyTokens: 400 });
       for (const id of ["S1", "S2", "S3", "S4"]) {
+        const before = logs.length;
         const done = bot.handle(msg("hi", { id, from: `${id}@x` }));
+        await reached(() => logs.length > before);
         await vi.advanceTimersByTimeAsync(1000);
         await done;
       }
@@ -322,6 +379,7 @@ describe("Bot", () => {
           req.signal?.addEventListener("abort", () => reject(new Error("aborted")));
         });
       const done = bot.handle(msg("slow", { kind: "task", id: "t", deadline: c.now() + 5000 }));
+      await reached(() => seen !== undefined);
       await vi.advanceTimersByTimeAsync(4999);
       expect(seen?.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
@@ -439,6 +497,7 @@ describe("Bot", () => {
       // A call that ignores its abort signal entirely, as a stuck connection would.
       model.behaviour = () => new Promise(() => undefined);
       const done = bot.handle(msg("hello?", { id: "H" }));
+      await reached(() => model.calls.length === 1);
       await vi.advanceTimersByTimeAsync(59_999);
       expect(io.sent).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
@@ -460,6 +519,7 @@ describe("Bot", () => {
       model.behaviour = (req) =>
         new Promise((_, reject) => req.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
       const done = bot.handle(msg("slow", { kind: "task", id: "T", deadline: c.now() + 5000 }));
+      await reached(() => model.calls.length === 1);
       await vi.advanceTimersByTimeAsync(1000);
       await done;
       expect(io.sent).toEqual([

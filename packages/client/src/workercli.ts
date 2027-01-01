@@ -9,7 +9,7 @@
 // built-in runners (the plain Agent SDK runner, or with `--cli` the Codex CLI and Antigravity CLI
 // runners, and the one a root launcher starts through sudo).
 
-import { allowProblem, initNotes, loadConfig, lookupUser, placeholders, privilegedTemplate, probe, runDoctor, runOnce, runWorker, serviceNoNewPrivs, SUDOERS_PATH, workerTemplate, type AuthMode, type Check, type DoctorDeps, type FileStat, type InitMode, type InitOptions, type PrivilegedView } from "@worldinmotion/agent";
+import { allowProblem, initNotes, loadConfig, lookupUser, placeholders, privilegedTemplate, probe, runDoctor, runnerTemplate, runOnce, runWorker, serviceNoNewPrivs, STATE_DIR_ENV, SUDOERS_PATH, workdirProblem, workerTemplate, type AuthMode, type Check, type DoctorDeps, type FileStat, type InitMode, type InitOptions, type PrivilegedView } from "@worldinmotion/agent";
 import { loadPrivilegedConfig, privilegedMain, PRIVILEGED_CONFIG_PATH, PRIVILEGED_RUNNER_PATH, codeProblem, secureRead, sudoersLine, systemDeps } from "@worldinmotion/agent/privileged";
 import { runnerMain } from "@worldinmotion/agent/sdk-runner";
 import { cliRunnerMain } from "@worldinmotion/agent/cli-runner";
@@ -18,12 +18,12 @@ import { fileURLToPath } from "node:url";
 import { constants, promises as fs, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { workerIO } from "./adapters.ts";
-import type { MeshSession } from "./client.ts";
+import { refusedForGood, type MeshSession } from "./client.ts";
 import { SetupError } from "./errors.ts";
-import { writeAtomic, type FsEnv } from "./fsx.ts";
+import { writeNew, type FsEnv } from "./fsx.ts";
 import { parseJson } from "@worldinmotion/protocol";
 import type { Device } from "./home.ts";
 import { RosterBook, type MeshFiles } from "./mesh.ts";
@@ -31,11 +31,11 @@ import { isTrusted } from "./render.ts";
 import type { ServiceSystem } from "@worldinmotion/nightwatch";
 import { installWorker, uninstallWorker, workerDoctor } from "./workerservice.ts";
 
-export const WORKER_USAGE = `wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--kit <dir>] | wim agent init --kit <dir>
+export const WORKER_USAGE = `wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--cwd <dir>] [--kit <dir>] | wim agent init --kit <dir>
   wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
   wim agent run --once <config> (one runner request, as JSON, on stdin)
   wim agent serve <config> [--as <name>] [--take]
-  wim agent runner [--config <runner.json>] | wim agent runner --cli codex|agy --config <runner.json> | wim agent privileged (the built-in runners; a runner request on stdin)
+  wim agent runner --config <runner.json> | wim agent runner --cli codex|agy --config <runner.json> | wim agent privileged (the built-in runners; a runner request on stdin)
   wim agent install --cli codex|agy --senders <device id>,... --cwd <dir> [--as <name>] [--accept-derived-from <name@device>,...] [--wim <path>] [--dry-run]
   wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor --cli codex|agy [--as <name>]`;
 
@@ -87,7 +87,8 @@ export type WorkerCli = {
   home: string;
   /** The session name: `--as`, `WIM_NAME`, else `worker`. */
   name: string;
-  untilStopped: () => Promise<void>;
+  /** Waits until the person stops the command, or `signal` does. */
+  untilStopped: (signal?: AbortSignal) => Promise<void>;
   /** Where to look for the deployment kit (tests); default kitCandidates(this module). */
   kitFrom?: readonly string[];
   /** Replaces the doctor's view of this machine (tests). */
@@ -141,8 +142,10 @@ export async function workerCommand(c: WorkerCli): Promise<number> {
       // The CLI took `--config <path>` as a flag; the runner reads it from its own argv.
       const config = value(c, "config");
       const cli = value(c, "cli");
-      if (cli !== undefined) return cliRunnerMain(["--cli", cli, ...(config === undefined ? [] : ["--config", config])], { stdin: c.stdin, stdout: write, stderr: c.err, env: c.env, signal: c.signal });
-      return runnerMain(config === undefined ? [] : ["--config", config], { stdin: c.stdin, stdout: write, stderr: c.err, env: c.env, cwd: c.cwd, signal: c.signal });
+      // The worker says where its state is; a runner started by hand is told of this wim's own.
+      const env = { [STATE_DIR_ENV]: c.home, ...c.env };
+      if (cli !== undefined) return cliRunnerMain(["--cli", cli, ...(config === undefined ? [] : ["--config", config])], { stdin: c.stdin, stdout: write, stderr: c.err, env, signal: c.signal });
+      return runnerMain(config === undefined ? [] : ["--config", config], { stdin: c.stdin, stdout: write, stderr: c.err, env, cwd: c.cwd, signal: c.signal });
     }
     case "privileged":
       // Started with no arguments by the root launcher; `--worker` is the job child it starts itself.
@@ -176,10 +179,14 @@ async function readAll(stdin: Readable): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** Whether something is at `path`. A look that fails says nothing about it, so it throws: a caller that writes only where nothing is must not go on. */
 async function exists(path: string): Promise<boolean> {
   return fs.lstat(path).then(
     () => true,
-    () => false,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+      throw error;
+    },
   );
 }
 
@@ -202,11 +209,34 @@ async function kit(c: WorkerCli, dir: string): Promise<void> {
   c.out(`Wrote the deployment kit to ${to} (${files.length} files). Its guide is ${join(to, "docs", "deploy.md")}.`);
 }
 
+/**
+ * The directory a direct worker's jobs read: `--cwd`, or a new `work` beside the config, made here.
+ * One that is there already is taken only by name, since it may hold what no sender should see.
+ */
+async function initWorkdir(c: WorkerCli, configDir: string): Promise<string> {
+  const named = value(c, "cwd");
+  const cwd = named === undefined ? join(configDir, "work") : resolve(c.cwd, named);
+  const problem = await workdirProblem(cwd, { home: c.homedir, stateDir: c.home });
+  if (problem !== undefined) throw new SetupError(`${problem}, and name it with --cwd <dir>`);
+  if (named === undefined && (await exists(cwd))) throw new SetupError(`${cwd} exists: if every allowed device may read what is in it, name it with --cwd ${cwd}, else name another directory`);
+  await fs.mkdir(cwd, { recursive: true, mode: 0o700 });
+  return cwd;
+}
+
+/** Writes one of init's files, never over one that is there, also when it came after the look for it. `before`: what this run wrote already. */
+async function writeConfig(c: WorkerCli, path: string, config: unknown, before: readonly string[]): Promise<void> {
+  await writeNew(path, `${JSON.stringify(config, null, 2)}\n`, c.fsEnv).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "EEXIST") throw error;
+    throw new SetupError(`${path} exists: edit it, or remove it first${before.map((p) => `. ${p} was written just now: remove it before you run this again`).join("")}`);
+  });
+}
+
 async function init(c: WorkerCli, path: string): Promise<number> {
   const mode = (value(c, "mode") ?? "direct") as InitMode;
   if (mode !== "direct" && mode !== "privileged") throw new SetupError("--mode is direct or privileged");
   const auth = (value(c, "auth") ?? "api-key") as AuthMode;
   if (auth !== "api-key" && auth !== "wif") throw new SetupError("--auth is api-key or wif");
+  if (mode === "privileged" && value(c, "cwd") !== undefined) throw new SetupError("--cwd is for --mode direct: the privileged runner's directory is worker.cwd in privileged.json");
   if (await exists(path)) throw new SetupError(`${path} exists: edit it, or remove it first`);
   const { device, files } = await c.mesh();
   const roster = (await RosterBook.open(files)).current.devices.map((d) => ({ id: d.id, name: d.name, sign: d.sign, box: d.box }));
@@ -222,6 +252,9 @@ async function init(c: WorkerCli, path: string): Promise<number> {
     auth,
     wim: c.wim,
     ledgerPath: join(dir, "worker-ledger.json"),
+    runnerPath: join(dir, "runner.json"),
+    // Named and made once every other check has passed.
+    cwd: "",
     launcher: PRIVILEGED_RUNNER_PATH,
     // The worker's own session, as `wim agent serve` will run it, under the peer user.
     recipient: { home: c.home, mesh: (await files.loadConfig()).mesh, address: `${c.name}@${device.name}`, user: value(c, "peer-user") ?? "wim-agent" },
@@ -230,23 +263,31 @@ async function init(c: WorkerCli, path: string): Promise<number> {
   };
   const bad = allowProblem(o);
   if (bad !== undefined) throw new SetupError(bad);
+  const output = resolve(c.cwd, path);
+  const cwd = resolve(c.cwd, value(c, "cwd") ?? join(dir, "work"));
+  const generated = [o.ledgerPath, ...(mode === "direct" ? [o.runnerPath, cwd] : [join(dir, "privileged.json")])];
+  // Whatever the case: Windows and macOS take two such names for one file.
+  if (generated.some((p) => p.toLowerCase() === output.toLowerCase())) {
+    throw new SetupError(`${output} is reserved for a generated file; name the worker config agent.json`);
+  }
+  // Nor can the jobs' directory be one of the files, or lie under one: the ledger is made only when the worker runs.
+  const file = [output, o.runnerPath, o.ledgerPath].find((p) => `${cwd}${sep}`.toLowerCase().startsWith(`${p}${sep}`.toLowerCase()));
+  if (mode === "direct" && file !== undefined) throw new SetupError(`--cwd ${cwd}: ${file} is reserved for a generated file; name another directory`);
   const worker = workerTemplate(o);
   const written: string[] = [];
-  if (mode === "direct" && o.profiles.length > 0) {
-    // The SDK runner refuses a profile it does not list, so it gets the same names.
-    const runnerPath = join(dir, "runner.json");
-    if (await exists(runnerPath)) throw new SetupError(`${runnerPath} exists: edit it, or remove it first`);
-    await writeAtomic(runnerPath, `${JSON.stringify({ profiles: Object.fromEntries(o.profiles.map((p) => [p, {}])) }, null, 2)}\n`, c.fsEnv);
-    (worker["runner"] as { args: string[] }).args.push("--config", runnerPath);
-    written.push(runnerPath);
+  if (mode === "direct") {
+    if (await exists(o.runnerPath)) throw new SetupError(`${o.runnerPath} exists: edit it, or remove it first`);
+    o.cwd = await initWorkdir(c, dir);
+    await writeConfig(c, o.runnerPath, runnerTemplate(o), written);
+    written.push(o.runnerPath);
   }
   if (mode === "privileged") {
     const privPath = join(dir, "privileged.json");
     if (await exists(privPath)) throw new SetupError(`${privPath} exists: edit it, or remove it first`);
-    await writeAtomic(privPath, `${JSON.stringify(privilegedTemplate(o), null, 2)}\n`, c.fsEnv);
+    await writeConfig(c, privPath, privilegedTemplate(o), written);
     written.push(privPath);
   }
-  await writeAtomic(path, `${JSON.stringify(worker, null, 2)}\n`, c.fsEnv);
+  await writeConfig(c, path, worker, written);
   const left = placeholders(worker);
   for (const line of initNotes(o, path, left)) c.out(line);
   for (const w of written) c.out(`Also wrote ${w}.${w.endsWith("privileged.json") ? ` As root, install it as ${PRIVILEGED_CONFIG_PATH} (owner root, mode 600) once its REPLACE-ME values are filled in.` : ""}`);
@@ -257,7 +298,7 @@ async function init(c: WorkerCli, path: string): Promise<number> {
 
 async function once(c: WorkerCli, path: string, write: (text: string) => void): Promise<number> {
   const config = await readConfigFile(path);
-  return runOnce(config, await readAll(c.stdin), { out: write, err: c.err, env: c.env });
+  return runOnce(config, await readAll(c.stdin), { out: write, err: c.err, env: { ...c.env, [STATE_DIR_ENV]: c.home } });
 }
 
 async function serve(c: WorkerCli, path: string): Promise<number> {
@@ -265,13 +306,17 @@ async function serve(c: WorkerCli, path: string): Promise<number> {
   const config = await readConfigFile(path);
   const { files } = await c.mesh();
   const s = await c.session(c.name);
-  s.start();
+  const refused = refusedForGood(s);
   try {
+    // It listens before it connects: the relay sends what waited at once, each item comes up once, and
+    // with no message text on this disk one that nobody heard could not be found again.
+    const worker = await runWorker(config, workerIO(s, async (device) => isTrusted(await files.loadConfig(), device)), { log: c.err, now: c.now, env: { ...c.env, [STATE_DIR_ENV]: c.home } });
+    s.start();
     await s.ready(15_000);
-    const worker = await runWorker(config, workerIO(s, async (device) => isTrusted(await files.loadConfig(), device)), { log: c.err, now: c.now, env: c.env });
     c.out(`worker running as ${s.address} (Ctrl-C to stop).`);
-    await c.untilStopped();
+    await c.untilStopped(AbortSignal.any([c.signal, refused]));
     await worker.stop();
+    refused.throwIfAborted();
     return 0;
   } finally {
     await s.stop();
@@ -353,6 +398,7 @@ async function doctor(c: WorkerCli, path: string): Promise<number> {
     probe,
     which: (command) => which(command, c.env["PATH"]),
     sdk: () => sdkFrom(import.meta.url),
+    workdirProblem: (cwd, secrets) => workdirProblem(cwd, { home: c.homedir, stateDir: c.home, secrets }),
     // As root it also refuses a config another user could have written, as the runner does.
     loadPrivileged: (p) => loadPrivilegedConfig(p, secureRead, uid),
     sudoersLine,

@@ -93,13 +93,14 @@ describe("admin edges", () => {
     const pin = chain[0]!;
     const inv = createInvite({ relay: RELAY, mesh, pin: rosterRef(pin), now: Date.now(), tls: "U".repeat(43) });
     const pins: Array<string | undefined> = [];
-    const dial = (mode: "ok" | "auth" | "page" | "bad"): Dialer => {
+    const dial = (mode: "ok" | "auth" | "page" | "bad" | "stall"): Dialer => {
       const inner = scripted((f, push) => {
         if (f["t"] === "join") push({ t: "joined", chain: full.slice(0, 2), more: true });
         if (f["t"] === "auth") push(mode === "auth" ? { t: "error", code: "unauthorized", message: "no", ref: "auth" } : { t: "ready", sid: ulid(), name: "join", cursor: 0, roster: withMe, more: false, peers: [] });
         if (f["t"] === "roster.get") {
           const from = f["from"] as number;
           if (mode === "page") return push({ t: "error", code: "m", message: "no", ref: "roster.get" });
+          if (mode === "stall") return push({ t: "roster", chain: [full[from - 1]], more: true });
           const page = full.slice(from - 1, from + 1);
           push({ t: "roster", chain: mode === "bad" ? [page[0], { ...page[1], at: 1 }] : page, more: from + 1 < full.length });
         }
@@ -109,10 +110,11 @@ describe("admin edges", () => {
         return inner(url, o);
       };
     };
-    const go = (mode: "ok" | "auth" | "page" | "bad") => joinMesh({ home: joiner.home, device: joiner.device, code: inv.code, dialer: dial(mode), now: Date.now, showSas: () => undefined });
+    const go = (mode: "ok" | "auth" | "page" | "bad" | "stall") => joinMesh({ home: joiner.home, device: joiner.device, code: inv.code, dialer: dial(mode), now: Date.now, showSas: () => undefined });
     await expect(go("auth")).rejects.toThrow(/refused this device after admitting it/);
     await expect(go("page")).rejects.toThrow(/would not serve the roster chain/);
     await expect(go("bad")).rejects.toThrow(/does not verify/);
+    await expect(go("stall")).rejects.toThrow(/its roster chain goes on, but serves no more of it/);
     const joined = await go("ok");
     expect(joined.roster.seq).toBe(withMe.seq);
     expect(pins.every((p) => p === "U".repeat(43))).toBe(true);

@@ -30,13 +30,43 @@ const mac = (record: string): Run =>
 const windows = (what: RegExp, by: string): Run => clicked((args) => [...args.slice(0, -1), psEncoded(once(Buffer.from(args.at(-1)!, "base64").toString("utf16le"), what, by))]);
 
 describe("the dialog scripts", () => {
+  it("no argument on Linux or macOS holds the text of a message or a call", async () => {
+    const calls: Array<{ cmd: string; args: readonly string[]; input: string | undefined; env: unknown }> = [];
+    // Each program says it cannot, so the next is tried; kdialog's first window is closed with OK.
+    const run: Run = async (cmd, args, input, o) => {
+      calls.push({ cmd, args, input, env: o?.env });
+      return { code: args.includes("--textbox") ? 0 : 254, stdout: "", stderr: "" };
+    };
+    for (const platform of ["linux", "darwin"] as const) {
+      await expect(confirmGui(platform, run, ["PRIVATE", "WORDS"], OK)).rejects.toThrow("could not show its dialog");
+      await expect(chooseGui(platform, run, ["PRIVATE", "WORDS"], 1_000, OK)).rejects.toThrow("could not show its dialog");
+    }
+    expect(calls.map((c) => c.cmd.split("/").at(-1))).toEqual(["zenity", "kdialog", "kdialog", "zenity", "kdialog", "kdialog", "osascript", "osascript"]);
+    for (const c of calls) expect(c.args.join("\n")).not.toMatch(/PRIVATE|WORDS/);
+    // It is shown all the same: over stdin, or in a variable.
+    const carried = calls.filter((c) => c.input !== "" || c.env !== undefined);
+    expect(carried.map((c) => (c.env === undefined ? c.input : c.env))).toEqual(["PRIVATE\nWORDS", "<qt>PRIVATE<br>WORDS</qt>", "PRIVATE\nWORDS", "<qt>PRIVATE<br>WORDS</qt>", { WIM_DIALOG_TEXT: "PRIVATE\nWORDS" }, { WIM_DIALOG_TEXT: "PRIVATE\nWORDS" }]);
+  });
+
+  it.runIf(process.platform !== "win32")("a program gets a dialog's variable beside this process's own", async () => {
+    expect((await runProgram("/bin/sh", ["-c", 'printf %s "$WIM_DIALOG_TEXT$PATH"'], "", { env: { WIM_DIALOG_TEXT: TEXT } })).stdout).toBe(`${TEXT}${process.env["PATH"]!}`);
+  });
+
+  it("zenity's window hides nothing without a word: a run too wide for it is cut into lines, and a long text says how long it is", () => {
+    const [zenity] = confirmPrompts("linux", `from a: ${"W".repeat(60)} end`);
+    expect(zenity!.input).toBe(`from a: ${"W".repeat(25)}\n${"W".repeat(25)}\n${"W".repeat(10)} end`);
+    const call = Array.from({ length: 13 }, (_, i) => `line ${i}`).join("\n");
+    expect(choosePrompts("linux", call, 60)[0]!.input).toBe(`(13 lines: scroll to the last one before you answer.)\n\n${call}`);
+    expect(choosePrompts("linux", "one\ntwo", 60)[0]!.input).toBe("one\ntwo");
+  });
+
   it("every macOS script keeps its dialog's answer in a variable and never reads `result`", () => {
     for (const p of [...guiPrompts("darwin", TEXT), ...confirmPrompts("darwin", TEXT), ...choosePrompts("darwin", TEXT, 60)]) {
       expect(p.cmd).toBe("/usr/bin/osascript");
-      const lines = p.args.slice(0, -2).filter((a) => a !== "-e");
-      expect(lines.filter((l) => l.includes("display dialog"))).toEqual([expect.stringMatching(/^set r to display dialog \(item 1 of argv\) /)]);
+      const lines = p.args.filter((a) => a !== "-e");
+      expect(lines.filter((l) => l.includes("display dialog"))).toEqual([expect.stringMatching(/^set r to display dialog t /)]);
       expect(lines.join("\n")).not.toMatch(/\bresult\b/);
-      expect(p.args.slice(-2)).toEqual(["--", TEXT]);
+      expect(p.env).toEqual({ WIM_DIALOG_TEXT: TEXT });
     }
   });
 
@@ -77,13 +107,12 @@ describe("the dialog scripts", () => {
     expect(await askGui("darwin", mac('set r to {button returned:"OK", text returned:"p q"}'), TEXT, OK)).toBe("p q");
   });
 
-  it.runIf(process.platform === "darwin")("macOS only (skipped elsewhere): the real osascript hands each script its text unchanged, as the only argument", { timeout: 60_000 }, async () => {
+  it.runIf(process.platform === "darwin")("macOS only (skipped elsewhere): the real osascript hands each script its text unchanged", { timeout: 60_000 }, async () => {
     for (const text of [TEXT, "-e", '-x "q"', "--", "plain"]) {
       for (const p of [guiPrompts("darwin", text)[0]!, confirmPrompts("darwin", text)[0]!, choosePrompts("darwin", text, 60)[0]!]) {
         // The dialog gives back what it was to show; the script then prints that as its answer.
-        const shown = "set r to {button returned:((count of argv) as text) & \" \" & (item 1 of argv), text returned:((count of argv) as text) & \" \" & (item 1 of argv), gave up:false}";
-        const r = await mac(shown)(p.cmd, p.args, "", { timeoutMs: 30_000 });
-        expect([r.code, r.stdout, r.stderr], text).toEqual([0, `1 ${text}\n`, ""]);
+        const r = await mac("set r to {button returned:t, text returned:t, gave up:false}")(p.cmd, p.args, "", { timeoutMs: 30_000, env: p.env! });
+        expect([r.code, r.stdout, r.stderr], text).toEqual([0, `${text}\n`, ""]);
       }
     }
   });

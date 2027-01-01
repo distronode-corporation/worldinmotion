@@ -8,14 +8,16 @@
 // tests do too.
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { loadConfig } from "../src/config.ts";
+import { PRIVILEGED_PEER_TIMEOUT } from "../src/init.ts";
 import { RUNNER_MAX_REQUEST_BYTES } from "../src/runner.ts";
 import { parsePrivilegedConfig } from "../src/privileged/config.ts";
+import { chooseProfile } from "../src/privileged/request.ts";
 import { MESH, SENDER } from "./privileged/helpers.ts";
 
 const DEPLOY = join(dirname(fileURLToPath(import.meta.url)), "..", "deploy");
@@ -270,6 +272,7 @@ function jobRig(conf = "enabled=yes\nprofile=main\n") {
   const seen = join(dir, "request.json");
   const runner = join(dir, "runner");
   writeFileSync(runner, `#!/usr/bin/env bash\ncat > "${seen}"\n[ "$#" = 0 ] || exit 2\nprintf 'the answer'\nexit "\${FAKE_RUNNER_EXIT:-0}"\n`, { mode: 0o755 });
+  mkdirSync(join(dir, "in"), { mode: 0o750 });
   const group = spawnSync("id", ["-gn"], { encoding: "utf8" }).stdout.trim();
   const env = (extra: Record<string, string> = {}) => ({
     PATH: process.env["PATH"] ?? "/usr/bin:/bin",
@@ -367,10 +370,17 @@ describe.skipIf(!linux)("wim-agent-job", () => {
     expect(req.from).toEqual({ device: "local", address: "local@localhost" });
     expect(req.profile).toBe("main");
     const inDir = join(rig.dir, "in", "digest");
-    expect(req.text).toBe(`Summarise the inputs.\n\nThe inputs for this run are files under ${inDir}:\n- b.txt\n- sub/a.txt\n`);
+    expect(req.text).toBe(`main: Summarise the inputs.\n\nThe inputs for this run are files under ${inDir}:\n- b.txt\n- sub/a.txt\n`);
     // Inputs: readable by the worker's group, writable by nobody but root.
     expect(statSync(inDir).mode & 0o777).toBe(0o750);
     expect(statSync(join(inDir, "b.txt")).mode & 0o777).toBe(0o640);
+  });
+
+  it("a job's own profile is the one the privileged runner takes, which reads it from the text", () => {
+    const rig = jobRig("enabled=yes\nprofile=b\n");
+    expect(rig.run().code).toBe(0);
+    const { text, profile } = rig.request();
+    expect(chooseProfile(text, profile, ["a", "b"], "a")).toMatchObject({ profile: "b", task: expect.stringMatching(/^Summarise the inputs\./) });
   });
 
   it("an empty profile means the runner's default profile, and a job may have no collect", () => {
@@ -440,6 +450,63 @@ describe.skipIf(!linux)("wim-agent-job", () => {
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/could not build the request \(exit 127\)/);
     expect(existsSync(rig.seen)).toBe(false);
+  });
+
+  it("writes only where nobody else can put a link: its input directory, and every directory above it", () => {
+    const rig = jobRig();
+    rig.hook("collect", 'printf root > "$1/commits.txt"');
+    const outside = join(rig.dir, "outside");
+    mkdirSync(join(outside, "digest"), { recursive: true });
+    writeFileSync(join(outside, "digest", "kept"), "x");
+    const refused = (root: string, why: string) => {
+      const r = rig.run(["digest"], { WIM_AGENT_IN_ROOT: root });
+      expect(r.code, why).toBe(78);
+      expect(r.err, why).toMatch(/must be a directory of \S+'s that nobody else can change, move or link away/);
+      expect(existsSync(rig.seen), why).toBe(false);
+    };
+    refused(join(rig.dir, "gone"), "missing");
+    refused("in", "a relative path");
+    refused(`${rig.dir}/jobs/../in`, "a path with ..");
+    symlinkSync(outside, join(rig.dir, "link"));
+    refused(join(rig.dir, "link"), "a link");
+    // The parent is the worker's: it can rename what is in it, whoever owns that.
+    const theirs = join(rig.dir, "theirs");
+    mkdirSync(join(theirs, "in"), { recursive: true, mode: 0o750 });
+    chmodSync(theirs, 0o777);
+    refused(join(theirs, "in"), "a parent others can write");
+    chmodSync(theirs, 0o755);
+    symlinkSync(theirs, join(rig.dir, "through"));
+    refused(join(rig.dir, "through", "in"), "a link above it");
+    if (process.geteuid!() === 0) {
+      chownSync(theirs, 65534, 65534);
+      refused(join(theirs, "in"), "a parent another user owns");
+      chownSync(theirs, 0, 0);
+    }
+    chmodSync(join(theirs, "in"), 0o770);
+    refused(join(theirs, "in"), "writable by its group");
+    // Nothing was emptied or written on the way.
+    expect(readdirSync(join(outside, "digest"))).toEqual(["kept"]);
+    // A sticky parent, as /tmp is, is fine: there only an entry's owner may move it.
+    chmodSync(join(theirs, "in"), 0o750);
+    chmodSync(theirs, 0o1777);
+    expect(rig.run(["digest"], { WIM_AGENT_IN_ROOT: join(theirs, "in") }).code).toBe(0);
+  });
+
+  it("the kit's input directory is one directory everywhere, outside the worker's home", () => {
+    const at = /^IN_ROOT="\$\{WIM_AGENT_IN_ROOT:-(.*)\}"$/m.exec(readFileSync(JOB, "utf8"))![1]!;
+    const { worker } = JSON.parse(readFileSync(join(DEPLOY, "config", "privileged.json"), "utf8")) as { worker: { home: string; additionalDirectories: string[] } };
+    expect(worker.additionalDirectories).toEqual([at]);
+    expect(at.startsWith(`${worker.home}/`)).toBe(false);
+    expect(readFileSync(join(DEPLOY, "..", "docs", "deploy.md"), "utf8")).toContain(`install -d -o root -g wim-agent-worker -m 0750 ${at}\n`);
+  });
+
+  it("the guide has the input directory named in the runner's config, which `init` does not do, before a job is started", () => {
+    const guide = readFileSync(join(DEPLOY, "..", "docs", "deploy.md"), "utf8");
+    const jobs = guide.slice(guide.indexOf("## Scheduled jobs"));
+    const named = jobs.indexOf("include `/var/lib/wim-agent-in`");
+    expect(named).toBeGreaterThan(0);
+    expect(jobs.indexOf('"allowLocal": true')).toBeLessThan(jobs.indexOf("systemctl start wim-agent-job@"));
+    expect(named).toBeLessThan(jobs.indexOf("systemctl start wim-agent-job@"));
   });
 
   it("leaves no scratch files behind", () => {
@@ -543,6 +610,16 @@ function exampleRig() {
 }
 
 describe.skipIf(!linux)("example job repo-digest", () => {
+  it("cuts a commit far larger than a pipe holds, and goes on", () => {
+    const rig = exampleRig();
+    rig.commit("large.txt", "a long line of ordinary text\n".repeat(100_000));
+    git(rig.dir, "clone", "-q", rig.origin, rig.clone);
+    const r = run(join(rig.job, "collect"), [rig.inDir], rig.env);
+    expect(r.code, r.err).toBe(0);
+    const diffs = join(rig.inDir, "diffs");
+    expect(statSync(join(diffs, readdirSync(diffs)[0]!)).size).toBe(24_000);
+  });
+
   it("collect writes the day's commits and one diff per commit", () => {
     const rig = exampleRig();
     rig.commit("a.txt", "one\n");
@@ -686,6 +763,16 @@ describe("deploy kit static rules", () => {
     expect(unit).toMatch(/^SuccessExitStatus=75$/m);
     expect(unit).toMatch(/^ExecStart=\/usr\/local\/sbin\/wim-agent-job %i$/m);
     expect(read("systemd/wim-agent-job@.timer")).toMatch(/^Unit=wim-agent-job@%i\.service$/m);
+  });
+
+  it("the job unit outlasts every limit inside it, so a job is ended by its own limit and not by systemd", () => {
+    const limit = Number(/^TimeoutStartSec=(\d+)$/m.exec(read("systemd/wim-agent-job@.service"))![1]);
+    const script = read("wim-agent-job");
+    const step = (name: string) => Number(new RegExp(`^${name}_TIMEOUT="\\$\\{WIM_AGENT_${name}_TIMEOUT:-(\\d+)\\}"$`, "m").exec(script)![1]);
+    const kit = JSON.parse(read("config/privileged.json")) as { lock: { waitSeconds: number }; timeoutSeconds: number; killGraceSeconds: number };
+    const runner = kit.lock.waitSeconds + kit.timeoutSeconds + kit.killGraceSeconds;
+    // What `wim agent init` writes for the same runner is within it too.
+    for (const s of [runner, PRIVILEGED_PEER_TIMEOUT]) expect(limit).toBeGreaterThanOrEqual(step("COLLECT") + s + step("POST") + 60);
   });
 
   it("the example peer config is valid and is the privileged layout: no code, sudo with no extra argument", () => {

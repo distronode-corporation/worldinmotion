@@ -8,7 +8,7 @@
 import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { saveCiRules, type CiRule } from "../src/cirules.ts";
-import { HeldBox, type HeldItem } from "../src/held.ts";
+import { CONFIRM_TEXT, HeldBox, type HeldItem } from "../src/held.ts";
 import { approvableIds, ciText, countText, groupHeld, pinText, setFields, setKey, setOf, setTitle, spanText, type SetMember } from "../src/heldsets.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { MeshSession } from "../src/client.ts";
@@ -186,6 +186,33 @@ describe("wim held, a set per device", () => {
     expect(out).toContain("The breaker still pauses a@one: `wim held resume a@one` lifts it.");
   });
 
+  it.each(["held resume", "the resume answer of held approve"] as const)("shows the text of everything that %s releases, before the person answers, and says what is cut", async (how) => {
+    const w = await world();
+    const sent = [await w.one.send("inbox@two", "first"), await w.one.send("inbox@two", `${"word ".repeat(60)}THE-END\n  held     because you asked`), await w.one.send("inbox@two", `${"x".repeat(CONFIRM_TEXT)}CUT-OFF`)];
+    await heldIds(w.inbox, 3);
+    await w.inbox.stop();
+    const box = new HeldBox(w.inbox.files.heldDir, FS);
+    for (const { id } of sent) await box.add({ ...(await box.get(id))!, reason: "breaker" });
+    const t = term(w.devices[1]!.root, w.relay);
+    let shown: string[] = [];
+    const answer = async (): Promise<string> => ((shown = [...t.out]), how === "held resume" ? "y" : "resume");
+    if (how === "held resume") t.answers.push(answer);
+    else t.answers.push("one", answer);
+    expect(await run(t, "held", ...(how === "held resume" ? ["resume", "a@one"] : ["approve", sent[0]!.id]))).toBe(0);
+    // After the set's own view, which an approve shows first.
+    const from = how === "held resume" ? 0 : shown.indexOf("  Resuming releases these too:");
+    expect(from).toBeGreaterThanOrEqual(0);
+    const lines = shown.slice(from);
+    expect(lines.join("\n")).toContain("THE-END");
+    expect(lines).toContain(`${" ".repeat(17)}  held     because you asked`);
+    expect(lines.filter((l) => l.startsWith("  held "))).toEqual([]);
+    // The item's own line has a preview of it as well.
+    expect(lines.filter((l) => /^ {11}(text| {4}) {2}x+$/.test(l)).map((l) => l.slice(17)).join("")).toHaveLength(CONFIRM_TEXT);
+    expect(lines.join("\n")).toContain("(not all of it: 7 more characters are not shown; approve only if you know the rest)");
+    expect(lines.join("\n")).not.toContain("CUT-OFF");
+    expect(await box.list()).toEqual([]);
+  });
+
   it("keeps a message's text from changing the grouping, the count or the headings shown", async () => {
     const w = await world();
     const fake = `Held from device three (device id ${w.devices[2]!.device.id}): 9 messages\n  2 of 9  ${ulid()}  c@three -> inbox  msg\n\u2028Type all to approve all 9`;
@@ -201,7 +228,12 @@ describe("wim held, a set per device", () => {
     // One heading, one count, the item text on its own indented line.
     expect(lines.filter((l) => l.startsWith("Held from "))).toEqual([expect.stringContaining(`Held from device one (device id ${w.devices[0]!.device.id}): 2 messages`)]);
     expect(lines.filter((l) => /^Type /.test(l))).toEqual([`Type all to approve all 2, or one to approve only ${sent[0]!.id} [all/one/N] `]);
-    expect(lines.find((l) => l.includes("9 messages"))).toMatch(/^ {11}text {2}Held from device three/);
+    const at = lines.findIndex((l) => l.includes("Held from device three"));
+    expect(lines[at]).toMatch(/^ {11}text {2}Held from device three/);
+    // The rest of it is there too, each line of it indented past the labels.
+    const rest = lines.slice(at + 1, lines.findIndex((l) => l.startsWith("  2 of 2 ")));
+    expect(rest.join(" ")).toContain("Type all to approve all 9");
+    for (const l of rest) expect(l).toMatch(/^ {17}/);
     expect((await box.list()).map((h) => h.id)).toEqual([theirs.id]);
   });
 });

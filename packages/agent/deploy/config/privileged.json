@@ -5,7 +5,7 @@
     "home": "/var/lib/wim-agent-worker",
     "cwd": "/var/lib/wim-agent-worker/work",
     "additionalDirectories": [
-      "/var/lib/wim-agent-worker/in"
+      "/var/lib/wim-agent-in"
     ]
   },
   "runDir": "/run/wim-agent",

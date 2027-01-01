@@ -12,7 +12,7 @@
 // something outside the sandbox: each check compares them first. Nobody is at the chat, so its
 // permissions are fixed (read-only, no network, no approvals), and Codex's answer must say they hold.
 
-import { promises as fs } from "node:fs";
+import { promises as fs, type BigIntStats } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml } from "smol-toml";
@@ -76,14 +76,25 @@ export async function findWim(path: string | undefined): Promise<string | undefi
   return undefined;
 }
 
-/** Whether two paths are one file or directory, by any name; no when one is not there. */
+/** `look`'s answer, or `none` when nothing is there. Any other error is thrown: a look that failed says nothing. */
+async function orNone<T>(look: Promise<T>, none: T): Promise<T> {
+  return look.catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return none;
+    throw error;
+  });
+}
+
+/** Whether two paths are one file or directory, by any name; no when one is not there. Rejects when that cannot be told. */
 export async function same(a: string, b: string): Promise<boolean> {
-  const [x, y] = await Promise.all([a, b].map((p) => fs.stat(p, { bigint: true }).catch(() => undefined)));
+  const [x, y] = await Promise.all([a, b].map((p) => orNone<BigIntStats | undefined>(fs.stat(p, { bigint: true }), undefined)));
   return x !== undefined && y !== undefined && x.dev === y.dev && x.ino === y.ino;
 }
 
-/** What in the Codex home `home` is not as wim printed it, or undefined. `theirs`: the person's own Codex homes. */
-export async function homeProblem(home: string, rules: string, theirs: readonly string[]): Promise<string | undefined> {
+/** What in the Codex home `home` is not as wim printed it, or undefined. `theirs`: the person's own Codex homes. A home that cannot be looked at is a problem too. */
+export const homeProblem = (home: string, rules: string, theirs: readonly string[]): Promise<string | undefined> =>
+  differs(home, rules, theirs).catch((error: unknown) => `the Codex home ${home} cannot be checked (${(error as Error).message}), and nothing starts until it can`);
+
+async function differs(home: string, rules: string, theirs: readonly string[]): Promise<string | undefined> {
   for (const other of theirs) if (await same(controlSocket(home), controlSocket(other))) return `${controlSocket(home)} is the socket of your own Codex (${other}): the headless chat needs an app-server of its own`;
   const text = await fs.readFile(join(home, "config.toml"), "utf8").catch(() => "");
   let found: Record<string, unknown> = {};
@@ -97,11 +108,11 @@ export async function homeProblem(home: string, rules: string, theirs: readonly 
   const again = (what: string): string => `print it again with wim codex panel-wake units --launchd ${what} and restart the headless app-server (docs/peers.md, answering with no panel open)`;
   if (odd.length > 0) return `${join(home, "config.toml")} is not as wim printed it (${odd.join(", ")}): ${again("config")}`;
   const dir = join(home, "rules");
-  const files = (await fs.readdir(dir).catch(() => [])).filter((f) => f.endsWith(".rules"));
+  const files = (await orNone(fs.readdir(dir), [])).filter((f) => f.endsWith(".rules"));
   const extra = files.find((f) => f !== RULES_FILE);
   if (extra !== undefined) return `${join(dir, extra)} would let Codex run more than wim's two commands: move it out of there, and restart the headless app-server`;
   if ((await fs.readFile(join(dir, RULES_FILE), "utf8").catch(() => "")).trimEnd() !== rules.trimEnd()) return `${join(dir, RULES_FILE)} is not as wim printed it: ${again("rules")}`;
-  for (const file of ["hooks.json", "environments.toml"].map((f) => join(home, f))) if (await fs.access(file).then(() => true, () => false)) return `${file} would run programs outside the sandbox: move it out of there, and restart the headless app-server`;
+  for (const file of ["hooks.json", "environments.toml"].map((f) => join(home, f))) if (await orNone(fs.access(file).then(() => true), false)) return `${file} would run programs outside the sandbox: move it out of there, and restart the headless app-server`;
   return undefined;
 }
 

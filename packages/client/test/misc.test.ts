@@ -7,7 +7,7 @@ import { basename, dirname, join } from "node:path";
 import { ulid, ulidTime } from "@worldinmotion/protocol";
 import { describe, expect, it } from "vitest";
 import { Breaker, clock, pauseNotice, pauseNoticeForAgent, releasedNotice, type Pause } from "../src/breaker.ts";
-import { cardFor, cardLabel, readBranch, sameCard } from "../src/cards.ts";
+import { CARD_LIMITS, cardFor, cardLabel, readBranch, sameCard } from "../src/cards.ts";
 import { credentialDirsFrom, mimeFor, safeFileName, saveReceived, secretsInFile, unsendable, wireFileName } from "../src/files.ts";
 import { frameEntry, History, renderForAgent, renderForPerson, type HistoryEntry } from "../src/history.ts";
 import { DEFAULT_BREAKER, type MeshConfig } from "../src/mesh.ts";
@@ -252,6 +252,12 @@ describe("cards", () => {
     await fs.writeFile(join(root, "repo", ".git", "HEAD"), "ref: refs/heads/feature/x\n");
     await fs.mkdir(join(root, "repo", "sub"), { recursive: true });
     expect(await readBranch(join(root, "repo", "sub"))).toBe("feature/x");
+    // Cut between characters, never inside one: half of one makes the whole card unsendable.
+    const long = `${"b".repeat(CARD_LIMITS.branch - 1)}😀`;
+    await fs.writeFile(join(root, "repo", ".git", "HEAD"), `ref: refs/heads/${long}more\n`);
+    expect(await readBranch(join(root, "repo"))).toBe(long);
+    const deep = join(root, `${"b".repeat(CARD_LIMITS.cwd - root.length - 2)}😀`);
+    expect((await cardFor(`${deep}more`, true, "/none")).cwd).toBe(deep);
     await fs.writeFile(join(root, "repo", ".git", "HEAD"), "0123456789abcdef0123\n");
     expect(await readBranch(join(root, "repo"))).toBe("detached 0123456789ab");
     await fs.writeFile(join(root, "repo", ".git", "HEAD"), "garbage\n");
@@ -263,6 +269,11 @@ describe("cards", () => {
     expect(await readBranch(join(root, "wt"))).toBe("wt-branch");
     await fs.writeFile(join(root, "wt", ".git"), `gitdir: ${join(root, "gitdirs", "wt")}\n`);
     expect(await readBranch(join(root, "wt"))).toBe("wt-branch");
+    // A pointer to a network path is not followed: on Windows, reading it would contact that host.
+    for (const slashes of ["//", "\\\\"]) {
+      await fs.writeFile(join(root, "wt", ".git"), `gitdir: ${slashes}${join(root, "gitdirs", "wt").replace(/^[\\/]+/, "")}\n`);
+      expect(await readBranch(join(root, "wt"))).toBeUndefined();
+    }
     await fs.mkdir(join(root, "odd"), { recursive: true });
     await fs.writeFile(join(root, "odd", ".git"), "nothing useful");
     await fs.mkdir(join(root, "odd2", ".git"), { recursive: true });

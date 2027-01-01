@@ -18,7 +18,7 @@ import { NAME_RE, noIcons, notice, oneLine, stamp, visible } from "./display.ts"
 import { ciKeptLine, ciList, ciPreview, type AdmittedOther, type CiList, type DeviceRef, type DeviceRow, type HeldRow, type JoinedDevice, type JoinRow } from "./protocol.ts";
 import { RequestError } from "./process.ts";
 import { heldKey, heldSetKey, presenceOf, type HeldSet, type Store } from "./state.ts";
-import { showThread, type Requester } from "./thread.ts";
+import { LANGUAGE, showThread, type Requester } from "./thread.ts";
 import { POLICY_LABEL, setCount, setSpan, type Nodes } from "./tree.ts";
 
 /** `send_file` waits for the upload, so it gets longer than a plain request. */
@@ -100,7 +100,10 @@ function reportSent(result: unknown): void {
   const r = result as SendResult;
   const rows = Array.isArray(r.results) ? (r.results as { to?: unknown; status?: unknown }[]) : [];
   const parts = rows.map((x) => `${String(x.to)}: ${String(x.status)}`);
-  void vscode.window.showInformationMessage(notice(`worldinmotion: sent. ${parts.length > 0 ? parts.join(", ") : "No recipients reported."}`));
+  const said = parts.length > 0 ? parts.join(", ") : "No recipients reported.";
+  // Any other status is a refusal.
+  if (rows.some((x) => ["routed", "queued", "held"].includes(String(x.status)))) void vscode.window.showInformationMessage(notice(`worldinmotion: sent. ${said}`));
+  else void vscode.window.showWarningMessage(notice(`worldinmotion: not sent. ${said}`));
 }
 
 /** The selection with its place, `path:start-end`, path relative to the workspace. */
@@ -282,12 +285,13 @@ export function setDetail(set: HeldSet, op: "approve" | "refuse", limit = DETAIL
 
 /**
  * "Show all": every item of the set in an editor, which scrolls where a modal cannot. It decides
- * nothing; the person decides from the Held view again once they have read it.
+ * nothing; the person decides from the Held view again once they have read it. The text is a
+ * peer's, so it opens in the thread language, which turns editor links off.
  */
 async function showFullSet(set: HeldSet, op: "approve" | "refuse"): Promise<void> {
   const verb = op === "approve" ? "Approve" : "Refuse";
   const content = `${setDetail(set, op, Number.POSITIVE_INFINITY)}\n\nNothing was decided. To decide, use ${verb} on this sender's row in the Held view.\n`;
-  const doc = await vscode.workspace.openTextDocument({ content, language: "plaintext" });
+  const doc = await vscode.workspace.openTextDocument({ content, language: LANGUAGE });
   await vscode.window.showTextDocument(doc, { preview: true });
 }
 
@@ -296,6 +300,8 @@ function approvable(set: HeldSet): string[] {
   return set.ids.filter((id) => set.rows.find((r) => r.id === id)!.pins === undefined);
 }
 
+/** The first button of a trust modal, so Enter trusts nothing. */
+export const NOT_NOW = "Not Now";
 /** "Keep them held": the modal's first button, so Enter decides nothing. */
 export const KEEP: vscode.MessageItem = { title: "Keep them held" };
 /** The close affordance: Escape and the dialog's close button decide nothing. */
@@ -539,6 +545,7 @@ async function changeTrust(d: Deps, row: DeviceRow, which: keyof typeof TRUST): 
   const choice = await vscode.window.showWarningMessage(
     `${t.button} the device "${visible(row.name)}"?`,
     { modal: true, detail: `Its inbound policy changes from ${row.policy} (${POLICY_LABEL[row.policy]}) to ${t.policy} (${POLICY_LABEL[t.policy]}). ${t.explain}` },
+    NOT_NOW,
     t.button,
   );
   if (choice !== t.button) return;
@@ -556,8 +563,9 @@ export async function resume(d: Deps, arg: unknown): Promise<void> {
   const node = d.nodes.ours(arg, "session");
   if (node === undefined) return;
   try {
-    const result = (await d.client.request("resume", { peer: node.address, ...signerCode(d) }, DECIDE_TIMEOUT_MS)) as { released?: unknown };
-    void vscode.window.showInformationMessage(notice(`worldinmotion: resumed ${node.address}; ${String(result.released ?? 0)} held messages released.`));
+    const result = (await d.client.request("resume", { peer: node.address, ...signerCode(d) }, DECIDE_TIMEOUT_MS)) as { released?: unknown; later?: unknown };
+    const later = typeof result.later === "number" ? `; ${result.later} more queued for review. Tasks may still require approval` : "";
+    void vscode.window.showInformationMessage(notice(`worldinmotion: resumed ${node.address}; ${String(result.released ?? 0)} held messages released${later}.`));
   } catch (e) {
     failure(`resume ${node.address}`, e);
   }
@@ -806,6 +814,7 @@ async function askOne(d: Deps, dev: DeviceRef, question: string): Promise<void> 
   const choice = await vscode.window.showWarningMessage(
     question,
     { modal: true, detail: `Trust its messages here: ${TRUST.trust.explain} Only for a device you would let type into your own terminal.` },
+    NOT_NOW,
     TRUST.trust.button,
     NOT_MINE,
   );

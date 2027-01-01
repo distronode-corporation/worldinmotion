@@ -9,8 +9,10 @@
 
 // The privileged runner and the files it reads are POSIX: their paths are joined as POSIX paths.
 import { posix } from "node:path";
+import { CLI_NAMES, loadCliConfig } from "./cli-runner.ts";
 import type { WorkerConfig } from "./config.ts";
 import type { NoNewPrivs, ProbeAnswer, ProbeOp, UserId } from "./probe.ts";
+import { RunnerConfigSchema } from "./sdk-runner.ts";
 
 /** One line: a check that passed, a problem, a check that could not run here, or a fact. */
 export interface Check {
@@ -38,7 +40,7 @@ export interface PrivilegedView {
   timeoutSeconds: number;
   killGraceSeconds: number;
   wakeCode?: { file: string } | { env: string };
-  worker: { user: string };
+  worker: { user: string; home: string; additionalDirectories: readonly string[] };
   runDir: string;
   statePath: string;
   /** The receiving session whose key files the runner reads to check each frame itself. */
@@ -83,6 +85,8 @@ export interface DoctorDeps {
   which: (command: string) => Promise<string | undefined>;
   /** The Agent SDK as this install would load it, or undefined when it is not installed. */
   sdk: () => { version: string } | undefined;
+  /** Why a direct runner's jobs may not have `cwd` as the directory they read (workdir.ts), or undefined. */
+  workdirProblem: (cwd: string, secrets: readonly string[]) => Promise<string | undefined>;
   loadPrivileged: (path: string) => Promise<PrivilegedView>;
   sudoersLine: (peerUser: string) => string;
   noNewPrivs: (service: string) => Promise<NoNewPrivs>;
@@ -113,7 +117,7 @@ export function privilegedRunner(config: WorkerConfig, launcher: string): boolea
   return command === launcher || ((command === "sudo" || command.endsWith("/sudo")) && args.includes(launcher));
 }
 
-/** Whether the runner is one of this package's own, which load the Agent SDK. */
+/** Whether the runner is one of this package's own. All but those with `--cli` load the Agent SDK. */
 export function builtInRunner(config: WorkerConfig, launcher: string): boolean {
   const { command, args } = config.runner;
   // `wim agent runner`, from the bundle (node wim.mjs agent runner) or an installed wim.
@@ -182,7 +186,10 @@ export async function runDoctor(input: DoctorInput, deps: DoctorDeps, emit: (c: 
     await direct(config, deps, peer, as, noMetadata, asRoot, say);
   }
 
-  if (builtInRunner(config, input.launcherPath)) sdk(deps, say);
+  const { args } = config.runner;
+  const ours = builtInRunner(config, input.launcherPath);
+  if (ours && args.includes("--cli")) say(info(`runner ${args[args.indexOf("--cli") + 1]} starts that CLI: the Agent SDK check is skipped`));
+  else if (ours) sdk(deps, say);
   else say(info(`runner ${config.runner.command} is your own: the Agent SDK check is skipped`));
   return problems;
 }
@@ -255,8 +262,9 @@ async function direct(
 }
 
 /**
- * The built-in runner's own config (`--config`): it refuses a profile it does not list, so each
- * profile the worker accepts must be there, and any key file must be the peer user's alone.
+ * The built-in runner's own config (`--config`): it names the one directory a job may read, which
+ * must hold no key. It refuses a profile it does not list, so each profile the worker accepts must
+ * be there, and any key file must be the peer user's alone.
  */
 async function directProfiles(config: WorkerConfig, deps: DoctorDeps, peer: UserId | undefined, as: As, asRoot: string, say: (c: Check) => void): Promise<void> {
   if (!builtInRunner(config, "")) {
@@ -267,12 +275,29 @@ async function directProfiles(config: WorkerConfig, deps: DoctorDeps, peer: User
   const at = args.indexOf("--config");
   const path = at === -1 ? undefined : args[at + 1];
   if (path === undefined) {
+    say(problem("the built-in runner needs `--config <runner.json>`, which names the one directory a job may read (`cwd`)"));
     if (config.profiles !== undefined) say(problem(`the built-in runner refuses a profile its config does not list: give it \`--config <runner.json>\` listing ${config.profiles.allowed.join(", ")}`));
     return;
   }
-  let rc: { keyFile?: unknown; profiles?: Record<string, { keyFile?: unknown }> };
+  let rc: { cwd?: unknown; tools?: unknown; keyFile?: unknown; profiles?: Record<string, { keyFile?: unknown }> };
   try {
-    rc = JSON.parse(await deps.readText(path)) as typeof rc;
+    const raw: unknown = JSON.parse(await deps.readText(path));
+    if (!args.includes("--cli")) {
+      const parsed = RunnerConfigSchema.safeParse(raw);
+      if (!parsed.success) {
+        say(problem(`runner config ${path}: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`));
+        return;
+      }
+      rc = parsed.data;
+    } else {
+      const named = args[args.indexOf("--cli") + 1];
+      const cli = CLI_NAMES.find((n) => n === named);
+      if (cli === undefined) {
+        say(problem(`the built-in runner's --cli is ${CLI_NAMES.join(" or ")}`));
+        return;
+      }
+      rc = loadCliConfig(cli, raw);
+    }
   } catch (err) {
     say(problem(`runner config ${path}: ${codeOf(err)}`));
     return;
@@ -282,6 +307,16 @@ async function directProfiles(config: WorkerConfig, deps: DoctorDeps, peer: User
     say(Object.hasOwn(listed, name) ? ok(`profile ${name} is in the runner config ${path}`) : problem(`profile ${name}: the worker accepts it, but the runner config ${path} does not list it`));
   }
   const keys = [rc.keyFile, ...Object.values(listed).map((p) => p.keyFile)].filter((k): k is string => typeof k === "string");
+  if (rc.tools !== "none") {
+    if (typeof rc.cwd !== "string") say(problem(`runner config ${path} names no \`cwd\`: set it to the one directory a job may read`));
+    else {
+      const bad = await deps.workdirProblem(rc.cwd, keys);
+      const kind = await deps.stat(rc.cwd).then((st) => st.kind, codeOf);
+      if (bad !== undefined) say(problem(`runner config ${path}: ${bad}`));
+      else if (kind !== "dir") say(problem(`runner config ${path}: cwd ${rc.cwd} is not a directory (${kind})`));
+      else say(ok(`a job can read the files under ${rc.cwd}, and nothing else with the runner's read-only tools`));
+    }
+  }
   for (const file of keys) await peerSecret("key file", file, deps, peer, as, asRoot, say);
 }
 
@@ -415,6 +450,11 @@ async function privileged(
   else if (peer !== undefined && job.uid === peer.uid) say(problem(`job user ${p.worker.user} is the peer user: give jobs their own user`));
   else await noMetadata("job user", job);
   if (peer !== undefined) await noMetadata("peer user", peer);
+
+  // A scheduled job's inputs are written by root, so only root may change where they are.
+  for (const d of p.worker.additionalDirectories) {
+    if (d.startsWith(`${p.worker.home}/`)) say(problem(`worker.additionalDirectories: ${d} is in the job user's own home, and only root may be able to change where a scheduled job's inputs are: move it to /var/lib/wim-agent-in (docs/deploy.md, "Upgrading")`));
+  }
 
   // The runner runs this same node and wim.mjs as root: nobody else may be able to change them.
   const code = await deps.codeProblem().catch((err: unknown) => `it could not be checked (${codeOf(err)})`);

@@ -314,6 +314,21 @@ function valueLines(text: string): string[] {
   return text.split("\n").flatMap((line) => pieces(line.replaceAll("\t", TAB)).map((l, i) => `${i === 0 ? "  | " : "  + "}${l}`));
 }
 
+/** A word in a script written from right to left (the blocks Unicode gives those). */
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}][\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}\p{M}]*/gu;
+/** Left-to-right mark: it has no width, and a window takes it for a letter written from left to right. */
+const LRM = "\u200e";
+
+/**
+ * A line that a window shows in the order it is in. Without the marks, the signs and words between
+ * two right-to-left words would trade places, so a command would not read in the order it runs in
+ * and a comment could seem to hold what runs. Each such word itself still reads from the right.
+ */
+function leftToRight(line: string): string {
+  const marked = line.replace(RIGHT_TO_LEFT, `$&${LRM}`);
+  return marked === line ? line : LRM + marked;
+}
+
 /**
  * The whole request as the signer shows it: who asks, where, the tool and every argument, each value
  * marked line by line. `cannot`: it does not fit, and part of a call is never shown for the whole.
@@ -337,5 +352,5 @@ export function permitView(r: PermitRequest, device: string): { lines: string[] 
   ];
   // An argument's name stands in the signer's own line, unmarked, so one whose line would wrap is not shown.
   if (labels.some((l) => pieces(l).length > 1) || lines.length > VIEW.lines || lines.join("\n").length > VIEW.chars) return { cannot: "it is too long to show whole" };
-  return { lines };
+  return { lines: lines.map(leftToRight) };
 }

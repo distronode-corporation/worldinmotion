@@ -2,7 +2,7 @@
   "mcpServers": {
     "worldinmotion": {
       "command": "npx",
-      "args": ["-y", "worldinmotion@2.3.0", "mcp", "--kind", "claude-code"]
+      "args": ["-y", "worldinmotion@3.0.0", "mcp", "--kind", "claude-code"]
     }
   }
 }

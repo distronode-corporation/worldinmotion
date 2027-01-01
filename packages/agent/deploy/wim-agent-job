@@ -37,7 +37,7 @@
 set -euo pipefail
 
 JOBS_DIR="${WIM_AGENT_JOBS_DIR:-/etc/wim-agent/jobs}"
-IN_ROOT="${WIM_AGENT_IN_ROOT:-/var/lib/wim-agent-worker/in}"
+IN_ROOT="${WIM_AGENT_IN_ROOT:-/var/lib/wim-agent-in}"
 WORKER_GROUP="${WIM_AGENT_WORKER_GROUP:-wim-agent-worker}"
 RUNNER="${WIM_AGENT_RUNNER:-/usr/local/sbin/wim-agent-privileged-runner}"
 COLLECT_TIMEOUT="${WIM_AGENT_COLLECT_TIMEOUT:-600}"
@@ -52,6 +52,25 @@ owned_safely() {
   local owner mode
   owner="$(stat -c %u "$1")" mode="$(stat -c %a "$1")"
   [ "$owner" = "$(id -u)" ] && (( (8#$mode & 8#022) == 0 ))
+}
+
+# fixed_place <directory>: nobody but the user running this can rename, replace or
+# redirect it. It is that user's own and not writable by group or other; no part of
+# its path is a link; and every directory above it belongs to that user or root and
+# is not writable by others either, or is sticky like /tmp, where only an entry's
+# owner may move it.
+fixed_place() {
+  local p="$1" owner mode
+  case "$p/" in /*) ;; *) return 1;; esac
+  case "$p/" in *//*|*/./*|*/../*) return 1;; esac
+  [ -d "$p" ] && owned_safely "$p" || return 1
+  while [ -n "$p" ]; do
+    [ ! -L "$p" ] || return 1
+    p="${p%/*}"
+    owner="$(stat -c %u "${p:-/}")" mode="$(stat -c %a "${p:-/}")"
+    [ "$owner" = 0 ] || [ "$owner" = "$(id -u)" ] || return 1
+    (( (8#$mode & 8#022) == 0 || (8#$mode & 8#1000) != 0 )) || return 1
+  done
 }
 
 # read_conf <file>: sets ENABLED and PROFILE; any other key is an error.
@@ -77,11 +96,12 @@ MAX_REQUEST_BYTES=1056768
 
 # request <id> <profile> <text-file>: the RUNNER contract v2 object. A local job
 # carries no signed frame: the runner accepts "local" only from root outside
-# sudo, with allowLocal on. Exits 3 when the request is over the limit.
+# sudo, with allowLocal on. The runner takes the profile from the text alone, so
+# the job's profile goes in front of it. Exits 3 when the request is over the limit.
 request() {
   node -e '
 const [id, profile, file, max] = process.argv.slice(1);
-const text = require("node:fs").readFileSync(file, "utf8");
+const text = (profile === "" ? "" : profile + ": ") + require("node:fs").readFileSync(file, "utf8");
 const body = Buffer.from(JSON.stringify({ v: 2, id, from: { device: "local", address: "local@localhost" }, profile, text }), "utf8");
 if (body.length > Number(max)) process.exit(3);
 process.stdout.write(body);
@@ -102,6 +122,8 @@ main() {
   [ -r "$dir/prompt.md" ] || die "no $dir/prompt.md" 78
   read_conf "$dir/job.conf"
   [ "$ENABLED" = yes ] || { log "$job is off (enabled=no)"; exit 0; }
+
+  fixed_place "$IN_ROOT" || die "$IN_ROOT must be a directory of $(id -un)'s that nobody else can change, move or link away, and so must every directory above it (docs/deploy.md, step 2 and \"Upgrading\")" 78
 
   local stamp in rc
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"

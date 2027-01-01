@@ -13,85 +13,271 @@ body line with a bracket.
 
 ## [Unreleased]
 
+## [3.0.0] - 2027-01-01
+
+Read the update notes at the end before you update a relay you host, or only some of your devices.
+
 ### Added
 
 - **`wim board` shows what each agent session on this computer is doing.** Working, waiting for you, idle,
-  stopped, no news, with the sessions that need you first. The same list is a Board group at the top
-  of the Mesh view in VS Code, with the number that need you on the view and in the status bar.
-  `--watch` keeps it current and `--json` is for scripts. `wim board on` also asks agents for one short line
-  about their work. Nothing of it leaves the computer ([docs/board.md](docs/board.md)).
-- **`wim codex desktop-wake` wakes a chat in the ChatGPT desktop app, on macOS and Linux
-  (experimental).** You choose one chat by its id. When a message from a device you trust waits, wim
-  queues one fixed notice for that chat with the app's own `codex queue` and opens its wake link. The
-  notice says how many messages wait and how to read them, never what they say. It is off until you
-  start it, needs ChatGPT 26.1218 or newer and does nothing while the app is closed. `wim codex
-  desktop-wake unit` prints a launchd agent or a systemd user service
-  ([docs/peers.md](docs/peers.md#waking-a-chat-in-the-chatgpt-app-experimental)).
+  stopped or no news, with the sessions that need you first. The same list is a Board group at the top of
+  the Mesh view in VS Code, with the number that need you on the view and in the status bar. `--watch`
+  keeps it current and `--json` is for scripts. `wim board on` also asks agents for one short line about
+  their work. Nothing of it leaves the computer ([docs/board.md](docs/board.md)).
+- **The board can show the sessions of your other devices too.** Run `wim board share on` once on each
+  device, or click Share in the Board group in VS Code. It is off until you do, and is set for each mesh on
+  its own. What your sessions do is then encrypted for the devices you trust, and the other devices of the
+  mesh no longer see these sessions' folder and branch. `wim board slots` sets how many sessions a device's
+  heading counts of.
+- **The `/wim` pane in Claude Code starts with the board.** Sessions that need you are at the top, then
+  messages held for your approval, then the sessions that run. Offline sessions, leases and quiet notices
+  are one line each that opens with a press. While the pane is open, the board is never older than 5
+  seconds, and reading it starts no turn. It works in the terminal and in the Code tab of the Claude Desktop
+  app.
+- **`wim codex desktop-wake` wakes a chat in the ChatGPT desktop app, on macOS and Linux (experimental).**
+  You choose one chat by its id. When a message from a device you trust waits, wim queues one fixed notice
+  for that chat with the app's own `codex queue` and opens its wake link. The notice says how many messages
+  wait and how to read them, never what they say. It is off until you start it, needs ChatGPT 26.1218 or
+  newer, and does nothing while the app is closed. `wim codex desktop-wake unit` prints a launchd agent or a
+  systemd user service ([docs/peers.md](docs/peers.md#waking-a-chat-in-the-chatgpt-app-experimental)).
 - **`wim codex panel-wake --mode headless` answers with no Codex panel open (experimental).** wim keeps one
-  Codex chat for the session, in a Codex home and an app-server of its own. The chat cannot change files
-  or approve anything, but it can read every file your account can and send it to your mesh: use it only
-  with senders you would give those files to. `units` prints everything the setup needs. Without `--mode`,
+  Codex chat for the session, in a Codex home and an app-server of its own. The chat cannot change files or
+  approve anything, but it can read every file your account can and send it to your mesh: use it only with
+  senders you would give those files to. `units` prints everything the setup needs. Without `--mode`,
   nothing changes. It was not yet tried with a real Codex
   ([docs/peers.md](docs/peers.md#answering-with-no-panel-open)).
-
-- **`wim night-watch` can wake a session on a schedule when CI notices or alerts wait.** Add `checkin`
-  to its config, with one interval for the day and one for your quiet hours. The agent is told how many
-  new items wait, and nothing happens when there are none. If you set `immediateAt`, a critical alert or a failed
-  pipeline does not wait for the next check-in. Run `wim night-watch enable` in your terminal to allow the schedule, and again after you change it
-  ([docs/night-watch.md](docs/night-watch.md#check-ins)).
-- **`wim peers` can show which version each session runs.** The listing, `--probe`, `--json`, the
-  `peers` tool, the Claude Code plugin and VS Code show the program and version a session names. No
-  session names it yet: clients up to 2.3 would show no folder or branch for one that does, so this
-  release learns to read it and a later one sends it (SPEC section 17).
+- **`wim night-watch` can wake a session on a schedule when CI notices or alerts wait.** Add `checkin` to its
+  config, with one interval for the day and one for your quiet hours. The agent is told how many new items
+  wait, and nothing happens when there are none. If you set `immediateAt`, a critical alert or a failed
+  pipeline does not wait for the next check-in. Run `wim night-watch enable` in your terminal to allow the
+  schedule, and again after you change it ([docs/night-watch.md](docs/night-watch.md#check-ins)).
+- **`wim peers` can show which version each session runs.** So can `--probe`, `--json`, the `peers` tool, the
+  Claude Code plugin and VS Code. No session names its version yet: clients up to 2.3 would show no folder
+  or branch for one that does. This release learns to read it, and a later one sends it (SPEC section 17).
 
 ### Changed
 
 - **`wim` refuses `--as` or `--mesh` given twice.** Before, the last one counted.
-- **The commands that verify a download also check the release tag.** `gh attestation verify` now
-  names `release.yml` and the version's tag, for `wim.mjs` and for the relay image, so it accepts only
-  what that release built ([docs/install.md](docs/install.md)).
+- **The commands that verify a download also check the release tag.** `gh attestation verify` now names
+  `release.yml` and the version's tag, for `wim.mjs` and for the relay image, so it accepts only what that
+  release built ([docs/install.md](docs/install.md)).
 
 ### Fixed
 
-- **A night watch alert that no session takes is phoned on time when the computer's clock is set back.** The
-  wait for the session went by that clock, so setting it back by an hour could delay the call by as much.
-- **A device that joins again after a refused join gets its answer.** `wim join` with a second invite
-  now finishes as soon as an admin admits the device. Before, it could wait until that invite expired
-  and then fail, although the device was in the mesh. So could a device that was admitted already and
-  joined with a new invite. The fix is in the relay, so a relay you host needs the update (SPEC section 5).
-- **A device that waits to join with several invites is trusted as your own only if every one of them
-  was for your own device.** A request you refused no longer waits. Before, the oldest request decided, so
-  an earlier invite could give trust that the later one did not. When the trust is not given, `wim` says so
-  and names the command that adds it. All of those invites are then used. Nor is the trust given while
-  another device waits under the same name, or while `wim` cannot check every waiting request.
-- **`wim invite` asks only about the invite it made.** If another device waits with another invite, it
-  says so once; `wim devices pending` shows it. When the invite expires, it no longer claims that nobody used it.
-- **The first `wim peers` in a large mesh shows every session's folder and branch.** The relay sends them in
-  parts when there are many, and a listing now waits for the last one, for a few seconds at most. A
-  session that runs for weeks also no longer keeps what it knew of sessions that ended.
-- **A read error no longer makes a session forget the tasks it sent.** While the record of sent tasks
-  cannot be read, a new task is refused before it leaves, and the record stays as it is.
-- **A message that cannot be saved for a moment is no longer lost when another follows it.** What came
-  after it now waits for it, and all of it arrives, once, when the session connects again.
-- **A listing shows only the card a session sent itself.**
-- **A relay keeps a limited record of roster forks for each mesh.** It takes a fork report only for
-  rosters that follow one it holds, keeps each pair once, and limits how often a session or device can
-  report. A device whose pinned roster does not match is noted once, under a separate limit. Rows an
-  older relay kept are trimmed to the same limits, repeats first and at most 1,000 a sweep; while
-  more than that are left, a new fork is not stored. It is then only logged, up to the limit for a
-  device's reports; past that limit it is neither. Clients need no change (SPEC section 4, SECURITY-MODEL
-  section 6.4).
+#### Messages
+
+- **A message is no longer lost when this computer cannot read or save a file for a moment.** An unread message
+  whose file could not be read was deleted and reported as delivered. One that waited for a newer device list, or for
+  a key another session had just made, was dropped. One that could not be saved was lost when another followed
+  it. They now wait, are tried again, and arrive once. What cannot be read for 10 minutes on end no longer
+  holds back what came after it, and the log names it.
+- **Messages that wait for a newer device list are taken in the order they were sent,** also when the sender's clock was
+  set back meanwhile. Before, an earlier one could be dropped.
+- **The `ask` tool loses no result.** One that came just before the timeout was answered with `pending` and was not
+  in the inbox either. A second one that came early was confirmed to its sender and shown to nobody.
+- **`wim send` no longer says that a running `wim watch` did not take a message that it sent.** When the watch took
+  it at the very end of the wait, trying again sent the message twice. The command now says that the outcome is
+  unknown.
+- **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only.** On Windows
+  another program can hold its file. After about 48 hours wim pushed such a message again.
+- **Waits no longer get longer when the computer's clock is set back.** `wim send --wait`, `--wait-idle` and `wim
+  wait-idle` end at their timeout, a dead connection is noticed within 90 seconds, and a night watch alert that
+  no session takes is phoned on time, with the right time to ring and to wait for a key. `wim
+  wait-idle` also ends when its 12 hours are over.
+- **A message that names a device list nobody has no longer makes the client ask the relay for it without end.**
+- **`wim history` shows a receipt that came very fast also with a small `--limit`.**
+- **An emoji with a skin tone that is joined to another one is shown whole to agents on Node 26.** Before, it came apart with
+  `<U+200D>` in the middle.
+
+#### Sessions, names and rooms
+
+- **A session goes on when its saved state is lost or damaged.** Before, a damaged file stopped it, and every `wim` command
+  that looks through the sessions, until somebody deleted the file. When the file was gone, or had lost its message count,
+  peers dropped the session's next messages as already seen. Each session now keeps a second copy. It goes on from that
+  with its address, its rooms, its leases and what waits for it, and says so once. A damaged file is kept beside the new
+  one. When the copy is lost too, a new session starts and says where the files of the earlier one are. What a newer
+  version wrote is left alone, and the command says so.
+- **A session taken back no longer loses its next message.** When its last process had sent one more message just
+  before, the next one got a number that was used already, and the receiver dropped it. The same happened when
+  `rename` with `take` took the very session that asked. It now finds the offline one of that name, and nobody
+  takes a session that runs. In a container, where every start can get the same process number, a session that
+  a stopped process left no longer counts as running.
+- **A session that gets another name no longer loses the mail sent to the one it had.** A message or CI notice
+  sent just before a rename was refused and gone. So was what waited for `name-2` when that session came back
+  as `name`. It now arrives, also after two renames or a restart. What is sent to the old name later goes to
+  whoever has it then.
+- **A rename or a room join that the relay answers too late no longer confuses the next one.** The late answer was taken for
+  that of the next request, and mail to a new name that the relay had already given was dropped. Now the session connects
+  again and gets the mail for both names.
+- **Mail for a room is not lost when a session stops just as it joins or leaves.** The relay could have the session in a
+  room that the session did not list, and it dropped what came there. It now notes the room first, and asks the relay
+  before it drops mail for a room it does not list.
+- **`wim inbox` no longer misses waiting mail when `wim codex panel-wake` looks at the same moment.** It opened a
+  second session, `name-2`, and said that nothing was new. Now it waits for the check to end. Of two `wim inbox`
+  started at once for one session, the second says that the session is busy. Nor does `wim watch` start on a
+  second session when another command takes the name first.
+- **An answer to a `wim send` or `wim wait-idle` that ran beside another command of the same name is no longer
+  lost.** Such a command runs as `name-2`, and that session was ended when it was done, with what peers had just
+  sent to it. Now it stays offline, and the next such command uses it again. The command prints its address and
+  how to read what comes for it: `wim inbox --as name-2`.
+- **`wim approvals use`, `wim approvals accept` and `wim ping` no longer end a session of yours under
+  `WIM_TAKE=1`.** They took over the offline session of the name and ended it with what waited in it.
+- **wim no longer forgets what it knows when a file cannot be read for a moment.** It could forget the tasks it
+  had sent or had to answer, the names of leases, running pauses, or how to take a session back. While the
+  record of sent tasks cannot be read, a new task is refused before it leaves.
+- **`wim peers` shows every session's folder and branch.** In a large mesh the first listing missed some: it now
+  waits for the last part, for a few seconds at most. A very long name with an emoji no longer hides them. A
+  listing shows only what a session sent itself, and a session that runs for weeks no longer keeps what it knew
+  of sessions that ended.
+
+#### Other commands
+
+- **`wim inbox` exits `1` and says why when its output cannot be written,** to a full disk for one. Before, it
+  exited `0`.
+- **Ctrl-C ends `wim run` also when the agent ignores it.** Before, it could wait for ever.
+- **`wim test` passes in a temporary directory with a space in its name.**
+
+#### Held messages and the signer
+
+- **A held message is delivered once.** It could be delivered twice when it was approved in two terminals at once, when it
+  was approved again after an approval that stopped half way, or when a stored message could not be read as its session
+  started. While wim cannot tell whether it was delivered already, it stays held, and wim says which file it could not
+  read.
+- **Your approval is not used up while the held message cannot be read.** It waits up to 10 minutes. After that the message
+  stays held, and the log says to decide it again. An approval, a resume and the release after a pause also wait while it
+  is not known whether the message was delivered already.
+- **`wim held resume` no longer changes the files of a session that the same program runs.** That could set the session's
+  message count back, and peers then dropped its next message. The session now releases what it holds itself. The
+  command, VS Code and `wim events` (`later`) say how many messages that are.
+- **`wim signer encrypt` and `decrypt` convert every mesh or change nothing.** A file that could not be read was
+  skipped, and after `decrypt` the messages it was needed for could never be read. A run that was cut short is
+  finished by running it again, and `decrypt` asks before it gives up a key that does not open. Two at the same
+  time no longer lose keys: the second waits for the first. A signer that is starting meanwhile does not go on
+  with the old key file.
+
+#### Inviting and joining
+
+- **A device that joins again after a refused join gets its answer.** `wim join` with a second invite now finishes
+  as soon as an admin admits the device. Before, it could wait until that invite expired and then fail, although
+  the device was in the mesh. So could a device that was admitted already and joined with a new invite. This
+  repair is in the relay (SPEC section 5).
+- **An invite still works when another admin changes the mesh while it is being made.** Before, the new device
+  could be admitted and then never finish joining with that code.
+- **`wim invite` asks only about the invite it made.** If another device waits with another invite, it says so
+  once; `wim devices pending` shows it. When the invite expires, it no longer claims that nobody used it.
+
+#### Claude Code, Codex and VS Code
+
+- **In the Claude Desktop app, `/wim` before the first message says that the session has not started yet.** Before, it blamed Node.js. The session links by itself with its first message.
+- **In Claude Code, "Give to Claude" keeps the message in the pane when Claude did not take it,** after a Stop for
+  one. Before, it was then marked as dealt with. And `inbox` does not hand out a message a second time after the
+  plugin could not write how far it had got.
+- **A reloaded Codex or Antigravity panel that gets another address is told which one it may have had.** Its first
+  notice names the sessions of that folder that were renamed and are offline, with their unread messages, and how
+  to take one back. Before, it said so only when there were two or more.
+- **VS Code: seven repairs.** A second window shows and announces its own messages, not those of the first. A send
+  that every recipient refused is a warning, not "sent". A device that replaces a removed one under the same name
+  stays listed. The unread count no longer counts messages that are not kept. After a setting that cannot work,
+  the client is started again less and less often, not every second. A session's new name shows on its messages
+  right after a rename. No message is missed when a long history was rotated while the computer slept.
+
+#### Bots, CI, A2A and agent workers
+
+- **`wim agent serve`, `wim bot`, `wim a2a`, `wim ci` and `wim alerts` end with an error once the relay refuses them
+  for good,** for example when the device was revoked. Before, they kept running and did nothing, so the service
+  that runs them never showed it.
+- **`wim agent serve`, `wim bot` and `wim a2a` no longer miss what waited for them.** A task or message sent while
+  they were offline could arrive before they listened, and was then never run or answered.
+- **A restart of `wim bot` no longer resets what a cut-short call may have cost.** The cost of a call is written
+  down before it is made. After a crash the highest it could have cost stays charged to that day.
+- **`wim bot` keeps a result that arrives while the model answers,** and keeps `maxChars` also for the new message: a
+  longer one is declined.
+- **A CI notice is not lost when the provider's answer breaks off.** GitHub's or GitLab's keys count as fetched only
+  once they were read whole. Until then the notice is kept and checked again.
+- **`wim ci notify` no longer says more than it knows.** Its line in the job's log said "delivered now" for a notice
+  that was only handed over, and told a GitLab job that the session was offline, which the relay never says.
+- **`wim ci` watching GitHub no longer uses more memory with every run.**
+- **The A2A gateway keeps a canceled task canceled, and its time limit counts from the start.** A cancel during the
+  send to the mesh was undone when the send ended, and a send that hung held the task for ever.
+- **A worker keeps to its limits.** It starts no task after its deadline, also when the computer slept meanwhile. A
+  job past its time limit no longer blocks the worker for good when a process it started holds the output open. A
+  job stopped while it starts makes no model call. A damaged job ledger counts as the day's limit reached,
+  whatever is damaged.
+- **Scheduled agent jobs run as they are set up.** A job with a profile other than the default was refused, systemd
+  ended a job that had waited for another one though it was within its own limits, and the example `repo-digest`
+  failed on a large commit. This needs the new kit: see the update notes.
+- **`wim agent doctor` no longer asks for the Claude Agent SDK on a Codex or Antigravity worker.**
+
+#### Night watch
+
+- **Night watch places no further call when every alert closed just before it.** It did not look again after the last
+  seconds of the wait. A look that fails does not end a call either: the calls go on.
+
+#### The relay
+
+These repairs are in the relay. A relay you host needs the update to get them.
+
+- **A relay that stops in the middle of its work loses no message and blocks no room.** After a crash or a power cut
+  at the wrong moment, a later message to a session could vanish though the sender saw `queued`, a room could take
+  nothing more, and a mesh that had just revoked a device could refuse every sign-in. What one request changes is
+  now stored as a whole, and answers go out after that. If the relay cannot store something, it closes that
+  connection and the client tries again. On Cloudflare the same could happen when an error, such as a full
+  database, came up halfway through a request, and is repaired in the same way.
+- **A session that connects again while its old connection is closing gets its answer.** On a relay on Cloudflare the
+  sign-in could fail when the old connection was gone but its close was not handled yet. Nor can the last words of
+  the old connection end a session that another one had since, with its queued mail.
+- **A relay keeps only a limited number of reports about conflicting device lists of a mesh.** A device could fill its
+  database with them. The relay now takes a report only when it fits a device list it holds, keeps each once, and limits
+  how often a session or device can report. What an older relay kept is trimmed to the same limits, little by little;
+  until that is done, a new report is only logged (SPEC section 4, SECURITY-MODEL section 6.4).
+- **On Cloudflare, a device that vanished is shown offline within about 6 minutes again.** Each time the relay paused
+  and woke, the silent time was counted from the start, so a frozen client could look connected for hours and
+  senders saw `routed`.
+- **On Cloudflare, a deleted mesh cannot come back.** The relay said a mesh was deleted before it had deleted it, so a
+  stop at that moment left the mesh in place. It is now deleted first, and so is a mesh that expired.
+- **On Cloudflare, the count of meshes stays right.** A mesh that could not be made, or a stop while one was deleted,
+  could leave its place counted for good, and a relay with `WIM_MAX_MESHES` could end up refusing every new mesh.
+  Places that were lost this way before the update stay counted.
 
 ### Security
 
-- **On Windows, a state directory you chose with `WIM_HOME` must be yours alone.** wim makes a new one
-  private, whatever the folder above it allows, and refuses an existing one that another account on the
-  computer can open. It names the first entry that is wrong and changes nothing. The default directory,
-  in your user profile, is used as before. If yours was open to someone you do not trust, revoke the
-  device and set it up again ([docs/configuration.md](docs/configuration.md#the-state-directory)).
-- **The client carries no `ws` older than 8.23.4.** It had a second copy, 8.23.1, from the library
-  `wim bot` uses for Gemini, with four published denial-of-service advisories. wim does not open a
-  WebSocket with that copy; its own connections already used 8.23.4.
+- **A device that waits to join with several invites is trusted as your own only if every one of them was for your own
+  device.** Before, the oldest request decided, so an earlier invite could give trust that the later one did not. A
+  request you refused no longer waits. Nor is the trust given while another device waits under the same name, or while
+  `wim` cannot check every waiting request. When it is not given, `wim` says so and names the command that adds it.
+  All of those invites are then used.
+- **On Windows, a state directory you chose with `WIM_HOME` must be yours alone.** wim makes a new one private, whatever
+  the folder above it allows, and refuses an existing one that another account on the computer can open. It names the
+  first entry that is wrong and changes nothing. The default directory, in your user profile, is used as before. If
+  yours was open to someone you do not trust, revoke the device and set it up again
+  ([docs/configuration.md](docs/configuration.md#the-state-directory)).
+- **The client carries no `ws` older than 8.23.4.** It had a second copy, 8.23.1, from the library `wim bot` uses for
+  Gemini, with four published denial-of-service advisories. wim does not open a WebSocket with that copy; its own
+  connections already used 8.23.4.
+- **The self-hosted relay and the client handle broken connections and malformed messages more strictly.** A relay you host gets its part with the update. The hosted relay needs nothing from you.
+- **`wim agent` workers are set up more strictly: read the update notes before you update one.** A worker with the built-in runner needs the one directory its jobs may read, and scheduled agent jobs need three changes by hand.
+- **Messages and approvals are handled more consistently when several sessions run on one computer.** The signer's windows look different on Linux. `wim held approve` and `wim held resume` show up to 4,000 characters of a message.
+- **Recovery, device list checks, the signer, VS Code and the CI watcher are more robust.** Run `wim signer autostart status` once, and enable an approvals login item again: both are rewritten. If your GitLab address redirects, set the final one as `baseUrl`. A relative `worldinmotion.wimPath` is now read from your home directory. A relay at a private address gets a full invite code, no short one.
+- **wim stops and says why when it cannot read or check a file it depends on.** This concerns `wim agent init`, a worker's directory and `wim agent doctor`.
+- **`wim agent init` never replaces a file,** also one that is made while it runs.
+- **The board, the Codex chat with nobody at it and the check-ins follow the same rules as the rest of wim** for files that cannot be read and for text that other agents wrote.
+
+### Update notes for 3.0.0
+
+- **Update the relay and the clients in any order.** 2.3 and 3.0 work together. Until the relay you use is
+  updated, its own repairs are missing.
+- **A relay you host repairs its database once it runs 3.0,** if an earlier stop left something half done, and then logs
+  `repaired`. On Cloudflare it does this for each mesh when the mesh is next used.
+- **A device that still has 2.3 gets the repairs of an updated relay too.** A session of it also keeps `name-2` until it
+  has read what waits there, so that mail is no longer lost when it comes back. Mail that is on its way while such a
+  session renames itself is still lost; that needs 3.0 on the device.
+- **On one computer, update everything that runs `wim` together:** the npm or Homebrew package, the Claude Code plugin and
+  the VS Code extension. Then restart what keeps running, a signer and `wim watch` too. Sessions still on 2.3 take no
+  night watch check-ins, though they still get its alerts.
+- **With `wim board share on`, a device on 2.3 lists your sessions without folder and branch.**
+- **Agent workers with the built-in runner** refuse their jobs, and say so in their log, until you name the one directory the jobs may read: `"cwd": "/path"` in the runner config, with `--config <runner.json>` in `runner.args`. `wim agent doctor` checks it.
+- **Agent workers with scheduled jobs:** install `wim-agent-job`, `wim-agent-job@.service` and `repo-digest/collect` again
+  from the new kit (`wim agent init --kit`).
 
 ## [2.3.0] - 2026-12-26
 
@@ -2508,7 +2694,8 @@ The first pre-release. The wire format and the commands may still change before 
   MCP clients (`docs/peers.md`), the threat model (`SECURITY-MODEL.md`), and the hosted relay's
   terms (`docs/hosted-relay.md`).
 
-[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/distronode-corporation/worldinmotion/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v3.0.0
 [2.3.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.3.0
 [2.2.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.2.0
 [2.1.0]: https://github.com/distronode-corporation/worldinmotion/releases/tag/v2.1.0

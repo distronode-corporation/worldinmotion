@@ -9,11 +9,15 @@ import type { Env } from "./config.ts";
 /** The registry object's name: there is one for the whole Worker. */
 export const REGISTRY_NAME = "registry";
 
+/** Starts the id of a mesh from before places had one, given to it when it is deleted. */
+export const UNPLACED = "old:";
+
 /**
  * How many meshes the relay holds, for the `WIM_MAX_MESHES` cap. A mesh object calls it only on
  * a `create` (`reserve` first, `release` if that create then fails) and when it deletes an
  * expired mesh (`release`), never per message. It counts meshes created since it was added; a
- * mesh created by an earlier version is not counted, and the count never goes below zero.
+ * mesh created by an earlier version is not counted, and its deletion never takes the count below the
+ * places that have an id.
  *
  * It also keeps the relay's secret for source keys (`sourceSecret`), which each Worker isolate
  * reads once.
@@ -30,12 +34,21 @@ export class MeshRegistry extends DurableObject<Env> {
     this.ctx.storage.sql.exec("INSERT INTO meshes (id, n) VALUES (0, ?) ON CONFLICT (id) DO UPDATE SET n = excluded.n", n);
   }
 
-  /** Counts one more mesh if fewer than `max` are held (`null`: no cap). Returns whether it did. */
-  reserve(max: number | null): boolean {
+  /** Counts one more mesh, by the id of its place, if fewer than `max` are held (`null`: no cap). Returns whether it did. */
+  reserve(max: number | null, id: string): boolean {
     const n = this.count();
     if (max !== null && n >= max) return false;
-    this.set(n + 1);
+    this.ctx.storage.transactionSync(() => {
+      this.ids("places").exec("INSERT INTO places (id) VALUES (?)", id);
+      this.set(n + 1);
+    });
     return true;
+  }
+
+  private ids(table: "places" | "released"): SqlStorage {
+    const sql = this.ctx.storage.sql;
+    sql.exec(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY)`);
+    return sql;
   }
 
   /**
@@ -49,8 +62,21 @@ export class MeshRegistry extends DurableObject<Env> {
     return sql.exec<{ v: string }>("SELECT v FROM secrets WHERE k = 'source'").one().v;
   }
 
-  /** One mesh fewer: a reservation that did not create, or a mesh that was deleted. */
-  release(): void {
-    this.set(Math.max(0, this.count() - 1));
+  /**
+   * Gives a place back: of a create that made no mesh, or of a mesh that was deleted. An object that
+   * did not hear the answer tells of it again, however late, so each id counts once: a place while it is
+   * held, and for a mesh from before places had ids the first time (those ids are kept for good; there
+   * is at most one for each such mesh).
+   */
+  release(id: string): void {
+    this.ctx.storage.transactionSync(() => {
+      const gone = id.startsWith(UNPLACED)
+        ? this.ids("released").exec("INSERT INTO released (id) VALUES (?) ON CONFLICT (id) DO NOTHING RETURNING id", id)
+        : this.ids("places").exec("DELETE FROM places WHERE id = ? RETURNING id", id);
+      if (gone.toArray().length === 0) return;
+      // Whether a mesh without a place was ever counted is not known: the places held are, and stay.
+      const held = this.ids("places").exec<{ n: number }>("SELECT COUNT(*) AS n FROM places").one().n;
+      this.set(Math.max(held, this.count() - 1));
+    });
   }
 }

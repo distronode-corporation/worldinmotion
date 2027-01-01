@@ -110,9 +110,11 @@ You do not set these; they are listed so that none is a surprise in a process li
 
 | variable | set by | for |
 |---|---|---|
+| `WIM_DIALOG_TEXT` | the signer, on macOS | the text of a dialog, for the `osascript` that shows it |
 | `WIM_HOSTED` | `wim run` | its agent's `wim mcp`, which then offers only `inbox`, `send`, `reply` and `peers` |
 | `WIM_SETUP_TOOL` | `wim setup` on Windows | the path of the program it runs through the shell (`claude`, `code`, `npm`) |
 | `WIM_AGENT_JOB` | `wim agent privileged` | one job's options, for the job process |
+| `WIM_AGENT_STATE_DIR` | `wim agent serve`, `wim agent run --once` | the worker's state directory, for its runner, which keeps a job from reading it |
 | `WIM_AGENT` | an agent host | one of the variables that mark a shell as an agent's: commands that need a person refuse while it is set (with `CLAUDECODE` and the others in SECURITY-MODEL.md section 7.2) |
 
 ## Relay variables

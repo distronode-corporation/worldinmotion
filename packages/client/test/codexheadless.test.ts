@@ -13,7 +13,7 @@ import { CHAT_MAX_MS, CHAT_MAX_TURNS, findWim, HEADLESS_CONFIG, headlessChat, he
 import { Backoff, check, connectCodex, controlSocket, KILL_FILE, REQUEST_MS, runPanelWake, TURN_MS, Turns, WAKES_FILE, WAKES_PER_HOUR, type PanelWakeOptions } from "../src/codexwake.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionFiles } from "../src/session.ts";
-import { itemName, type SpoolItem } from "../src/spool.ts";
+import { itemName, Spool, type SpoolItem } from "../src/spool.ts";
 import { announced, ANNOUNCED_TTL_MS, NOTHING_NEW } from "../src/wake.ts";
 import { FakeCodex, NO_ANSWER } from "./codex-fake.ts";
 import { fsOps, LOCK_HEARTBEAT_MS } from "../src/fsx.ts";
@@ -359,6 +359,22 @@ describe("the Codex home", () => {
       await fs.writeFile(join(w.home, name), "");
       await none(w, new RegExp(`${name.replace(".", "\\.")} would run programs outside the sandbox`));
       await fs.rm(join(w.home, name));
+    }
+    expect(await check(w.o)).toMatchObject({ woke: expect.any(String) });
+  });
+
+  it("starts nothing when it cannot be looked at, whichever look fails", async () => {
+    const w = await world({ theirs: ["/elsewhere"] });
+    await w.item();
+    const denied = (path: string) => Promise.reject(Object.assign(new Error(`EACCES: ${path}`), { code: "EACCES" }));
+    for (const [look, path] of [["readdir", join(w.home, "rules")], ["access", join(w.home, "hooks.json")], ["access", join(w.home, "environments.toml")], ["stat", controlSocket("/elsewhere")]] as const) {
+      const real = fs[look].bind(fs) as (...a: unknown[]) => Promise<never>;
+      const spy = vi.spyOn(fs, look).mockImplementation(((p: string, ...a: unknown[]) => (p === path ? denied(path) : real(p, ...a))) as never);
+      try {
+        await none(w, /the Codex home .* cannot be checked \(EACCES: .*\), and nothing starts until it can/);
+      } finally {
+        spy.mockRestore();
+      }
     }
     expect(await check(w.o)).toMatchObject({ woke: expect.any(String) });
   });
@@ -874,20 +890,42 @@ describe("a turn that nobody can help", () => {
     expect(w.told).toHaveLength(1);
   });
 
-  it("says in the log when the sender could not be told, or the mail not looked at", async () => {
+  it("says in the log when the sender could not be told", async () => {
     const w = await world();
     w.o.headless!.tell = () => Promise.reject(new Error("the relay is down"));
     w.f.turns("t1");
     await w.item();
     await check(w.o);
     expect(w.lines).toContain("the sender was not told: the relay is down");
-    await w.item();
-    w.f.handlers.set("turn/start", async (p, conn) => {
-      await fs.writeFile(join(w.root, "meshes", MESH, "mesh.json"), "{");
-      setImmediate(() => conn.send({ method: "turn/completed", params: { threadId: p["threadId"], turn: { id: "t1" } } }));
-      return { turn: { id: "t1" } };
-    });
-    expect(await check(w.o)).toMatchObject({ woke: expect.stringMatching(/the turn completed$/) });
+  });
+
+  it("keeps the turn on record until its mail could be looked at, and tells the sender then, once", async () => {
+    // The pauses say whether an item may wake at all, so a failed read of them settles nothing either.
+    for (const fault of ["config", "busy", "pauses"]) {
+      const w = await world();
+      const config = join(w.root, "meshes", MESH, "mesh.json");
+      const saved = await fs.readFile(config, "utf8");
+      const id = await w.item();
+      w.f.handlers.set("turn/start", async (p, conn) => {
+        if (fault === "config") await fs.writeFile(config, "{");
+        else if (fault === "pauses") await fs.mkdir(w.files.breakerPath);
+        else vi.spyOn(Spool.prototype, "unreadNow").mockResolvedValue({ items: [], whole: false });
+        setImmediate(() => conn.send({ method: "turn/completed", params: { threadId: p["threadId"], turn: { id: "t1" } } }));
+        return { turn: { id: "t1" } };
+      });
+      expect(await check(w.o)).toMatchObject({ woke: expect.stringContaining("the turn completed, but whether it read its messages is not known yet: ") });
+      expect(w.told).toEqual([]);
+      expect(await w.state()).toMatchObject({ turn: { items: [id] } });
+      // The same fault at the next check changes nothing either.
+      expect(await check(w.o)).toMatchObject({ why: expect.stringContaining("the app-server: ") });
+      expect(await w.state()).toMatchObject({ turn: { items: [id] } });
+      if (fault === "config") await fs.writeFile(config, saved);
+      else if (fault === "pauses") await fs.rmdir(w.files.breakerPath);
+      else vi.restoreAllMocks();
+      await check(w.o);
+      await check(w.o);
+      expect(w.told.map((t) => t.ids)).toEqual([[id]]);
+    }
   });
 
   it("goes on when the chat's file is gone or cannot be written during the turn", async () => {

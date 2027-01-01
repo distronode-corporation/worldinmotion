@@ -76,6 +76,22 @@ export class SeenStore {
   }
 
   /**
+   * Whether the session `receiver` may take a message that names `address`, one of this device's:
+   * the first session to ask, under the device-wide lock, and none after it until `until` (SPEC
+   * section 6, dedupe). Asked before the message is taken: the same session may ask again, so
+   * one it could not finish is taken when the relay brings it once more.
+   */
+  async claimAddressed(id: string, address: string, receiver: string, until: number, now: number): Promise<boolean> {
+    const named = key(id, `to ${address} `);
+    return withLock(`${this.path}.lock`, async () => {
+      const seen = await this.read();
+      if (Object.entries(seen).some(([k, t]) => k.startsWith(named) && k !== `${named}${receiver}` && t > now)) return false;
+      await writeJson(this.path, { v: 1, seen: { ...seen, [`${named}${receiver}`]: until } } satisfies SeenFile, this.env);
+      return true;
+    }, this.env);
+  }
+
+  /**
    * Single use across every process of the device: under the device-wide lock, reads the file
    * again and records every pair only when none of them is held yet. False when one is, and then
    * nothing is written. Two sessions that check and then add would both pass the check (SPEC

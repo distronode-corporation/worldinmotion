@@ -9,7 +9,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { join } from "node:path";
-import { b64u, bytesEqual, isName, LIMITS, randomBytes, RESULT_STATUSES, sanitizeForDisplay, utf8 } from "@worldinmotion/protocol";
+import { b64u, bytesEqual, isName, isRecoveryName, LIMITS, randomBytes, RESULT_STATUSES, sanitizeForDisplay, utf8 } from "@worldinmotion/protocol";
 import { z } from "zod";
 import { pauseEnd, pauseRule } from "./breaker.ts";
 import { ClientError, heldSendLine, MeshSession, prekeyNote, type PeerRow, type SendOutcome, type SessionOptions } from "./client.ts";
@@ -17,7 +17,7 @@ import { HISTORY_MAX, renderForAgent } from "./history.ts";
 import { setFields } from "./heldsets.ts";
 import { PING, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { NEEDS_SIGNER } from "./decisions.ts";
-import type { HeldItem } from "./held.ts";
+import { CONFIRM_TEXT, heldText, type HeldItem } from "./held.ts";
 import { ASSIGNMENT_WHERE } from "./offline.ts";
 import { asksFirst, isStalePeer, peerLine } from "./render.ts";
 import { ForgottenList, isForgotten } from "./forgotten.ts";
@@ -25,6 +25,7 @@ import { presenceOf, standbyNote } from "./standby.ts";
 import { POINTER_LEVELS, type Ancestor } from "./ancestry.ts";
 import { ensureDir, tryRemove, writeAtomic, writeJson } from "./fsx.ts";
 import { removePointer, writePointer } from "./hook.ts";
+import { boardWords, deviceOf } from "./board.ts";
 import { say, SAY_MAX, sayRefusal, sessionOpened } from "./work.ts";
 import { PermitAsker, type PermitCall } from "./permitask.ts";
 import { SessionFiles, SessionKeys } from "./session.ts";
@@ -143,7 +144,7 @@ export const HOSTED_TOOLS: readonly string[] = ["inbox", "send", "reply", "peers
  * person: approving, refusing and dismissing are mark files that the plugin's pane writes, and
  * `permit` hands on only a decision the person made and signed at the device they chose.
  */
-export const INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm", "leases", "status", "permit", "permit-done"] as const;
+export const INTERNAL_OPS = ["hello", "mode", "peers", "route", "held", "confirm", "leases", "board", "status", "permit", "permit-done"] as const;
 
 /** How long a stopping server waits for its open approval requests to be closed at the other device. */
 const CLOSE_MS = 2_000;
@@ -151,8 +152,7 @@ const CLOSE_MS = 2_000;
 /** How long the person has to answer a question about held items. */
 export const CONFIRM_MS = 5 * 60_000;
 
-/** How much of one item's text the form shows, and about how much text one form holds. */
-export const CONFIRM_TEXT = 4000;
+/** About how much text one form holds. */
 const CONFIRM_FORM = 2 * CONFIRM_TEXT;
 
 /**
@@ -160,10 +160,8 @@ const CONFIRM_FORM = 2 * CONFIRM_TEXT;
  * that none of its lines reads as another item or as the form's own words. A cut is said.
  */
 function formItem(h: HeldItem): string {
-  const text = [...sanitizeForDisplay(h.entry.text === "" ? h.preview : h.entry.text)];
-  const lines = text.slice(0, CONFIRM_TEXT).join("").split("\n").map((line) => `    ${line}`);
-  const cut = text.length - CONFIRM_TEXT;
-  return [`- ${sanitizeForDisplay(h.from)}, ${h.kind}:`, ...lines, ...(cut > 0 ? [`  (Not all of it: ${cut} more characters are not shown. Say yes only if you know the rest.)`] : [])].join("\n");
+  const { lines, cut } = heldText(h);
+  return [`- ${sanitizeForDisplay(h.from)}, ${h.kind}:`, ...lines.map((line) => `    ${line}`), ...(cut > 0 ? [`  (Not all of it: ${cut} more characters are not shown. Say yes only if you know the rest.)`] : [])].join("\n");
 }
 
 /** Items in the order given, in groups one form each can show. */
@@ -217,6 +215,8 @@ const Inputs = {
   _route: z.object({ to: z.string().min(1).max(256), token: z.string() }),
   _held: z.object({ token: z.string() }),
   _leases: z.object({ token: z.string() }),
+  // `columns`: how many the pane has for a row's words.
+  _board: z.object({ columns: z.number().int().positive().optional(), token: z.string() }),
   _status: z.object({ token: z.string().optional() }),
   _permit: z.object({ tool: z.string().max(200), input: z.string(), cwd: z.string() }),
   "_permit-done": z.object({ tool: z.string().max(200), input: z.string(), token: z.string() }),
@@ -510,7 +510,9 @@ export class WimMcp {
     // As MeshSession.deliver does: only an item that may start a turn (mayStartTurn) is pushed.
     // Taken once pushed; one that cannot be pushed stops this, and it and the rest wait for inbox.
     if (this.o.channel) {
-      for (const item of await s.spool.unread()) {
+      const { items, whole } = await s.spool.unreadNow();
+      if (!whole) s.pushLater();
+      for (const item of items) {
         if (!mayStartTurn(item)) continue;
         if (!(await this.pushChannel(s, item).then(() => true, () => false))) break;
         await s.take(item.cursor);
@@ -537,9 +539,10 @@ export class WimMcp {
    */
   private pushChannel(s: MeshSession, item: SpoolItem): Promise<void> {
     // One push of an id at a time: a redelivered frame and the startup pass over the unread spool
-    // can push the same item at once, and both would pass the check below. The second shares the first.
+    // can push the same item at once, and both would pass the check below. The second shares the first,
+    // and then marks its own copy (MeshSession.pushedBefore).
     const running = this.pushing.get(item.id);
-    if (running !== undefined) return running;
+    if (running !== undefined) return running.then(() => s.pushedBefore(item)).then(() => undefined);
     const run = this.pushOnce(s, item).finally(() => this.pushing.delete(item.id));
     this.pushing.set(item.id, run);
     return run;
@@ -549,13 +552,13 @@ export class WimMcp {
     // Pushed once only, across restarts (MeshSession.pushedBefore): resolving lets the copy be taken.
     // The record is written after the notification, not before: a crash between the two can push
     // a message twice, where recording first could lose it (taken, never pushed).
-    if (await s.pushedBefore(item.id)) return;
+    if (await s.pushedBefore(item)) return;
     await writeAtomic(s.files.presencePath, "busy-mesh", s.files.env);
     await this.server.notification({
       method: "notifications/claude/channel",
       params: { content: item.rendered, meta: { from: item.from, device: item.device, id: item.id, kind: item.kind } },
     } as never);
-    await s.markPushed(item.id);
+    await s.markPushed(item);
   }
 
   /**
@@ -796,7 +799,7 @@ export class WimMcp {
         const i = a as In<"history">;
         const entries = await s.history.query({ receipts: true, ...(i.peer === undefined ? {} : { peer: i.peer }), ...(i.limit === undefined ? {} : { limit: i.limit }), ...(i.before === undefined ? {} : { before: i.before }) });
         // History is rendered as information only, so reading any received item opens the window.
-        if (entries.some((e) => e.dir === "in")) s.informed();
+        if (entries.some((e) => e.dir === "in")) await s.informed();
         return text(entries.length === 0 ? "No history." : entries.map(renderForAgent).join("\n\n"));
       }
       case "rename": {
@@ -846,6 +849,12 @@ export class WimMcp {
         });
       case "_confirm":
         return json({ approved: await this.confirmHeld(s, (a as { ids: string[] }).ids) });
+      case "_board": {
+        // From files and from what this session already knows of its peers: nothing is asked of the relay.
+        const devices = s.roster.devices.filter((x) => !isRecoveryName(x.name));
+        const peers = s.link?.isOpen === true ? s.knownPeers({ forPane: true }) : undefined;
+        return json(await boardWords({ root: this.o.stateDir!.path, files: s.mesh, device: deviceOf(s.address), devices, peers, env: s.mesh.env, now: Date.now() }, (a as { columns?: number }).columns));
+      }
       case "_leases":
         return json({ leases: (await s.listLeases()).map((l) => ({ name: sanitizeForDisplay(l.name), holder: l.holder, expires_at: l.expires_at })) });
     }
@@ -892,15 +901,23 @@ export class WimMcp {
     await this.confirmTake(s, name, left);
     const o = this.sessionOpts!;
     // Checked again, now with its lock: another process may have taken it while the person answered.
-    const next = await MeshSession.claim({ ...o, name });
+    const next = await MeshSession.claim({ ...o, name }, s.sid);
     if (next === undefined) throw new ClientError(`cannot take ${name}: that offline session is gone`, "not_found");
-    // The session given up no longer wakes this agent; use() points `wim hook` at the one taken over.
-    await removePointer(s.files.dir, s.files.env);
-    await s.stop({ ended: () => s.holdsNothing() });
-    const keys = new SessionKeys(o.mesh, o.env, o.now ?? Date.now);
-    for (const key of this.keys) await keys.remember(key, next.sid, next.state.resume);
-    this.opening = this.use(next);
-    await this.opening;
+    try {
+      // The same agent goes on there, so what it was handed here counts there too.
+      if (await s.isDerived()) await next.informed();
+      // The session given up no longer wakes this agent; use() points `wim hook` at the one taken over.
+      await removePointer(s.files.dir, s.files.env);
+      await s.stop({ ended: () => s.holdsNothing() });
+      const keys = new SessionKeys(o.mesh, o.env, o.now ?? Date.now);
+      for (const key of this.keys) await keys.remember(key, next.sid, next.state.resume);
+      this.opening = this.use(next);
+      await this.opening;
+    } catch (error) {
+      // Not this server's session yet (use), so nothing else would let go of it. What comes out is why it failed.
+      if (this.session !== next) await next.stop().catch(() => undefined);
+      throw error;
+    }
     return `This session is now ${next.address}: it took over that offline session. A notice follows with what came with it.`;
   }
 

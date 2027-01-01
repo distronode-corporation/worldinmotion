@@ -8,7 +8,7 @@
 
 import { isUlid, sanitizeForDisplay, type FileInfo } from "@worldinmotion/protocol";
 import { join } from "node:path";
-import { listDir, listFiles, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeEmpty, writeJson, type FsEnv } from "./fsx.ts";
+import { listDir, listFiles, readJson, readUndamaged, removeFile, tryRemove, withLock, writeAtomic, writeEmpty, writeJson, type FsEnv } from "./fsx.ts";
 import type { Pause } from "./breaker.ts";
 import type { Decision } from "./decisions.ts";
 import type { HistoryEntry } from "./history.ts";
@@ -60,6 +60,18 @@ export function preview(text: string, max = 120): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+/** How much of one held item's text the person is shown before they decide. */
+export const CONFIRM_TEXT = 4000;
+
+/**
+ * The text an approval covers, for the person who decides: not a preview of it, its lines apart and
+ * safe to show. `cut`: how many more characters there are, which whoever shows it must say.
+ */
+export function heldText(h: Pick<HeldItem, "entry" | "preview">): { lines: string[]; cut: number } {
+  const text = [...sanitizeForDisplay(h.entry.text === "" ? h.preview : h.entry.text)];
+  return { lines: text.slice(0, CONFIRM_TEXT).join("").split("\n"), cut: Math.max(0, text.length - CONFIRM_TEXT) };
+}
+
 export class HeldBox {
   readonly dir: string;
   private readonly env: FsEnv;
@@ -76,18 +88,19 @@ export class HeldBox {
     await writeJson(this.path(item.id), item, this.env);
   }
 
+  /** One held item; undefined when it is not held or its file is damaged. Rejects when it cannot be read now. */
   async get(id: string): Promise<HeldItem | undefined> {
     if (!isUlid(id)) return undefined;
-    const raw = (await readJson(this.path(id)).catch(() => undefined)) as HeldItem | undefined;
+    const raw = (await readUndamaged(this.path(id))) as HeldItem | undefined;
     return raw?.id === id ? raw : undefined;
   }
 
-  /** Held items, oldest first. */
+  /** Held items, oldest first. One that cannot be read now is left out; `count` has it. */
   async list(): Promise<HeldItem[]> {
     const out: HeldItem[] = [];
     for (const name of (await listDir(this.dir)).sort()) {
       const id = name.endsWith(".json") ? name.slice(0, -5) : "";
-      const item = await this.get(id);
+      const item = await this.get(id).catch(() => undefined);
       if (item !== undefined) out.push(item);
     }
     return out.sort((a, b) => a.at - b.at);
@@ -114,9 +127,22 @@ export class HeldBox {
     await writeEmpty(join(this.dir, `${id}.delivered`), this.env);
   }
 
-  /** Whether `id` was written to the spool already (markDelivered). */
+  /** Whether `id` was written to the spool already (markDelivered). By the mark's name: it has no content to read. */
   async wasDelivered(id: string): Promise<boolean> {
-    return (await readText(join(this.dir, `${id}.delivered`))) !== undefined;
+    return (await this.deliveredMarks()).includes(id);
+  }
+
+  /**
+   * The ids that were delivered already, by their marks and by what is in the spool and the relayed box,
+   * where a sweep or `setAside` moves an item. `unreadable`: a spool file that cannot be read now. Any id
+   * that is not listed may be in it: what is not known to be undelivered stays held, or the agent gets it
+   * twice. One in the box is not waited for: it was given up, or waits there for long.
+   */
+  async deliveredIn(spool: { onDiskNow(): Promise<{ items: readonly { id: string }[]; unreadable?: string }>; relayed(): Promise<readonly { id: string }[]> }): Promise<{ ids: ReadonlySet<string>; unreadable?: string }> {
+    const { items, ...rest } = await spool.onDiskNow();
+    // After the spool: an item is written there before it goes from here.
+    const box = await spool.relayed();
+    return { ids: new Set([...[...items, ...box].map((i) => i.id), ...(await this.deliveredMarks())]), ...rest };
   }
 
   /** Takes a delivered item out of held/: its entry first, then its mark. */
@@ -145,15 +171,15 @@ export class HeldBox {
 
   /**
    * Signed decisions left by other processes, consumed as they are read: what each file holds,
-   * unchecked (the session checks the signature). One that cannot be removed yet waits for the next pass.
+   * unchecked (the session checks the signature). One that cannot be read or removed yet waits for the next pass.
    */
   async takeDecisions(): Promise<unknown[]> {
     const out: unknown[] = [];
     for (const name of (await listFiles(this.dir)).sort()) {
       if (!/^[0-9A-Z]{26}\.decision$/.test(name)) continue;
       const path = join(this.dir, name);
-      const raw = await readJson(path).catch(() => undefined);
-      if (await tryRemove(path, this.env)) out.push(raw);
+      const read = await readUndamaged(path).then((raw) => ({ raw }), () => undefined);
+      if (read !== undefined && (await tryRemove(path, this.env))) out.push(read.raw);
     }
     return out;
   }
@@ -164,6 +190,9 @@ export class HeldBox {
   }
 }
 
+/** Why an item is not delivered while the spool file `unreadable` may be that item (HeldBox.deliveredIn). */
+export const staysHeld = (id: string, unreadable: string): string => `${id} stays held: whether it was delivered already is not known, as ${unreadable} cannot be read now. Try again`;
+
 /**
  * Mark files in `dir`: empty files named exactly `<ULID>.<mark>`, removed as they are read. A
  * mark carries no content, so nothing is read from it, and anything but a regular file (a link,
@@ -172,13 +201,16 @@ export class HeldBox {
  */
 export async function takeMarks(dir: string, marks: readonly string[], env: FsEnv): Promise<Array<{ id: string; mark: string }>> {
   const out: Array<{ id: string; mark: string }> = [];
-  for (const name of (await listFiles(dir)).sort()) {
-    const m = /^([0-9A-Z]{26})\.([a-z]+)$/.exec(name);
-    if (m === null || !marks.includes(m[2]!)) continue;
-    if (!(await tryRemove(join(dir, name), env))) continue;
-    out.push({ id: m[1]!, mark: m[2]! });
-  }
+  for (const m of await listMarks(dir, marks)) if (await tryRemove(join(dir, `${m.id}.${m.mark}`), env)) out.push(m);
   return out;
+}
+
+/** The marks takeMarks would take, left where they are. */
+export async function listMarks(dir: string, marks: readonly string[]): Promise<Array<{ id: string; mark: string }>> {
+  return (await listFiles(dir)).sort().flatMap((name) => {
+    const m = /^([0-9A-Z]{26})\.([a-z]+)$/.exec(name);
+    return m === null || !marks.includes(m[2]!) ? [] : [{ id: m[1]!, mark: m[2]! }];
+  });
 }
 
 /**

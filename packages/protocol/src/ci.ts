@@ -10,7 +10,7 @@
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { z } from "zod";
 import { findSecrets } from "./agent.ts";
-import { b64u, bytesEqual, canon, canonBytes, fitsUtf8, fromUtf8, sha256, utf8 } from "./encoding.ts";
+import { b64u, canonBytes, fitsUtf8, fromUtf8, isCanonical, sha256, utf8 } from "./encoding.ts";
 import { deviceIdFromSignPub, randomBytes, ulid } from "./ids.ts";
 import { parseJson } from "./json.ts";
 import { baseClaims, GITHUB_ISSUER, GITLAB_ISSUER, parseJwt, verifyJwtSignature, type BaseClaims, type Jwk } from "./jwt.ts";
@@ -69,7 +69,7 @@ export function parseCiRecipientCode(code: unknown): Result<CiRecipient> {
   const json = parseJson(text);
   const body = json.ok ? safeParse(codeBodySchema, json.value) : undefined;
   // One spelling per code, as for every signed or hashed object.
-  if (body?.success !== true || canon(body.data) !== text) return fail("malformed");
+  if (body?.success !== true || !isCanonical(body.data, utf8(text))) return fail("malformed");
   return ok({ ...body.data, device: deviceIdFromSignPub(b64u.decode(body.data.sign)) });
 }
 
@@ -320,7 +320,7 @@ export function checkCiPlaintext(notice: CiNotice, opened: Opened): Result<CiPla
   }
   const json = parseJson(text);
   const parsed = json.ok ? safeParse(ciPlaintextSchema, json.value) : undefined;
-  if (parsed?.success !== true || !bytesEqual(canonBytes(parsed.data), opened)) return fail("plaintext_malformed");
+  if (parsed?.success !== true || !isCanonical(parsed.data, opened)) return fail("plaintext_malformed");
   const p = parsed.data;
   if (p.id !== notice.id || p.device !== notice.device || p.to !== notice.to || p.at !== notice.at) return fail("header_mismatch");
   return ok(p);

@@ -44,6 +44,14 @@ describe("Store: events", () => {
     expect(s.devices.has("buildbox")).toBe(false);
   });
 
+  it("keeps a device that took a removed one's name", () => {
+    const s = mesh();
+    const next = device("buildbox", { id: "new-id" });
+    s.apply({ type: "device", at: NOW, device: next });
+    s.apply({ type: "device-removed", at: NOW, name: "buildbox", id: "dev-buildbox" });
+    expect(s.devices.get("buildbox")).toEqual(next);
+  });
+
   it("keeps rooms in step with peer events", () => {
     const s = mesh();
     s.apply({ type: "peer", at: NOW, session: session("coder@buildbox", { rooms: ["#dev"] }) });
@@ -95,6 +103,10 @@ describe("Store: events", () => {
     const s = mesh();
     for (let i = 0; i < MESSAGE_CAP + 5; i += 1) s.apply({ type: "message", at: NOW + i, message: message(`m${i}`, { at: NOW + i }) });
     expect(s.messages).toHaveLength(MESSAGE_CAP);
+    expect(s.unread).toBe(MESSAGE_CAP);
+    // One that waited at the relay, older than all that is kept.
+    s.apply({ type: "message", at: NOW, message: message("late", { at: NOW - 1 }) });
+    expect(s.messages.some((m) => m.id === "late")).toBe(false);
     expect(s.unread).toBe(MESSAGE_CAP);
   });
 

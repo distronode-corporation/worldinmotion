@@ -44,7 +44,7 @@ function heldReadFails(dir: string): { next: Promise<void> } {
 }
 
 /** Runs the events process for device `d` in-process and collects its lines. */
-async function start(d: TestDevice, mesh: string, relay: RelayHarness, extra: { name?: string; answerMs?: number; pollMs?: number } = {}) {
+async function start(d: TestDevice, mesh: string, relay: RelayHarness, extra: { name?: string; answerMs?: number; pollMs?: number; agent?: string } = {}) {
   const lines: Line[] = [];
   const input = new PassThrough();
   const stop = new AbortController();
@@ -62,6 +62,7 @@ async function start(d: TestDevice, mesh: string, relay: RelayHarness, extra: { 
     now: Date.now,
     pollMs: extra.pollMs ?? 20,
     leasePollMs: 40,
+    ...(extra.agent === undefined ? {} : { agent: extra.agent }),
   });
   cleanup.push(async () => {
     stop.abort();
@@ -82,6 +83,37 @@ async function start(d: TestDevice, mesh: string, relay: RelayHarness, extra: { 
 }
 
 describe("wim events --json", () => {
+  it("gives an agent that runs it no text another session wrote: held, live, or from history", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two", "three"]);
+    const sender = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    const stranger = await openSession(devices[2]!, mesh, relay, { name: "stranger" });
+    await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).updateConfig((c) => ({ ...c, policy: { ...c.policy, [devices[2]!.device.id]: "hold" } }));
+    const inbox = await openSession(devices[0]!, mesh, relay, { name: "inbox" });
+    cleanup.push(() => sender.stop(), () => stranger.stop(), () => inbox.stop());
+    for (const agent of ["CLAUDECODE", undefined]) {
+      const e = await start(devices[0]!, mesh, relay, agent === undefined ? { name: "person" } : { agent });
+      const word = `WORDS-${agent ?? "person"}`;
+      const file = join(await scratch(word), `${word}.txt`);
+      await fs.writeFile(file, "x");
+      await sender.send("inbox@one", `live ${word}`);
+      await stranger.send("inbox@one", `held ${word}`);
+      await sender.sendFile("inbox@one", file);
+      await inbox.send("peer@two", `own ${word}`);
+      await until(() => e.of("held").length >= 1 && e.of("message").filter((m) => m["dir"] === "in").length >= 2 && e.of("message").some((m) => m["dir"] === "out"));
+      await e.request("history", { session: "inbox@one" });
+      await e.request("snapshot");
+      const all = JSON.stringify(e.lines);
+      // What this device sent itself stays.
+      expect(all).toContain(`own ${word}`);
+      for (const text of [`live ${word}`, `held ${word}`, `${word}.txt`]) expect(all.includes(text), `${agent} ${text}`).toBe(agent === undefined);
+      expect(all.includes("(text not shown to an agent)")).toBe(agent !== undefined);
+      e.stop.abort();
+      await e.running;
+      await e.session.stop();
+    }
+  });
+
   it("says hello, reports the connection and a snapshot, and answers snapshot requests", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
@@ -255,7 +287,9 @@ describe("wim events --json", () => {
     expect(e.of("breaker").some((b) => b["state"] === "resumed")).toBe(false);
     const resumed = await e.request("resume", { peer: "peer@two" });
     expect(resumed).toMatchObject({ ok: true });
-    expect((resumed["result"] as { released: number }).released).toBeGreaterThanOrEqual(2);
+    // The other session runs, in this same process: it releases its two itself.
+    expect(resumed["result"]).toMatchObject({ released: expect.any(Number), later: 2 });
+    await until(async () => (await other.held.list()).every((h) => h.reason !== "breaker"));
     // The resume lifts the pause in both sessions, so each row goes.
     expect(e.of("breaker").filter((b) => b["state"] === "resumed" && b["peer"] === "peer@two").map((b) => b["session"]).sort()).toEqual(["other@one", "vscode@one"]);
     await e.request("snapshot");
@@ -294,6 +328,10 @@ describe("wim events --json", () => {
     // Renamed after its history was followed: the address in its state now is the one that counts.
     await until(() => e.of("message").some((m) => m["id"] === sent.id && m["session"] === "panel@one"));
     expect(await panel.rename("panel2")).toBe("panel2@one");
+    const after = await panel.send("peer@two", "after the rename");
+    await until(() => e.of("message").some((m) => m["id"] === after.id));
+    expect(e.of("message").find((m) => m["id"] === after.id)!["session"]).toBe("panel2@one");
+    expect(await e.request("history", { session: "panel2@one", limit: 1 })).toMatchObject({ result: { messages: [{ id: after.id }] } });
     await fs.writeFile(panel.files.presencePath, "idle 1");
     expect(await e.request("mesh-turn", { session: "panel@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: true, result: { session: "panel2@one" } });
@@ -301,12 +339,17 @@ describe("wim events --json", () => {
     await fs.rm(panel.files.presencePath);
     await fs.mkdir(panel.files.presencePath);
     expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "error" } });
-    // A running session whose state cannot be read is none a UI can name.
+    // A running session whose state is damaged, its copy too, or cannot be read, is none a UI can name.
     const state = await fs.readFile(panel.files.statePath, "utf8");
+    await fs.rm(panel.files.copyPath);
     for (const damaged of ["{}", "not json"]) {
       await fs.writeFile(panel.files.statePath, damaged);
       expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     }
+    await fs.rm(panel.files.statePath);
+    await fs.mkdir(panel.files.statePath);
+    expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    await fs.rmdir(panel.files.statePath);
     await fs.writeFile(panel.files.statePath, state);
     // A session no process runs takes no turn.
     await panel.stop();

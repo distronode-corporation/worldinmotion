@@ -1,5 +1,5 @@
 {
-  "description": "Peer cards (SPEC section 17), with the roster and prekeys of prekey.json. writer@alice's cards, each sealed to both devices' prekeys and opened by bob as history: `every_field` holds each field, and `unknown_fields` holds fields this version does not define, in the card and in its `client`. `longest_client` holds a name and a version of the most code points allowed, each two UTF-16 code units. `plaintext` is what the box holds, whose canonical bytes a reader checks whole; `read` is the card a reader takes from it, without what it does not know. Each `invalid_plaintexts` entry MUST be refused (reason `plaintext_malformed` when it arrives sealed). `older_card_fields` are the fields a client up to 2.3 knows: its schema refuses a card with any other, so it MUST refuse all three, and lists the session without labels.",
+  "description": "Peer cards (SPEC section 17), with the roster and prekeys of prekey.json. writer@alice's cards, each sealed to both devices' prekeys and opened by bob as history: `every_field` holds each field, and `unknown_fields` holds fields this version does not define, in the card and in its `client`. `longest_client` holds a name and a version of the most code points allowed, each two UTF-16 code units. `work` holds the agent's line in `title` and what it does, and `unknown_words` a state and a reason no version defines, which are read as words. `own_device_only` has no box for bob, who fails with its `reason` and still takes its `pk`. `plaintext` is what the box holds, whose canonical bytes a reader checks whole; `read` is the card a reader takes from it, without what it does not know. Each `invalid_plaintexts` entry MUST be refused (reason `plaintext_malformed` when it arrives sealed). `older_card_fields` are the fields a client up to 2.3 knows: its schema refuses a card with any other, so it MUST refuse each that opens, and lists the session without labels.",
   "roster": {
     "mesh": "8yvT1IZgynsBt7R7maZTCw",
     "seq": 2,
@@ -292,6 +292,229 @@
         "version": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
       }
     }
+  },
+  "work": {
+    "receiver": {
+      "device": "bob",
+      "address": "reviewer@bob",
+      "sid": "01K700000000000000000005F2"
+    },
+    "now": 1760000000180,
+    "frame": {
+      "t": "send",
+      "mesh": "8yvT1IZgynsBt7R7maZTCw",
+      "id": "01K700000000000000000006S4",
+      "from": {
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "session": "writer",
+        "sid": "01K700000000000000000005F1"
+      },
+      "to": [
+        "*"
+      ],
+      "seq": 0,
+      "at": 1760000000160,
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "pk": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "id": "QShAMsIibsspvJk-sGiNUO",
+        "pub": "RDWiK6uKquDEN10mqlQGz8MHo34c-ckFSEP9CxG7A2U",
+        "at": 1759996400000,
+        "until": 1760169200000,
+        "sig": "1nwP3JHjFHuCrvtjCoy1-bzqVL36GRLWVP_nMHzT1T9TuIvVNiF_IFzLnGKNEGYZKRwXVqQM18qo0hm-bX7gCA"
+      },
+      "boxes": {
+        "zv5yUNkED9tj8Qn03xCtIg": {
+          "s": 2,
+          "p": "QShAMsIibsspvJk-sGiNUO",
+          "e": "2Qtoqqto1xP0izhtMq3qOo2AS8nORVj2wZEn67NSSkk",
+          "c": "dyGdFA-F4euLdu4Wq8YJuoFBi3AS8EOLocEcp8oVWIkaUh7j2PsS8Av83oJpELUluiAgR7hRZRpcx3B_VvZ8rJ-jXmeIGFQwb3Ki1POzDN6VUc7FVsC4av0Nb7BnBdOW9KxzdzewDe3EBjqimQWKzh7cXnx3xwM8xksAHBUdkyuB__XEU8xJy_-8dFOwm7D2ub7RnV00xQg1aIx5qzdb0vS4bH4bckfPJTHgBmBgteQvWhPH2_LL0cNI_OoDSr0wkxAwfP11_3iotb5y92B6nDrcTVojmbez3wU_CeaM8HCHJPYdC0SJ373EqGyVGXcd2fo8v3Dd-2jb2-1DjVQmLJ7UAFde0DV4NayspoO_5d3IAMencQqCfpoRkMRC16yC4n_BG8L2tj-r0-nsoPVWtrJCN4sDVrg0wQFyDUawsG0JXs2kcDa6B_FcQQ7-upqQjZ2bH3Z5Sn_mGCe9dCKHrRYyj1awfjDEHiVnO0oSb7qZtLxh2xZl8GiTBTTfOP0Nbp6bxlcidR5UB4dxI2edgEU5Bto5lOH9W0Wo5o2PnNwGRLQmhpghk55O1wZUjA6ph6aIBL30n1i1dVVaFWugQKYVYCarpZamto9q"
+        },
+        "MktQIySOj-wiwSsggq4YCL": {
+          "s": 2,
+          "p": "CH0jPGmpY8ZrU6R5Donoxb",
+          "e": "608MPyD8o-1xSpFjXp2bZy7xDMFkBYfZZ2qxQSzMLhM",
+          "c": "I61L73HnGrDCIaUJMGAFrdSGRmCouiynwV_qmkqM63IY4m3c2RO3LntT1vBJ2aRIt0KNlmw-RtO0ZqLTbeYIVqcpq6fU8w5dUDnSGS2CYbrDUvz9IijjZnlRwyKK8Ka1BajHMW1nXM8q2_XVOVRV_9pND7BnV9NcPfqs8HsJzH9W_nCrG_jEdCvbg4evzxDjyq8GNTSlo0DSb9SFX8fyiTzLSOUEaeq9fRa9zXlNFofbFFxEGkpnr7puMnCVnw63S3_nqApkOwxWnSil2oVqPZtDhnD___139JurrK7NnNUpL4yiZgyyxZ233ZrU4CUJTxKPMQdgqROA9nMXOr7O6D88ZaIJ7vIa-7UuU-SmLeojcVm1Z4YMh343PN4ioABdBODQSlB4UOgv40yKTZ8w1A3rkczccLeOwYBpgpO_KEY8k388ebNNt7qVfiC6aszF3B7aiPWt7fDMmhLsv1NdqvDjEQwpHM_d4eCsYXQTVbjRW8xvxY32kxmRXz4KnlNlpn_xNyEAA1GyAdIpK32eSFfssEAM9LkGOKVLocYsLjAwtJjagPf8UUfPL0Sd3Y99uiyVp5KWYpW9rtMMboLhPZKCVfPidgbrNbxl"
+        }
+      },
+      "sig": "8ZmlgkwYbCeU_FPPNctgLHj-kebDy9B84cMobb7z6Gp8AldpUqcZ2VAzOfITu6Fk9hHSqc9vzgIpnBILiAYcDw"
+    },
+    "plaintext": {
+      "v": 1,
+      "from": {
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "session": "writer",
+        "sid": "01K700000000000000000005F1"
+      },
+      "to": [
+        "*"
+      ],
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "kind": "card",
+      "id": "01K700000000000000000006S4",
+      "at": 1760000000160,
+      "card": {
+        "title": "Fixing the refund test",
+        "work": {
+          "state": "needs_you",
+          "why": "permission",
+          "since": 1760000100000,
+          "seen": 1760000100000,
+          "doing": "command",
+          "said": 1760000090000,
+          "needs_you": true
+        }
+      }
+    },
+    "read": {
+      "title": "Fixing the refund test",
+      "work": {
+        "state": "needs_you",
+        "why": "permission",
+        "since": 1760000100000,
+        "seen": 1760000100000,
+        "doing": "command",
+        "said": 1760000090000,
+        "needs_you": true
+      }
+    }
+  },
+  "unknown_words": {
+    "receiver": {
+      "device": "bob",
+      "address": "reviewer@bob",
+      "sid": "01K700000000000000000005F2"
+    },
+    "now": 1760000000220,
+    "frame": {
+      "t": "send",
+      "mesh": "8yvT1IZgynsBt7R7maZTCw",
+      "id": "01K700000000000000000006S5",
+      "from": {
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "session": "writer",
+        "sid": "01K700000000000000000005F1"
+      },
+      "to": [
+        "*"
+      ],
+      "seq": 0,
+      "at": 1760000000200,
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "pk": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "id": "QShAMsIibsspvJk-sGiNUO",
+        "pub": "RDWiK6uKquDEN10mqlQGz8MHo34c-ckFSEP9CxG7A2U",
+        "at": 1759996400000,
+        "until": 1760169200000,
+        "sig": "1nwP3JHjFHuCrvtjCoy1-bzqVL36GRLWVP_nMHzT1T9TuIvVNiF_IFzLnGKNEGYZKRwXVqQM18qo0hm-bX7gCA"
+      },
+      "boxes": {
+        "zv5yUNkED9tj8Qn03xCtIg": {
+          "s": 2,
+          "p": "QShAMsIibsspvJk-sGiNUO",
+          "e": "fCnEgiQ4vmK6wbTMfS4ctr-JCV3HC-kzD7rw47Q82Bg",
+          "c": "SZ9ytpN2ij9QiqX_Hs9TigI3ZRfamD1Rfyr4A3B9FlUXNfdaFQWmsApNtHkBPpPKPe_koOzoXR1MOsbWTcDAxuUhD0u7LDqV2Y5BUAgtqnUG_Z4nKNw0a3XjZ1N5lw-s5ajVG_JhuOzc4GEVtg8JxLgqx-ZGkj0GV-Ce2fnykLR5WlBty0efX0uY3fYnlN20cijA3-aGWKcM-LOkY8_ok-ZEyeYpgp8ocrVQcb0PyPNqKCLth2Xbmt1Lzsg9zgbXTf7YvdLzlsQk2uCFNlbrrmTWbDoKR8Q5TPYm9D9-aNMkfVnRwUI83BSeZzMhKDM46jSTNI8gGvGBI4ndCH_y_e44oZ4m14gOHdXmEORfwf3rxLvi8jrTfG-H4--xWFbOrwFgSzFCP2ZC68hsj5SIW76ZE2kq0G7GGMzwq2ZAWJ4l3gPaVNpCpaD5vbKhN128qzm35BMHteUw4ATcOvcEkQ"
+        },
+        "MktQIySOj-wiwSsggq4YCL": {
+          "s": 2,
+          "p": "CH0jPGmpY8ZrU6R5Donoxb",
+          "e": "_SD-iMqAd68JPTshO8kM_bwjauUa75efdyEXngU9Z0Y",
+          "c": "ugp8s_nD0bpYJ8iBn37lA0SCLGeVOySzBNSrOUrBwchiOauZd85_deF8vHtIPzd6ERmZWEeqX2Jba3QYfj7xsq91UwDoH_kvNaJQ2ywZ-ou53dexF9FOCrg20g_EkMOXxi3h3k0l3B5aZ8jxvq6m6z_ar9EGGXgflzWBT_IXyWcJzbHUYP6byXOce_y8qDBZjOicrz4PEK3c_E3ZtNqcV9Nch4dbEs3NLNqxutJT4UtvLdfSdhl7gQqlem7SbcULeBmBIPbUgx-IM-NmFsZTaYGJGhiW35FlT1imgKAtdQJe17Pkf7vq3zgFYPvw6mFKlUq602gbC-C_Xq3qu47a9rYMCCdkJ4EKIkrItCy_mqGpM_NZ9xRnFwBHZv51gtTs8oShxAbEhQ0mQgx28qHM1flZkA8Nu2g7rMQCiou2wBxwAY-UQ5JJL3LzlTegpvh6mrsctq8dfFjn3lCRZtxSng"
+        }
+      },
+      "sig": "hMxuJn5BJWSdjgA7lJBHWyYWoyTQlYFQ4NV3Kd_pZlo1LleDRB3Fxs-mKxl3-mI9hukDKaRyapEeBafKCMO2Cg"
+    },
+    "plaintext": {
+      "v": 1,
+      "from": {
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "session": "writer",
+        "sid": "01K700000000000000000005F1"
+      },
+      "to": [
+        "*"
+      ],
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "kind": "card",
+      "id": "01K700000000000000000006S5",
+      "at": 1760000000200,
+      "card": {
+        "work": {
+          "state": "dreaming",
+          "why": "tired",
+          "since": 1760000000000,
+          "mood": 1
+        }
+      }
+    },
+    "read": {
+      "work": {
+        "state": "dreaming",
+        "why": "tired",
+        "since": 1760000000000
+      }
+    }
+  },
+  "own_device_only": {
+    "receiver": {
+      "device": "bob",
+      "address": "reviewer@bob",
+      "sid": "01K700000000000000000005F2"
+    },
+    "now": 1760000000260,
+    "frame": {
+      "t": "send",
+      "mesh": "8yvT1IZgynsBt7R7maZTCw",
+      "id": "01K700000000000000000006S6",
+      "from": {
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "session": "writer",
+        "sid": "01K700000000000000000005F1"
+      },
+      "to": [
+        "*"
+      ],
+      "seq": 0,
+      "at": 1760000000240,
+      "roster": {
+        "seq": 2,
+        "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+      },
+      "pk": {
+        "mesh": "8yvT1IZgynsBt7R7maZTCw",
+        "device": "zv5yUNkED9tj8Qn03xCtIg",
+        "id": "QShAMsIibsspvJk-sGiNUO",
+        "pub": "RDWiK6uKquDEN10mqlQGz8MHo34c-ckFSEP9CxG7A2U",
+        "at": 1759996400000,
+        "until": 1760169200000,
+        "sig": "1nwP3JHjFHuCrvtjCoy1-bzqVL36GRLWVP_nMHzT1T9TuIvVNiF_IFzLnGKNEGYZKRwXVqQM18qo0hm-bX7gCA"
+      },
+      "boxes": {
+        "zv5yUNkED9tj8Qn03xCtIg": {
+          "s": 2,
+          "p": "QShAMsIibsspvJk-sGiNUO",
+          "e": "afHDI-xKXCf4EiajSSyiVw3bljNt9XNfqm9BF25-zys",
+          "c": "MSrIU4SmE0GMDD5Jb_Pr3vL5t9DBicqURLmwLwfklXfI6n0z6lrFsEEvl_Izd7-AkJECRS6Zllas8X9gU0JOJnEoPUzatnnWJPcsIOsiWQ6iYIn_hJJpMk6shaj8lwexJlMo2l1brh9yXztTAws8Od1uEpyEFHTID0mqMn-yIswYQymoQbwFIN82kZZHDyDraazSDNxVIOKcNMXkR7HWkMH7YdWPT2jWElQWElKfUcajBddcq_a7fXQBNDlyvXG6ZUEaJ3K16AHm0AgzgEWySlYBOGO_TopTml3DqRF_Xd4GohpATzWtewB9WWIYaBszMnL0VdbHfEuLyrTPbed2xx1518Bhgv1v-Cf5nGSxLI6xbqxnl698uXP7GZN9U29S2HkAWXkluTEhteZXyC8Jswq9M8iWjA"
+        }
+      },
+      "sig": "Fz4sGECDtSxqt3maTcYff2OmsmtnRhjxXzaD0wr0oP1nhMQTwJ6PVsyE2vK69E_RTj2-RKYn3qmiwMhwYY6qBw"
+    },
+    "reason": "no_box"
   },
   "invalid_plaintexts": [
     {
@@ -593,6 +816,169 @@
           "client": {
             "name": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
             "version": "1"
+          }
+        }
+      }
+    },
+    {
+      "why": "a work without a state",
+      "plaintext": {
+        "v": 1,
+        "from": {
+          "device": "zv5yUNkED9tj8Qn03xCtIg",
+          "session": "writer",
+          "sid": "01K700000000000000000005F1"
+        },
+        "to": [
+          "*"
+        ],
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "card",
+        "id": "01K700000000000000000006S1",
+        "at": 1760000000040,
+        "card": {
+          "work": {
+            "since": 1760000000000
+          }
+        }
+      }
+    },
+    {
+      "why": "a work without since",
+      "plaintext": {
+        "v": 1,
+        "from": {
+          "device": "zv5yUNkED9tj8Qn03xCtIg",
+          "session": "writer",
+          "sid": "01K700000000000000000005F1"
+        },
+        "to": [
+          "*"
+        ],
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "card",
+        "id": "01K700000000000000000006S1",
+        "at": 1760000000040,
+        "card": {
+          "work": {
+            "state": "idle"
+          }
+        }
+      }
+    },
+    {
+      "why": "a state that is no word",
+      "plaintext": {
+        "v": 1,
+        "from": {
+          "device": "zv5yUNkED9tj8Qn03xCtIg",
+          "session": "writer",
+          "sid": "01K700000000000000000005F1"
+        },
+        "to": [
+          "*"
+        ],
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "card",
+        "id": "01K700000000000000000006S1",
+        "at": 1760000000040,
+        "card": {
+          "work": {
+            "state": "npm test",
+            "since": 1760000000000
+          }
+        }
+      }
+    },
+    {
+      "why": "a word over 24 characters",
+      "plaintext": {
+        "v": 1,
+        "from": {
+          "device": "zv5yUNkED9tj8Qn03xCtIg",
+          "session": "writer",
+          "sid": "01K700000000000000000005F1"
+        },
+        "to": [
+          "*"
+        ],
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "card",
+        "id": "01K700000000000000000006S1",
+        "at": 1760000000040,
+        "card": {
+          "work": {
+            "state": "idle",
+            "why": "xxxxxxxxxxxxxxxxxxxxxxxxx",
+            "since": 1760000000000
+          }
+        }
+      }
+    },
+    {
+      "why": "a seen that is no time",
+      "plaintext": {
+        "v": 1,
+        "from": {
+          "device": "zv5yUNkED9tj8Qn03xCtIg",
+          "session": "writer",
+          "sid": "01K700000000000000000005F1"
+        },
+        "to": [
+          "*"
+        ],
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "card",
+        "id": "01K700000000000000000006S1",
+        "at": 1760000000040,
+        "card": {
+          "work": {
+            "state": "idle",
+            "since": 1760000000000,
+            "seen": -1
+          }
+        }
+      }
+    },
+    {
+      "why": "needs_you that is false",
+      "plaintext": {
+        "v": 1,
+        "from": {
+          "device": "zv5yUNkED9tj8Qn03xCtIg",
+          "session": "writer",
+          "sid": "01K700000000000000000005F1"
+        },
+        "to": [
+          "*"
+        ],
+        "roster": {
+          "seq": 2,
+          "hash": "ZhnW2yIVnlZQ2vLe2nRndkJy4-5Iuh9DTFXdjKNm8us"
+        },
+        "kind": "card",
+        "id": "01K700000000000000000006S1",
+        "at": 1760000000040,
+        "card": {
+          "work": {
+            "state": "idle",
+            "since": 1760000000000,
+            "needs_you": false
           }
         }
       }

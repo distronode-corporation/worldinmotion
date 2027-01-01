@@ -65,6 +65,11 @@ async function realDevice(): Promise<{ root: string; env: Record<string, string>
 }
 
 describe("wim test, the sandbox run", () => {
+  it("passes in a temporary directory with a space in its name", async () => {
+    const t = term(await scratch("caller"), new RelayHarness());
+    expect(await selfTest({ main, env: {}, io: t.io, json: false, tmp: await scratch("with a space") }), t.out.join("\n")).toBe(0);
+  }, 480_000);
+
   it(
     "passes every step, and reads and writes nothing of the caller's real device",
     async () => {

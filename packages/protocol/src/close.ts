@@ -13,6 +13,8 @@ export const CLOSE = {
   goingAway: 1001,
   /** Relay: the client sent a binary frame. */
   textOnly: 1003,
+  /** Relay: it could not store what a frame asked for, and did none of it. */
+  failed: 1011,
   /** Relay: a recovery connection's roster was published (section 4a). */
   recovered: 4000,
   /** Relay: the connection did not authenticate in time (10 seconds, or a joiner's invite expired). */

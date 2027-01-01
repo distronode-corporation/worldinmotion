@@ -214,14 +214,14 @@ describe("the joining side's trust questions", () => {
   const laptop = { name: "laptop", id: "dev-laptop" };
   it("asks about the admitting device first, then each other device on its own, naming who added it", async () => {
     const { d, calls } = deps(mesh(), async () => ({ policy: "deliver" }));
-    fake.state.messageAnswers.push("Trust", actions.NOT_MINE, undefined);
+    fake.state.messageAnswers.push("Trust", actions.NOT_MINE, "Not Now");
     await actions.joinTrust(d, laptop, [laptop, { name: "desk", id: "dev-desk", added_by: "laptop" }, { name: "old", id: "dev-old" }]);
     expect(fake.state.messages.filter((m) => m.options !== undefined).map((m) => m.message)).toEqual([
       '"laptop" admitted this device. Is "laptop" your own device?',
       'The mesh also has "desk" (added by "laptop"). Is "desk" your own device?',
       'The mesh also has "old". Is "old" your own device?',
     ]);
-    for (const m of fake.state.messages.filter((m) => m.options !== undefined)) expect(m).toMatchObject({ level: "warning", options: { modal: true }, items: ["Trust", "Not Mine"] });
+    for (const m of fake.state.messages.filter((m) => m.options !== undefined)) expect(m).toMatchObject({ level: "warning", options: { modal: true }, items: ["Not Now", "Trust", "Not Mine"] });
     // Only laptop is trusted; desk is recorded as someone else's here; old is left as it is.
     expect(calls).toEqual([{ op: "trust", args: { device: "laptop", relayed: false }, timeoutMs: undefined }]);
     expect(messages()).toContain("worldinmotion: Trusted laptop. Untrust on it in the Mesh view (or wim devices untrust laptop) undoes it.");

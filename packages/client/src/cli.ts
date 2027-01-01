@@ -17,14 +17,15 @@ import { b64u, deviceIdFromSignPub, isName, isRecoveryName, isRoom, isUlid, pars
 import { promises as fs } from "node:fs";
 import { basename, join as pathJoin, resolve as pathResolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { admitPending, createMesh, decideJoin, deleteMesh, forgetMesh, issueInvite, joinMesh, promoteDevice, recoverMesh, revokeDevice, rotateRecovery, type JoinPrompt } from "./admin.ts";
+import { admitPending, createMesh, decideJoin, deleteMesh, forgetMesh, issueInvite, joinMesh, promoteDevice, recoverMesh, RecoveryUnclear, revokeDevice, rotateRecovery, type JoinPrompt } from "./admin.ts";
 import { Invites, PendingJoins, sameCode } from "./joins.ts";
 import { alertsIO, botIO, ciIO } from "./adapters.ts";
 import { ciTrustLines, relayTrustLines } from "./ciwarn.ts";
-import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type Standby, type WatchEnd } from "./client.ts";
-import { readJson, readText, tryRemove, whileBusy, writeAtomic, type FsEnv } from "./fsx.ts";
+import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, refusedForGood, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type Standby, type WatchEnd } from "./client.ts";
+import { fsOps, LockTimeout, readJson, readText, takeUnder, tryRemove, tryTake, whileBusy, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
-import { History, renderForPerson } from "./history.ts";
+import { heldText } from "./held.ts";
+import { History, NOT_FOR_AGENTS, renderForPerson, withoutText } from "./history.ts";
 import { decider, decisionCode, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, requestCiChange, requestDecision, requestPinning, type CiChangeRequest, type DecideRequest, type SignedRules, type Decision } from "./decisions.ts";
 import { runEvents, runSetupEvents } from "./events.ts";
 import { WimMcp, type Retried } from "./mcp.ts";
@@ -42,16 +43,17 @@ import { asksFirst, isStalePeer, peerLine, policyLevel } from "./render.ts";
 import { checkingIn, standbyNote } from "./standby.ts";
 import { deviceForgotLines, deviceToForget, ForgottenList, isForgotten, sessionForgotLines, sessionToForget } from "./forgotten.ts";
 import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
-import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys } from "./session.ts";
-import type { SpoolItem } from "./spool.ts";
+import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
+import { Spool, type SpoolItem } from "./spool.ts";
 import { LIMITS } from "@worldinmotion/protocol";
-import { BOARD_USAGE, boardCommand, readBoardSettings } from "./board.ts";
+import { BOARD_USAGE, boardCommand, readBoardSettings, sharesWork } from "./board.ts";
 import { agentEnv, canConfirm, cannotConfirm, canShowSecret, confirmTyped, fetchHeldCode, holdForShow, notAPerson, personOnly, requirePerson, showPaths, SHOW_WINDOW_MINUTES, type ShowKind } from "./secretout.ts";
 import { checkDialable, Link, UNKNOWN_MESH, WireError, wsDialer, type Dialer } from "./wire.ts";
 import { describeInfo, fetchRelayInfo } from "./relayinfo.ts";
 import { resolveInvite } from "./shortcode.ts";
 import { agentCommand, SIGNER_USAGE, wimCommand } from "./agentcli.ts";
 import type { Programs, Run } from "./autostart.ts";
+import { sessionName } from "./approvals.ts";
 import { APPROVALS_USAGE, approvalsCommand } from "./approvalscli.ts";
 import { arrivalsFor } from "./checkins.ts";
 import { CI_ACTIONS, ciCommand, type SignerRef } from "./cicli.ts";
@@ -70,7 +72,7 @@ import { droppedCount, droppedLine, droppedPath, LEGACY_BOXES_FILE, legacyBoxesL
 import { EXPIRED_COUNT_FILE, expiredCounts, expiredStatusLine } from "./expired.ts";
 import { selfTest } from "./selftest.ts";
 
-export const VERSION = "2.3.0";
+export const VERSION = "3.0.0";
 
 /** Everything the CLI touches outside itself, so tests can run every command in-process. */
 export type CliIO = {
@@ -362,6 +364,9 @@ export function commandUsage(command: string): string | undefined {
   return lines.length === 0 ? undefined : lines.map((l) => l.trim()).join("\n");
 }
 
+/** How long `wim board` waits for the relay before it shows this computer alone. */
+const BOARD_CONNECT_MS = 5000;
+
 /** Shared context for the commands. */
 class Ctx {
   readonly home: Home;
@@ -436,6 +441,7 @@ class Ctx {
       ...(notifier === undefined ? {} : { notifier }),
       legacyBoxesPath: pathJoin(this.home.root, LEGACY_BOXES_FILE),
       expiredCountPath: pathJoin(this.home.root, EXPIRED_COUNT_FILE),
+      sharesWork: () => sharesWork(files, true),
       // A claim of an offline session's name is only ever asked for (design.md, taking a session back).
       ...(this.args.flags.get("take") === true || (this.env["WIM_TAKE"] === "1" && this.env["WIM_NAME"] === name) ? { take: true } : {}),
     };
@@ -444,47 +450,181 @@ class Ctx {
   /**
    * A session for one command. CLI sessions keep their queue under `cli:<name>`, so the next
    * command with that name (or one taking over an earlier one's name) reads what arrived. Only
-   * `wim watch` publishes a card and takes handed-over sends.
+   * `wim watch` publishes a card and takes handed-over sends. With `own`, a name another live
+   * command holds is refused (NameBusy): what waits there is in that session, not in a throwaway one
+   * or a `<name>-2`. With `sends`, the command goes on in a session that is kept (beside), as peers
+   * may answer to its address.
    */
-  async session(name: string, opts: { keyed?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean; polled?: (() => void) | undefined } = {}): Promise<MeshSession> {
+  async session(name: string, opts: { keyed?: boolean; own?: boolean; sends?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean; polled?: (() => void) | undefined; connectMs?: number } = {}): Promise<MeshSession> {
+    name = sessionName(name, "cli");
     const base = await this.sessionOptions(name, "cli", false, opts.mesh);
     // `agent`: an agent reads this session (the Codex panel's), so it is not the person's own.
     if (opts.agent === true) delete base.asks;
-    // While another live command holds this name (a `wim watch`), a short command takes a
-    // throwaway session instead of a `cli-N` that would linger: it ends for good when done.
-    const ephemeral = opts.keyed !== false && (await busyHolder(base.mesh, name, this.fsEnv)) !== undefined;
-    const keyed = opts.keyed !== false && !ephemeral;
-    if (keyed) await adoptByName(base.mesh, name, this.fsEnv, this.io.now);
-    let last: string | undefined;
-    const o: SessionOptions = {
-      ...base,
-      ...(opts.card === true ? {} : { cwd: undefined }),
-      ...(opts.handover === true ? { handover: true } : {}),
-      // A throwaway session is not the one that checks in: `polled` is not called then.
-      ...(opts.poll === undefined || ephemeral ? {} : { poll: opts.poll, turnEnded: opts.turnEnded === true, ...(opts.polled === undefined ? {} : { polled: opts.polled }) }),
-      log: (line) => {
-        if (/^wim: (connection|not reconnecting|connecting)/.test(line)) last = line.slice(5);
-        base.log!(line);
-      },
+    if (opts.card !== true) delete base.cwd;
+    base.ownName = true;
+    // A session of its own, ended when the command is done: never one that it took over, with its mail.
+    if (opts.keyed === false) delete base.take;
+    const keys = new SessionKeys(base.mesh, this.fsEnv, this.io.now);
+    const asked = opts.keyed === false ? "free" : await this.askAgain(base, name, opts.own === true);
+    if (asked instanceof MeshSession) return this.saysFatal(asked);
+    const heard = heardFrom(base.log!);
+    const o: SessionOptions = { ...base, ...(opts.handover === true ? { handover: true } : {}), log: heard.log };
+    const poll = opts.poll === undefined ? {} : { poll: opts.poll, turnEnded: opts.turnEnded === true, ...(opts.polled === undefined ? {} : { polled: opts.polled }) };
+    const kept =
+      opts.keyed === false || asked === "busy"
+        ? undefined
+        : await whenFree(base.mesh, name, this.fsEnv, async () => {
+            await adoptByName(base.mesh, name, this.fsEnv, this.io.now);
+            return MeshSession.open({ ...o, ...poll, sessionKey: `cli:${name}`, keyOnly: true });
+          });
+    if (kept === undefined && opts.own === true) throw new NameBusy(name);
+    // While another live command holds this name (a `wim watch`), a command that only looks takes a
+    // throwaway session instead of a `cli-N` that would linger: it ends for good when done. It is
+    // not the one that checks in: `polled` is not called then. `--take` is refused here, or takes
+    // the name's own session when that is free by now, which is no throwaway one.
+    const s = kept ?? (opts.sends !== true ? await MeshSession.open(o) : ((o.take === true ? await MeshSession.claim(o) : undefined) ?? (await this.beside(o, name))));
+    if (kept === undefined && opts.keyed !== false && opts.sends !== true && s.isNew) this.ephemeral.add(s);
+    return orStop(s, async () => {
+      await this.connect(s, heard, opts.connectMs);
+      if (opts.keyed !== false) await checkName(s, kept !== undefined, base.mesh, name, opts.own === true, keys, this.fsEnv);
+      return this.saysFatal(s);
+    }, opts.keyed === false);
+  }
+
+  /** Says a refusal for good later, while a long command runs. */
+  private saysFatal(s: MeshSession): MeshSession {
+    return s.on("fatal", (reason: string) => this.io.err(`wim: ${reason}`));
+  }
+
+  /**
+   * A session to send from while `name` is in use here. A peer may answer to its address at any
+   * time, also just as the command ends, so it is never ended: it stays offline under its own name,
+   * and the next such send uses it again. Nothing in it is read or marked by that. There is one key
+   * for each that is in use at once, and the first free one is taken: no send waits for another
+   * (a `wim send --wait` can last an hour), and no more stay than ever ran at once. It asks for
+   * the first free `<name>-N` itself, never for `name`, which it would get while the relay does not
+   * know the holder; short enough that the relay can number that one again without cutting it, and
+   * never the start of `name`, so that cannot make `name` of it either.
+   */
+  private async beside({ take: _, ...o }: SessionOptions, name: string): Promise<MeshSession> {
+    const keys = new SessionKeys(o.mesh, this.fsEnv, this.io.now);
+    const first = async (): Promise<MeshSession> => {
+      for (let n = 1; ; n++) {
+        const sessionKey = sendKey(name, n);
+        const known = await keys.lookup(sessionKey);
+        const saved = known === undefined ? undefined : (await new SessionFiles(o.mesh, known.sid, this.fsEnv).toOpen())?.state;
+        if (saved === undefined || saved.ended === true) {
+          let own: string;
+          let i = n;
+          do own = `${name.slice(0, 28 - `${++i}`.length)}-${i}`;
+          while (name.startsWith(own) || (await savedAs(o.mesh, own, this.fsEnv)) !== undefined);
+          return MeshSession.open({ ...o, name: own, sessionKey });
+        }
+        const s = await MeshSession.reopen({ ...o, sessionKey }, known!.sid);
+        if (s !== undefined) return s;
+      }
     };
-    if (opts.card !== true) delete o.cwd;
-    const s = await MeshSession.open({ ...o, ...(keyed ? { sessionKey: `cli:${name}` } : {}) });
-    if (ephemeral) this.ephemeral.add(s);
+    // A lock of its own: a command that hangs as it opens `name` stops no send. Never done without it,
+    // or two would make a session for one key. It is held for a few file calls only.
+    const lock = o.mesh.sendLock(name);
+    return takeUnder(lock, first, unopen, this.fsEnv, CHECK_WAIT_MS).catch((error: unknown) => {
+      if (error instanceof LockTimeout && error.path === lock) throw new SetupError(`nothing was sent: another wim command on this device is getting a session to send from as ${name}, and has not finished in ${CHECK_WAIT_MS / 1000} seconds. Try again, or use --as <name>`);
+      throw error;
+    });
+  }
+
+  /** Where answers to a command that did not run as `name` go, said once it is over. */
+  async sayWhere(s: MeshSession, name: string): Promise<void> {
+    const as = s.address.slice(0, s.address.indexOf("@"));
+    if (as === sessionName(name, "cli")) return;
+    // The command is done and said how: a count that cannot be had changes nothing of that.
+    const waiting = await waitingHere(s.spool);
+    this.io.err(`wim: this ran as ${s.address}, as ${name} is in use. Answers to it are kept there, not under ${name}: \`wim inbox --as ${as}\` shows them${waiting === undefined ? "" : ` (${waiting} waiting now)`}.`);
+  }
+
+  /**
+   * Says how many messages wait in the sessions kept for `name` (beside, putAside): those that are on
+   * this device already, as the files say. What the relay still keeps for an offline one is not known
+   * here. Nothing is marked, and what cannot be read is left out.
+   */
+  async sayKept(name: string, files: MeshFiles): Promise<void> {
+    const keys = new SessionKeys(files, this.fsEnv, this.io.now);
+    const found = new Map<string, number>();
+    const look = async (key: string): Promise<boolean> => {
+      const known = await keys.lookup(key);
+      if (known === undefined) return false;
+      const s = new SessionFiles(files, known.sid, this.fsEnv);
+      const saved = await s.load().catch(() => undefined);
+      if (saved === undefined || saved.ended === true) return true;
+      const waiting = (await waitingHere(new Spool(s.spoolDir, this.fsEnv, saved.spool))) ?? 0;
+      if (waiting > 0) found.set(saved.name, waiting);
+      return true;
+    };
+    await look(asideKey(name)).catch(() => false);
+    for (let n = 1; await look(sendKey(name, n)).catch(() => false); n++);
+    this.sayFound(name, found);
+  }
+
+  /** The part of sayKept after its awaits, kept synchronous (see printEach). */
+  private sayFound(name: string, found: ReadonlyMap<string, number>): void {
+    if (found.size === 0) return;
+    const each = [...found].map(([as, n]) => `\`wim inbox --as ${as}\` shows ${n}`).join(", ");
+    this.io.err(`wim: messages also wait in ${found.size === 1 ? "a session" : "sessions"} that ran beside ${name}: ${each}. Only those already on this device are counted; the relay may keep more.`);
+  }
+
+  /** Connects a session, or says why it cannot. */
+  private async connect(s: MeshSession, heard: { last: string }, connectMs?: number): Promise<void> {
     s.start();
     try {
-      await s.ready(this.io.connectMs ?? 15_000);
+      await s.ready(connectMs ?? this.io.connectMs ?? 15_000);
     } catch (error) {
-      await s.stop();
       // A refusal for good already says why, once.
       if (error instanceof WireError && error.code === "fatal") throw new SetupError(error.message);
       // Otherwise say what the connection last reported (a close code, a failure).
-      // The connection logs "connecting" before anything else, so `last` is always set here.
-      throw new SetupError(`${(error as Error).message} (${last!})`);
+      throw new SetupError(`${(error as Error).message} (${heard.last})`);
     }
-    if (keyed) await refuseHeldName(s, name);
-    // Later, while a long command runs.
-    s.on("fatal", (reason: string) => this.io.err(`wim: ${reason}`));
-    return s;
+    if (s.lostSaid !== undefined) this.io.err(`wim: ${s.lostSaid}`);
+  }
+
+  /**
+   * Asks with the session put aside for `name` whether the name is still taken, and refuses the
+   * command if it is. Without this, each try would leave one more `<name>-N`, and the waker tries
+   * every few seconds. Nothing of that session is read here: what came for it waits under its own
+   * name. So it is asked with that very session or not at all, and it is only stopped, never ended.
+   * A command that needs not be `name` itself (`own` is false) goes on in it beside another terminal
+   * session, and is refused only for a session of another kind. `busy`: another command reads it now.
+   */
+  private async askAgain(base: Omit<SessionOptions, "sessionKey">, name: string, own: boolean): Promise<MeshSession | "busy" | "free"> {
+    const { mesh } = base;
+    const keys = new SessionKeys(mesh, this.fsEnv, this.io.now);
+    const known = await keys.lookup(`cli:${name}`);
+    const under = known === undefined ? undefined : await new SessionFiles(mesh, known.sid, this.fsEnv).load();
+    // Left by a command that died before it put the session aside: it would answer for `name` here.
+    if (under !== undefined && under.name !== name && under.asked === under.name) await putAside(keys, name, known!);
+    const aside = await keys.lookup(asideKey(name));
+    if (aside === undefined) return "free";
+    const saved = (await new SessionFiles(mesh, aside.sid, this.fsEnv).toOpen())?.state;
+    // The same, when it died half way.
+    await keys.forget(`cli:${name}`, aside.sid);
+    if (saved !== undefined && saved.ended !== true && (await savedAs(mesh, name, this.fsEnv)) === undefined) {
+      const heard = heardFrom(base.log!);
+      const s = await MeshSession.reopen({ ...base, log: heard.log, sessionKey: asideKey(name) }, aside.sid);
+      if (s === undefined) {
+        // No other session may ask in its place.
+        if (own) throw new NameBusy(name);
+        return "busy";
+      }
+      const goesOn = await orStop(s, async () => {
+        await this.connect(s, heard);
+        const holder = holderOf(s, name);
+        if (holder !== undefined && (own || holder.kind !== "cli")) throw await nameTaken(mesh, name, holder, this.fsEnv);
+        return holder !== undefined;
+      });
+      if (goesOn) return s;
+      await s.stop();
+    }
+    // The key stays, for what waits in that session (sayKept), and to ask with it again should `name` be lost again.
+    return "free";
   }
 
   private readonly ephemeral = new WeakSet<MeshSession>();
@@ -499,6 +639,18 @@ class Ctx {
     if (signal.aborted) return Promise.resolve();
     return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
   }
+}
+
+/** `log`, and what a session's connection last said in it (Ctx.connect); it says "connecting" before anything else. */
+function heardFrom(log: (line: string) => void): { log: (line: string) => void; last: string } {
+  const heard = {
+    last: "",
+    log: (line: string): void => {
+      if (/^wim: (connection|not reconnecting|connecting)/.test(line)) heard.last = line.slice(5);
+      log(line);
+    },
+  };
+  return heard;
 }
 
 /** The name for this command's session: `--as`, else `WIM_NAME`, else the command's default. */
@@ -517,12 +669,17 @@ async function adoptByName(mesh: MeshFiles, name: string, env: FsEnv, now: () =>
   const keys = new SessionKeys(mesh, env, now);
   const known = await keys.lookup(`cli:${name}`);
   if (known !== undefined && (await new SessionFiles(mesh, known.sid, env).load())?.name === name) return;
+  const state = await savedAs(mesh, name, env);
+  if (state !== undefined) await keys.remember(`cli:${name}`, state.sid, state.resume);
+}
+
+/** The CLI session that goes by `name` in this state directory and did not end, if any. */
+async function savedAs(mesh: MeshFiles, name: string, env: FsEnv): Promise<SessionState | undefined> {
   for (const sid of await listSessions(mesh)) {
     const state = await new SessionFiles(mesh, sid, env).load();
-    if (state?.name !== name || state.kind !== "cli" || state.ended === true) continue;
-    await keys.remember(`cli:${name}`, sid, state.resume);
-    return;
+    if (state?.name === name && state.kind === "cli" && state.ended !== true) return state;
   }
+  return undefined;
 }
 
 /**
@@ -539,38 +696,130 @@ async function liveHolder(mesh: MeshFiles, name: string, env: FsEnv, watch = fal
   return undefined;
 }
 
-/** How long a command waits for the panel waker's check to end before it calls the name busy. */
+/**
+ * How long a command waits for the name, before it calls it busy: for a check of the panel waker to
+ * end, and for another command that is just opening it.
+ */
 const CHECK_WAIT_MS = 5000;
 
 /**
- * `liveHolder`, once a check of the panel waker (`wim codex panel-wake`) that holds the name is
- * over: it lasts about a second and comes while a turn runs too, whose own `wim inbox` and
- * `wim send` need the name.
+ * Opens the CLI session `name` with `open`, or gives undefined while another live process holds it.
+ * A check of the panel waker (`wim codex panel-wake`) is waited out: it lasts about a second and
+ * comes while a turn runs too, whose own `wim inbox` and `wim send` need the name.
+ *
+ * The look and the open are one step under a lock for the name: between them another command could
+ * take the session, or make one of this name too, and this one would get a second session,
+ * `<name>-2`, while the mail waits in the first (issue #486). All waits here share one limit. An earlier version takes no such lock, so an open that
+ * finds the session taken after all (`key_live`) looks again.
  */
-async function busyHolder(mesh: MeshFiles, name: string, env: FsEnv): Promise<SessionFiles | undefined> {
-  const until = Date.now() + CHECK_WAIT_MS;
+async function whenFree(mesh: MeshFiles, name: string, env: FsEnv, open: () => Promise<MeshSession>): Promise<MeshSession | undefined> {
+  const until = performance.now() + CHECK_WAIT_MS;
+  const lock = mesh.openLock(name);
   for (;;) {
-    const holder = await liveHolder(mesh, name, env);
-    if (holder === undefined || Date.now() > until) return holder;
-    // Not a check, or one that ended since the look above: looking again tells which.
-    if (!(await checkingIn(holder, env))) return liveHolder(mesh, name, env);
-    await new Promise((r) => setTimeout(r, 50));
+    const got = await takeUnder(
+      lock,
+      async () => {
+        const holder = await liveHolder(mesh, name, env);
+        if (holder === undefined) {
+          return open().catch((error: unknown) => {
+            if (error instanceof ClientError && error.code === "key_live") return "again" as const;
+            throw error;
+          });
+        }
+        // Not a check, or one that ended since the look above: looking again tells which.
+        return (await checkingIn(holder, env)) || (await liveHolder(mesh, name, env)) === undefined ? ("again" as const) : undefined;
+      },
+      unopen,
+      env,
+      until - performance.now(),
+    ).catch((error: unknown) => {
+      // This lock only: one that `open` waited for in vain is a failure of its own.
+      if (error instanceof LockTimeout && error.path === lock) return undefined;
+      throw error;
+    });
+    if (got !== "again") return got;
+    if (performance.now() > until) return undefined;
+    await fsOps.sleep(50);
   }
 }
 
+/** The key of the session that was put aside when `name` was taken (checkName, askAgain). */
+const asideKey = (name: string): string => `aside:${name}`;
+
+/** The key of the `n`th session that `wim send` used beside another command of `name` (Ctx.beside). */
+const sendKey = (name: string, n: number): string => `send:${name}:${n}`;
+
+/** Makes the session the one that was put aside for `name`, and no longer the one its key stands for. */
+async function putAside(keys: SessionKeys, name: string, s: { sid: string; resume: string }): Promise<void> {
+  await keys.remember(asideKey(name), s.sid, s.resume);
+  await keys.forget(`cli:${name}`, s.sid);
+}
+
 /**
- * A terminal command asked for a name that a session of another kind holds on this device (a
- * Claude Code tab, say), so the relay gave it `<name>-2`. Its messages go to that session, and a
- * `<name>-2` would only linger in peers: the throwaway registration ends at once and the command
- * is refused. A name another terminal session holds keeps today's behaviour.
+ * Ends a command's own session for good, and removes its directory when nothing was given to it and it sent
+ * nothing: no later command goes on with it, and each one left is read by every command that looks through
+ * them all. One that has something, or of which that cannot be told, stays as it is, ended.
  */
-async function refuseHeldName(s: MeshSession, name: string): Promise<void> {
-  const wanted = `${name}@${s.address.slice(s.address.indexOf("@") + 1)}`;
-  const holder = s.knownPeers().find((p) => p.address === wanted && p.kind !== "cli");
-  if (holder === undefined) return;
+async function endOwn(s: MeshSession): Promise<void> {
   await s.stop({ ended: true });
-  throw new SetupError(
-    `${wanted} is a ${holder.kind} session on this device (${holder.status}): its messages go to that session, not to a terminal. \`wim history --session ${name}\` shows what it received; for a terminal session of your own, pick another name with --as <name>.`,
+  // Asked once it is stopped: nothing comes after that.
+  if (s.isNew && s.state.cursor === 0 && (await s.holdsNothing().catch(() => false))) await fs.rm(s.files.dir, { recursive: true, force: true }).catch(() => undefined);
+}
+
+/**
+ * What `use` gives; when it fails, `s` is stopped, so that it is not left busy in a process that lives on
+ * (the waker). Ended only when it is `its` own, a session of one command (endOwn).
+ */
+async function orStop<T>(s: MeshSession, use: () => Promise<T>, its = false): Promise<T> {
+  try {
+    return await use();
+  } catch (error) {
+    await (its ? endOwn(s) : s.stop()).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Stops what was opened under a lock that cannot be let go of (never ended): nobody gets it. */
+const unopen = async (opened: unknown): Promise<void> => (opened instanceof MeshSession ? opened.stop() : undefined);
+
+/** How many items wait unread in a spool on this device, the client's own notices left out; undefined when that cannot be told now. */
+function waitingHere(spool: Spool): Promise<number | undefined> {
+  return spool.unreadNow().then(({ items, whole }) => (whole ? items.filter((i) => i.kind !== "notice").length : undefined), () => undefined);
+}
+
+/** The other session of this device that has `name` at the relay, as `s` sees it. */
+const holderOf = (s: MeshSession, name: string): PeerRow | undefined => s.knownPeers().find((p) => p.address === `${name}${s.address.slice(s.address.indexOf("@"))}`);
+
+/**
+ * Looks at the name the relay gave a terminal command's session. A session belongs to the name it was
+ * given (SessionOptions.ownName). So one under the key of `name` (`asked`) that got `<name>-2`, as
+ * another session of this device has the name there, is put aside. The command is then refused when
+ * - a session of another kind has the name (a Claude Code tab, say): its messages go to that one; or
+ * - the command needs the session `name` itself (`own`). A client of an earlier version can have made
+ *   the other at the same moment (it takes no `openLock`), so the mail waits in that one.
+ * Otherwise it goes on in it. One that an earlier version left under another name, beside a terminal
+ * one, is left as it is: no session here goes by `name`, so nothing is missed.
+ */
+async function checkName(s: MeshSession, asked: boolean, mesh: MeshFiles, name: string, own: boolean, keys: SessionKeys, env: FsEnv): Promise<void> {
+  if (s.address.startsWith(`${name}@`)) return;
+  const holder = holderOf(s, name);
+  const otherKind = holder !== undefined && holder.kind !== "cli";
+  if (!otherKind && !(asked && s.state.asked === s.state.name)) return;
+  if (asked) await putAside(keys, name, s.state);
+  if (otherKind || own) throw await nameTaken(mesh, name, holder, env);
+}
+
+/** Why `name` cannot be had. */
+async function nameTaken(mesh: MeshFiles, name: string, holder: PeerRow | undefined, env: FsEnv): Promise<SetupError> {
+  if (holder !== undefined && holder.kind !== "cli") {
+    return new SetupError(
+      `${holder.address} is a ${holder.kind} session on this device (${holder.status}): its messages go to that session, not to a terminal. \`wim history --session ${name}\` shows what it received; for a terminal session of your own, pick another name with --as <name>.`,
+    );
+  }
+  if (holder?.status !== "offline" || (await savedAs(mesh, name, env)) !== undefined) return new NameBusy(name);
+  // Nobody here can open it: its files are gone, or belong to another state directory. So trying again soon does not help.
+  return new SetupError(
+    `${holder.address} belongs to an offline session of this device whose files are not in this state directory (${mesh.dir}), so what waits for it cannot be read here. The relay frees the name once that session was offline for 24 hours and nothing waits for it. Until then, use another name with --as <name>.`,
   );
 }
 
@@ -581,6 +830,13 @@ function liveWatcher(mesh: MeshFiles, name: string, env: FsEnv): Promise<Session
 
 /** Said when another command, not a watch, holds the name. */
 const busyName = (name: string): string => `${name} is busy with another wim command on this device (a \`wim send --wait\`, say): try again when it ends, or use --as <name>`;
+
+/** Another live command on this device holds the session this one needs for itself. */
+class NameBusy extends SetupError {
+  constructor(name: string) {
+    super(busyName(name));
+  }
+}
 
 /** Edit distance, for suggesting an address that exists. */
 function distance(a: string, b: string): number {
@@ -707,10 +963,24 @@ export async function main(argv: readonly string[], env: Record<string, string |
           positional: rest,
           flags: args.flags,
           mesh: async () => {
-            // Only files are read, so no key: the signer may be locked or not running (Home.deviceName).
-            const device = await ctx.home.deviceName();
-            return { files: new MeshFiles(ctx.home.meshDir(await ctx.pickMesh()), ctx.fsEnv), device };
+            // Only files are read, so no key: the signer may be locked or not running (Home.publicDevice).
+            const { name, id } = await ctx.home.publicDevice();
+            return { files: new MeshFiles(ctx.home.meshDir(await ctx.pickMesh()), ctx.fsEnv), device: name, id };
           },
+          devices: async (files) => (await RosterBook.open(files)).current.devices.filter((x) => !isRecoveryName(x.name)),
+          others: async () => {
+            // A name of its own, as `wim ping` has: a watch runs for long, and what comes for `cli` is for `wim inbox`.
+            const s = await ctx.session("board", { keyed: false, connectMs: Math.min(io.connectMs ?? BOARD_CONNECT_MS, BOARD_CONNECT_MS) });
+            // An agent that runs this sees the cards of trusted devices only, as in its own peer list.
+            const forPane = agentEnv(env) === undefined;
+            const stop = (): Promise<void> => endOwn(s);
+            await s.listPeers().catch(async (error: unknown) => {
+              await stop();
+              throw error;
+            });
+            return { rows: () => s.knownPeers({ forPane }), isOpen: () => s.link?.isOpen === true, stop };
+          },
+          confirm: (lines, question) => confirmed(ctx, lines, question),
           fsEnv: ctx.fsEnv,
           homedir: io.homedir,
           now: io.now,
@@ -725,6 +995,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
             if (!io.signal.aborted) await Promise.race([(io.delay ?? delay)(ms), stopped]);
             over.abort();
           },
+          agent: agentEnv(ctx.env) !== undefined,
           person: (command) => personHere(ctx, command),
           usable: () => ctx.home.usable(true),
         });
@@ -780,7 +1051,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
           name: () => nameFor(ctx, codexName(rest[0], args.flags.get("mode"))),
           mesh: async () => (await ctx.mesh()).files,
           drain: async (name, poll, turnEnded, polled) => {
-            const s = await ctx.session(name, { agent: true, ...(poll === undefined ? {} : { poll, turnEnded: turnEnded === true, polled }) });
+            const s = await ctx.session(name, { agent: true, own: true, ...(poll === undefined ? {} : { poll, turnEnded: turnEnded === true, polled }) });
             try {
               await s.listPeers();
               await s.settled();
@@ -790,7 +1061,8 @@ export async function main(argv: readonly string[], env: Record<string, string |
             }
           },
           tell: async (name, ids, text) => {
-            const s = await ctx.session(name, { agent: true });
+            // The session itself: only it holds the messages to answer, and a throwaway one would be ended.
+            const s = await ctx.session(name, { agent: true, own: true });
             try {
               // One that cannot be answered does not keep the others from being told.
               const answer = async (id: string): Promise<void> => {
@@ -867,7 +1139,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
           session: async (name) => MeshSession.open({ ...(await ctx.sessionOptions(name, "worker")), asks: () => asksFirst("dontAsk"), sessionKey: `worker:${name}`, redactStoredText: true, withFrame: true }),
           name: nameFor(ctx, "worker"),
           home: ctx.home.root,
-          untilStopped: () => ctx.untilStopped(),
+          untilStopped: (signal) => ctx.untilStopped(signal),
           ...(io.workerDoctor === undefined ? {} : { doctor: io.workerDoctor }),
           person: () => cannotConfirm(env, io),
           prompt: io.prompt,
@@ -1687,7 +1959,7 @@ async function peers(ctx: Ctx): Promise<number> {
   const waitMs = probe ? probeWait(ctx) : 0;
   const s = await ctx.session(nameFor(ctx, "cli"));
   try {
-    const all = await s.listPeers();
+    const all = await s.listPeers({ lines: agentEnv(ctx.env) === undefined });
     const list = new ForgottenList(s.mesh.forgottenPath, s.mesh.env, ctx.io.now);
     if (action === "forget") return await forget(ctx, s, list, all, target, device);
     const forgotten = await list.read();
@@ -1818,16 +2090,17 @@ async function waitForReceipts(
   pause: (to: string) => Promise<HeldBreaker | undefined>,
   onHeld: (to: string, b: HeldBreaker | undefined) => void,
 ): Promise<Map<string, string>> {
-  const until = Date.now() + ms;
+  // By a clock that setting the time does not move, as every wait here.
+  const until = performance.now() + ms;
   const told = new Set<string>();
   const heldAt = new Map<string, number>();
   for (;;) {
     const got = lastReceipts(await read());
     for (const to of wanted.filter((a) => got.get(a) === "held" && !told.has(a))) {
-      if (!heldAt.has(to)) heldAt.set(to, Date.now());
+      if (!heldAt.has(to)) heldAt.set(to, performance.now());
       const b = await pause(to);
       // Said once the pause is known, or once it has had time to come.
-      if (b === undefined && Date.now() - heldAt.get(to)! < PAUSE_GRACE_MS) continue;
+      if (b === undefined && performance.now() - heldAt.get(to)! < PAUSE_GRACE_MS) continue;
       told.add(to);
       onHeld(to, b);
     }
@@ -1837,7 +2110,7 @@ async function waitForReceipts(
 }
 
 function waitedEnough(got: ReadonlyMap<string, string>, wanted: readonly string[], until: number, signal: AbortSignal): boolean {
-  return wanted.every((to) => isFinal(got.get(to))) || Date.now() > until || signal.aborted;
+  return wanted.every((to) => isFinal(got.get(to))) || performance.now() > until || signal.aborted;
 }
 
 async function send(ctx: Ctx): Promise<number> {
@@ -1868,7 +2141,7 @@ async function send(ctx: Ctx): Promise<number> {
     throw new SetupError(`a \`wim watch\` is reading as ${name} on this device, and --wait-idle needs a session of its own to hear the notice: use --as <name>`);
   }
   // Offline after the command, not ended: replies queue for the next `wim watch` or `wim inbox` with this name.
-  const s = watcher === undefined ? await ctx.session(name) : undefined;
+  const s = watcher === undefined ? await ctx.session(name, { sends: true }) : undefined;
   const waiter = idle === undefined ? undefined : new IdleWait(ctx, s!, idle);
   try {
     // Armed before the message goes, so a session that finishes at once is not missed; a watch
@@ -1935,7 +2208,10 @@ async function send(ctx: Ctx): Promise<number> {
     return reportReceipts(ctx, out, took, got, code, await pausesOf(took, got, pause));
   } finally {
     waiter?.close();
-    if (s !== undefined) await ctx.finish(s);
+    if (s !== undefined) {
+      await ctx.finish(s);
+      await ctx.sayWhere(s, name);
+    }
   }
 }
 
@@ -2057,17 +2333,25 @@ class IdleWait {
     const { ctx, o } = this;
     const all = o.any ? "any of" : "each of";
     if (!o.json) ctx.io.out(`Waiting up to ${o.timeoutText} for ${all} ${[...this.pending].join(", ")} to finish (Ctrl-C stops waiting). A finished notice is the relay's word that a turn ended, not proof the work is done.`);
+    // By both clocks, whichever gets there first: the time may be set back, and the steady one may
+    // stand still while the machine sleeps.
     const deadline = ctx.io.now() + o.timeoutMs;
+    const until = performance.now() + o.timeoutMs;
     let unnamed = 0;
     for (;;) {
       for (const e of this.ends.splice(0)) {
-        // An address of an older wait of this session, which the client armed again at `ready`,
-        // or a lapse: a watch of this wait lapses no sooner than its deadline (the timeout is at
-        // most a watch's 12 hours), so the deadline below ends the wait first or in this pass.
+        // An address of an older wait of this session, which the client armed again at `ready`.
         // An idle notice that closed a watch this wait did not arm (an older wait's, kept by the
-        // relay while this session was offline) says nothing about the turn this wait is for.
-        if (e.end === "lapsed" || (e.of !== undefined && !this.pending.has(e.of))) continue;
-        if (e.end === "idle" && e.until !== this.until.get(e.of!)) continue;
+        // relay while this session was offline) says nothing about the turn this wait is for, nor does a
+        // lapse of one.
+        if (e.of !== undefined && !this.pending.has(e.of)) continue;
+        if (e.end !== "refused" && e.until !== this.until.get(e.of!)) continue;
+        if (e.end === "lapsed") {
+          // No notice comes for it any more: the clock was set on, or the machine slept.
+          if (!o.any || this.pending.size === 1) return this.timedOut();
+          this.pending.delete(e.of!);
+          continue;
+        }
         if (e.end === "idle") {
           const why = e.why === undefined ? "it is idle or has ended" : IDLE_WHY[e.why]!;
           const quiet = e.quiet ? " (a quiet notice: it would not start an agent turn, as that device is not trusted, is paused, or is past the loop breaker's limits)" : "";
@@ -2088,12 +2372,14 @@ class IdleWait {
         if (!o.any || unnamed >= this.pending.size) return WAIT_IDLE_EXIT.refused;
       }
       if (ctx.io.signal.aborted) return STOPPED;
-      if (ctx.io.now() >= deadline) {
-        this.line(`no finished notice within ${o.timeoutText} for ${[...this.pending].join(", ")}`, { end: "timeout", waiting: [...this.pending] });
-        return WAIT_IDLE_EXIT.timeout;
-      }
+      if (ctx.io.now() >= deadline || performance.now() >= until) return this.timedOut();
       await new Promise((r) => setTimeout(r, 100));
     }
+  }
+
+  private timedOut(): number {
+    this.line(`no finished notice within ${this.o.timeoutText} for ${[...this.pending].join(", ")}`, { end: "timeout", waiting: [...this.pending] });
+    return WAIT_IDLE_EXIT.timeout;
   }
 }
 
@@ -2106,13 +2392,15 @@ async function waitIdle(ctx: Ctx): Promise<number> {
   const [list, ...extra] = ctx.args.positional;
   if (list === undefined || extra.length > 0) throw new SetupError(`usage: ${commandUsage("wait-idle")!}`);
   const o = idleOptions(ctx, list);
-  const s = await ctx.session(nameFor(ctx, "cli"));
+  const name = nameFor(ctx, "cli");
+  const s = await ctx.session(name, { sends: true });
   const waiter = new IdleWait(ctx, s, o);
   try {
     return (await waiter.arm()) ?? (await waiter.wait());
   } finally {
     waiter.close();
     await ctx.finish(s);
+    await ctx.sayWhere(s, name);
   }
 }
 
@@ -2159,7 +2447,7 @@ async function handOver(
   const id = ulid(ctx.io.now());
   await writeAtomic(pathJoin(watcher.controlDir, `send-${id}.json`), JSON.stringify(request), ctx.fsEnv);
   const answerPath = pathJoin(watcher.controlDir, `send-${id}.done.json`);
-  const until = Date.now() + (ctx.io.handoverMs ?? 15_000);
+  const until = performance.now() + (ctx.io.handoverMs ?? 15_000);
   for (;;) {
     const answer = (await whileBusy(() => readJson(answerPath), ctx.fsEnv.platform)) as
       | (SendAnswer & { ok: boolean; error?: string })
@@ -2171,11 +2459,11 @@ async function handOver(
       // A watch from before `claude` existed names no live tabs.
       return { id: answer.id, results: answer.results, live: answer.live, claude: answer.claude, unprotected: answer.unprotected, no_prekey: answer.no_prekey, standby: answer.standby };
     }
-    if (Date.now() > until) {
+    if (performance.now() > until) {
       const requestPath = pathJoin(watcher.controlDir, `send-${id}.json`);
       // The watch removes the request as it takes it, so a request still there was never taken.
-      // Withdrawn by removing it; one that cannot be removed is being taken just now.
-      if ((await whileBusy(() => readText(requestPath), ctx.fsEnv.platform)) !== undefined && (await tryRemove(requestPath, ctx.fsEnv))) {
+      // Withdrawn by removing it; one that cannot be removed was taken, or is being taken just now.
+      if (await tryTake(requestPath, ctx.fsEnv)) {
         throw new SetupError(
           "the running `wim watch` did not take the send. Is it still connected? Restart it if it is stuck.",
         );
@@ -2233,7 +2521,7 @@ async function watch(ctx: Ctx): Promise<number> {
     throw new SetupError(`a \`wim watch\` is already reading as ${name} on this device; use --as <name> for another`);
   }
   if ((await liveHolder(files, name, ctx.fsEnv)) !== undefined) throw new SetupError(busyName(name));
-  const s = await ctx.session(name, { card: true, handover: true });
+  const s = await ctx.session(name, { own: true, card: true, handover: true });
   const { write, signal, settled } = lineWriter(ctx.io);
   // One line at a time: what waited first, then what arrives. Each is read once stdout took it, so
   // what a closed or stopped output did not show stays unread, and nothing later passes it.
@@ -2263,7 +2551,9 @@ async function watch(ctx: Ctx): Promise<number> {
     arrived = item;
     if (item.kind === "notice") live(sanitizeForDisplay(item.rendered), item);
   });
-  s.on("message", (m: Inbound) => live(renderForPerson(m), arrived));
+  // An agent that runs this reads each message in its frame, as from its inbox, never bare text.
+  const agent = agentEnv(ctx.env) !== undefined;
+  s.on("message", (m: Inbound) => live(agent ? sanitizeForDisplay(arrived.rendered) : renderForPerson(m), arrived));
   try {
     // Stopping waits for the line being written only so long: the output may take nothing more. A
     // line it takes after that is not marked, since the session is closing, and is shown again.
@@ -2303,7 +2593,7 @@ async function events(ctx: Ctx): Promise<number> {
     const signer = { root: ctx.home.root, env: ctx.home.env, signPub: o.device.keyring.signPub };
     const decide = decider(signer);
     const ciChange = (req: CiChangeRequest, stop?: AbortSignal): Promise<SignedRules> => requestCiChange(signer, req, stop);
-    await runEvents({ session: s, mesh: o.mesh, env: ctx.fsEnv, device: o.device, version: VERSION, ...out, input: ctx.io.stdin, now: ctx.io.now, decide, ciChange, fetch: ctx.io.fetch, ...(agent === undefined ? {} : { agent }) });
+    await runEvents({ session: s, mesh: o.mesh, env: ctx.fsEnv, device: o.device, version: VERSION, ...out, input: ctx.io.stdin, now: ctx.io.now, decide, ciChange, fetch: ctx.io.fetch, board: () => readBoardSettings(ctx.home.root), ...(agent === undefined ? {} : { agent }) });
     await settled();
     return outputResult(ctx.io);
   } finally {
@@ -2322,17 +2612,29 @@ async function inbox(ctx: Ctx): Promise<number> {
   if (ctx.args.flags.get("peek") === true && ctx.args.flags.get("mark-read") === true) {
     throw new SetupError("--peek marks nothing and --mark-read marks what is printed: use one");
   }
-  const name = nameFor(ctx, "cli");
+  // As Ctx.session names it, so that what was kept beside it is found too.
+  const name = sessionName(nameFor(ctx, "cli"), "cli");
   const { files } = await ctx.mesh();
+  try {
+    return await readInbox(ctx, name, files);
+  } finally {
+    await ctx.sayKept(name, files);
+  }
+}
+
+async function readInbox(ctx: Ctx, name: string, files: MeshFiles): Promise<number> {
   if ((await liveWatcher(files, name, ctx.fsEnv)) !== undefined) {
     ctx.io.out(`A \`wim watch\` is reading as ${name} on this device: its output shows what arrives.`);
     return 0;
   }
-  if ((await busyHolder(files, name, ctx.fsEnv)) !== undefined) {
+  const s = await ctx.session(name, { own: true }).catch((error: unknown) => {
+    if (error instanceof NameBusy) return undefined;
+    throw error;
+  });
+  if (s === undefined) {
     ctx.io.out(`${busyName(name)}.`);
     return 3;
   }
-  const s = await ctx.session(name);
   try {
     // A round trip makes the relay hand over its queue first; then let it be processed.
     await s.listPeers();
@@ -2354,7 +2656,7 @@ function showInbox(ctx: Ctx, s: MeshSession, items: readonly SpoolItem[]): Promi
   return printEach(items, print, mark).then((shown) => {
     if (unmarked && items.length > 0) ctx.io.err(unmarkedLine(items.length));
     else if (shown < items.length) ctx.io.err(`wim: the output closed after ${shown} of ${items.length} items; the other ${items.length - shown} stay unread.`);
-    return 0;
+    return outputResult(ctx.io);
   });
 }
 
@@ -2398,6 +2700,7 @@ async function held(ctx: Ctx): Promise<number> {
     const expired = await expireOffline(files, ctx.fsEnv, ctx.io.now());
     if (expired > 0) ctx.io.out(`Dropped ${expired} held feed line${expired === 1 ? "" : "s"} that expired (${expiryText(heldFeedLimits(await files.loadConfig()))}).`);
     const rows = await listAllHeld(files, ctx.fsEnv);
+    const agent = agentEnv(ctx.env);
     // The breaker's running pauses come first: a pause holds what comes next, even when nothing is held yet.
     const pauses = await listAllPauses(files, ctx.fsEnv, ctx.io.now());
     if (rows.length === 0 && pauses.length === 0) ctx.io.out("Nothing is held.");
@@ -2406,8 +2709,9 @@ async function held(ctx: Ctx): Promise<number> {
     const rules = await heldRules(files);
     for (const set of groupHeld(rows, rules)) {
       ctx.io.out(`held from ${setTitle(set.rows[0]!, rules)}: ${countText(set)}, ${spanText(set)}`);
-      for (const r of set.rows) ctx.io.out(`  ${heldLine(r)}`);
+      for (const r of set.rows) ctx.io.out(`  ${heldLine(agent === undefined ? r : { ...r, preview: NOT_FOR_AGENTS })}`);
     }
+    if (agent !== undefined && rows.length > 0) ctx.io.err(notForAgents(agent, "it reaches the agent once the person approves it"));
     return 0;
   }
   if (bulk) {
@@ -2437,10 +2741,9 @@ async function held(ctx: Ctx): Promise<number> {
     const device = arg.split("@")[1];
     const rows = await listAllHeld(files, ctx.fsEnv);
     const paused = rows.filter((r) => r.reason === "breaker" && r.from.split("@")[1] === device);
-    const lines = [`Resuming ${arg} lifts the loop breaker's pause on device ${device} and releases what it held from there (${paused.length} now on disk):`, ...paused.map((r) => `  ${heldLine(r)}`)];
+    const lines = [`Resuming ${arg} lifts the loop breaker's pause on device ${device} and releases what it held from there (${paused.length} now on disk):`, ...paused.flatMap((r) => [`  ${heldLine(r)}`, ...textLines(r, "           text  ")])];
     if (!(await confirmed(ctx, lines, `Resume ${arg}?`))) return 1;
-    const n = await resumeSigned(ctx, files, arg, paused.map((r) => r.id));
-    ctx.io.out(`Resumed ${arg}; released ${n} held by the breaker.`);
+    ctx.io.out(`Resumed ${arg}; ${await resumeSigned(ctx, files, arg, paused.map((r) => r.id))}`);
     // A policy hold can arrive while the confirmation or signer prompt is open, so count
     // what is still held now, not the snapshot taken before the prompts.
     const policy = (await listAllHeld(files, ctx.fsEnv)).filter((r) => r.reason === "policy" && r.from.split("@")[1] === device);
@@ -2481,13 +2784,15 @@ async function signerDecision(ctx: Ctx, files: MeshFiles, req: Omit<DecideReques
   return decisionsFor((ids) => requestDecision(o, { mesh, ...req, ids, code }), req.ids, size);
 }
 
-/** A resume of `peer` over the breaker holds `ids`: one per signed decision, or one without a signer. */
-async function resumeSigned(ctx: Ctx, files: MeshFiles, peer: string, ids: readonly string[]): Promise<number> {
-  let n = 0;
+/** A resume of `peer` over the breaker holds `ids`: one per signed decision, or one without a signer. Gives the line that says what was released. */
+async function resumeSigned(ctx: Ctx, files: MeshFiles, peer: string, ids: readonly string[]): Promise<string> {
+  let released = 0;
+  let left = 0;
   for (const decision of (await signerDecision(ctx, files, { verdict: "resume", ids: [...new Set(ids)], peer })) ?? [undefined]) {
-    n += await resumeEverywhere(files, peer, ctx.fsEnv, ctx.io.now, undefined, decision);
+    released += await resumeEverywhere(files, peer, ctx.fsEnv, ctx.io.now, undefined, decision, (n) => void (left += n));
   }
-  return n;
+  const more = left === 0 ? "" : ` ${left} more queued for the running sessions to review. Tasks may still require approval.`;
+  return `released ${released} held by the breaker.${more}`;
 }
 
 /**
@@ -2697,7 +3002,7 @@ function setView(set: HeldSet<HeldRows[number]>, rules: readonly CiRule[], confi
     lines.push(`  ${i + 1} of ${n}  ${id}  ${sanitizeForDisplay(r.from)} -> ${heldFor(rows)}  ${r.kind}  ${new Date(r.at).toISOString()}  held because ${why}`);
     if (r.ci !== undefined) lines.push(`           ci    ${ciText(r.entry)}`);
     if (r.fileInfo !== undefined) lines.push(`           file  ${sanitizeForDisplay(r.fileInfo.name)} (${r.fileInfo.size} bytes, fetched once approved)`);
-    lines.push(`           text  ${r.preview}`);
+    lines.push(...textLines(r, "           text  "));
     if (r.ci?.pins !== undefined) lines.push(`           approve on its own: it pins ${pinText(r.ci.pins)}`);
   });
   if (set.rows.some((r) => r.reason === "breaker" && r.ci === undefined)) {
@@ -2716,13 +3021,15 @@ type HeldRows = Awaited<ReturnType<typeof listAllHeld>>;
 async function approveOrResume(ctx: Ctx, files: MeshFiles, rows: HeldRows, all: HeldRows, details: readonly string[], question: string): Promise<number> {
   const r = rows[0]!;
   const device = r.from.split("@")[1]!;
-  const others = all.filter((o) => o.reason === "breaker" && o.id !== r.id && o.from.split("@")[1] === device).length;
+  const rest = all.filter((o) => o.reason === "breaker" && o.id !== r.id && o.from.split("@")[1] === device);
+  const others = rest.length;
   for (const line of details) ctx.io.out(line);
+  if (others > 0) ctx.io.out("  Resuming releases these too:");
+  for (const o of rest) for (const line of [`  ${heldLine(o)}`, ...textLines(o, "           text  ")]) ctx.io.out(line);
   const typed = (await ctx.io.prompt(`${question} Type y to approve it, or resume to approve it and resume ${sanitizeForDisplay(r.from)} (lifting the pause on device ${device} and releasing the ${others} other${others === 1 ? "" : "s"} held from it) [y/resume/N] `)).trim();
   if (/^resume$/i.test(typed)) {
-    const ids = [r.id, ...all.filter((o) => o.reason === "breaker" && o.id !== r.id && o.from.split("@")[1] === device).map((o) => o.id)];
-    const n = await resumeSigned(ctx, files, r.from, ids);
-    ctx.io.out(`Approved ${r.id} and resumed ${sanitizeForDisplay(r.from)}; released ${n} held by the breaker.`);
+    const ids = [r.id, ...rest.map((o) => o.id)];
+    ctx.io.out(`Approved ${r.id} and resumed ${sanitizeForDisplay(r.from)}; ${await resumeSigned(ctx, files, r.from, ids)}`);
     return 0;
   }
   if (!/^y(es)?$/i.test(typed)) {
@@ -2773,6 +3080,17 @@ function pinRefusal(rules: readonly CiRule[], ruleId: string, pins: CiPins): unk
   }
 }
 
+/**
+ * A held item's text under `label`, in lines that fit a terminal: every one after the first is
+ * indented past the labels, so none of it reads as a line of this command's own. A cut is said.
+ */
+function textLines(r: HeldRows[number], label: string): string[] {
+  const { lines, cut } = heldText(r);
+  const pad = " ".repeat(label.length);
+  const rows = lines.flatMap((line) => line.match(/.{1,60}(?=\s|$)\s?|.{60}/gu) ?? [""]);
+  return [...rows.map((line, i) => `${i === 0 ? label : pad}${line}`), ...(cut > 0 ? [`${pad}(not all of it: ${cut} more characters are not shown; approve only if you know the rest)`] : [])];
+}
+
 /** What the person reads before approving or refusing a held item: who sent it, why it waits, its text. */
 function heldDetails(rows: HeldRows, config: MeshConfig, all: HeldRows, rules: readonly CiRule[] | undefined): string[] {
   const r = rows[0]!;
@@ -2792,7 +3110,7 @@ function heldDetails(rows: HeldRows, config: MeshConfig, all: HeldRows, rules: r
     `  for      ${heldFor(rows)} on this device`,
     `  kind     ${r.kind}, sent ${new Date(r.at).toISOString()}`,
     `  held     because ${why}`,
-    `  text     ${r.preview}`,
+    ...textLines(r, "  text     "),
     ...(r.fileInfo === undefined ? [] : [`  file     ${sanitizeForDisplay(r.fileInfo.name)} (${r.fileInfo.size} bytes, fetched once approved)`]),
     ...pinCheck(r, all, rules),
   ];
@@ -2823,6 +3141,10 @@ function pinCheck(r: HeldRows[number], all: HeldRows, rules: readonly CiRule[] |
   ];
 }
 
+function notForAgents(variable: string, where: string): string {
+  return `wim: ${variable} is set, so an agent reads this, and what other sessions wrote is left out: ${where}.`;
+}
+
 async function history(ctx: Ctx): Promise<number> {
   const { files } = await ctx.mesh();
   const wanted = flag(ctx.args, "session");
@@ -2830,6 +3152,7 @@ async function history(ctx: Ctx): Promise<number> {
   const limitText = flag(ctx.args, "limit") ?? "20";
   if (!/^[1-9]\d{0,5}$/.test(limitText)) throw new SetupError("--limit must be a positive whole number");
   const limit = Number(limitText);
+  const agent = agentEnv(ctx.env);
   let shown = 0;
   for (const sid of await listSessions(files)) {
     const sf = new SessionFiles(files, sid, ctx.fsEnv);
@@ -2838,9 +3161,10 @@ async function history(ctx: Ctx): Promise<number> {
     const entries = await new History(sf.historyPath, ctx.io.now).query({ limit, receipts: true, ...(peer === undefined ? {} : { peer }) });
     if (entries.length === 0) continue;
     ctx.io.out(`== ${state.address ?? state.name} (${sid})`);
-    for (const e of entries) ctx.io.out(renderForPerson(e));
+    for (const e of entries) ctx.io.out(renderForPerson(agent === undefined ? e : withoutText(e)));
     shown += entries.length;
   }
+  if (agent !== undefined && shown > 0) ctx.io.err(notForAgents(agent, "the history and inbox tools and `wim inbox` show it with where it came from"));
   if (shown === 0) ctx.io.out("No history.");
   return 0;
 }
@@ -2979,14 +3303,18 @@ async function service(ctx: Ctx, which: "bot" | "ci" | "a2a"): Promise<number> {
   const name = nameFor(ctx, which);
   const o = await ctx.sessionOptions(name, which === "a2a" ? "a2a" : which);
   const s = await MeshSession.open({ ...o, sessionKey: `${which}:${name}` });
-  s.start();
+  const refused = refusedForGood(s);
+  const ended = AbortSignal.any([ctx.io.signal, refused]);
+  let gw: Awaited<ReturnType<typeof runGateway>> | undefined;
   try {
+    // They listen before they connect: the relay sends what waited at once, each item comes up once, and
+    // nobody would hear it while a ledger or a certificate is still being read.
+    if (which === "bot") await runBot(config as ReturnType<typeof loadBotConfig>, botIO(s), { log: ctx.io.err });
+    if (which === "a2a") gw = await runGateway(config as ReturnType<typeof loadGatewayConfig>, s, ctx.env, ctx.io.err, ctx.io.fetch);
+    s.start();
     await s.ready(15_000);
     ctx.io.out(`${which} running as ${s.address} (Ctrl-C to stop).`);
-    if (which === "bot") {
-      await runBot(config as ReturnType<typeof loadBotConfig>, botIO(s), { log: ctx.io.err });
-      await ctx.untilStopped();
-    } else if (which === "ci") {
+    if (which === "ci") {
       const ci = config as ReturnType<typeof loadCiConfig>;
       const mesh = await o.mesh.loadConfig();
       // The warning is advice: a relay that does not answer the peer list must not stop the watcher.
@@ -2995,15 +3323,15 @@ async function service(ctx: Ctx, which: "bot" | "ci" | "a2a"): Promise<number> {
         return [];
       });
       for (const line of ciTrustLines(s.address, ci.sources.map((x) => x.room), peers, mesh, heldFeedLimits(mesh))) ctx.io.err(line);
-      await runCi(config as ReturnType<typeof loadCiConfig>, ciIO(s, ctx.io.err), { signal: ctx.io.signal, env: ctx.env, fetch: ctx.io.fetch });
+      await runCi(config as ReturnType<typeof loadCiConfig>, ciIO(s, ctx.io.err), { signal: ended, env: ctx.env, fetch: ctx.io.fetch });
     } else {
-      const gw = await runGateway(config as ReturnType<typeof loadGatewayConfig>, s, ctx.env, ctx.io.err, ctx.io.fetch);
-      ctx.io.out(gw.url === undefined ? "a2a outbound bridge running." : `a2a gateway listening on ${gw.url}`);
-      await ctx.untilStopped();
-      await gw.close();
+      if (gw !== undefined) ctx.io.out(gw.url === undefined ? "a2a outbound bridge running." : `a2a gateway listening on ${gw.url}`);
+      await ctx.untilStopped(ended);
     }
+    refused.throwIfAborted();
     return 0;
   } finally {
+    await gw?.close();
     await s.stop();
   }
 }
@@ -3045,6 +3373,7 @@ async function alerts(ctx: Ctx): Promise<number> {
   const name = nameFor(ctx, "alerts");
   const o = await ctx.sessionOptions(name, "alerts");
   const s = await MeshSession.open({ ...o, sessionKey: `alerts:${name}` });
+  const refused = refusedForGood(s);
   s.start();
   try {
     await s.ready(15_000);
@@ -3057,8 +3386,9 @@ async function alerts(ctx: Ctx): Promise<number> {
     for (const line of relayTrustLines({ command: "wim alerts", source: "the alert sources" }, s.address, [to], peers, mesh, heldFeedLimits(mesh))) ctx.io.err(line);
     const running = await startAlerts(config, alertsIO(s, to, ctx.io.err), ctx.env);
     ctx.io.out(`alerts running as ${s.address}, listening on ${running.url}, delivering to ${to} (Ctrl-C to stop).`);
-    await ctx.untilStopped();
+    await ctx.untilStopped(AbortSignal.any([ctx.io.signal, refused]));
     await running.close();
+    refused.throwIfAborted();
     return 0;
   } finally {
     await s.stop();
@@ -3176,7 +3506,20 @@ async function recover(ctx: Ctx): Promise<number> {
       ctx.io.out(`This will add ${device.name} as an admin${revoke.length > 0 ? `, revoke ${revoke.join(", ")}` : ""}, and replace the recovery code.`);
       return /^y(es)?$/i.test((await ctx.io.prompt("Sign this recovery roster? [y/N] ")).trim());
     },
+  }).catch(async (error: unknown) => {
+    if (error instanceof RecoveryUnclear) {
+      ctx.io.err(`wim: ${error.message}.`);
+      ctx.io.out(
+        error.code === "unsaved"
+          ? "The recovery worked at the relay: this device is an admin there, and the old recovery code no longer works. Only saving it on this device failed. Keep the new code below, repair the disk (its free space, or who may write there), then run `wim recover <new code> --relay <url>` again, without --revoke: that is done."
+          : "Whether the relay stored the new roster is not known here. If it did, the old recovery code no longer works and the new one below does; if not, only the old one works. Keep both codes. Then run `wim recover <code> --relay <url>` again, with the new code first and without --revoke (if the new code works, that is done).",
+      );
+      await showRecoveryCode(ctx, error.recoveryCode);
+      return undefined;
+    }
+    throw error;
   });
+  if (done === undefined) return 1;
   ctx.io.out(`Recovered mesh ${done.mesh}: ${device.name} is now an admin (roster seq ${done.roster.seq}). The old recovery code no longer works.`);
   await showRecoveryCode(ctx, done.recoveryCode);
   return 0;

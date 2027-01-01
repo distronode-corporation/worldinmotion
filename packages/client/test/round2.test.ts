@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { promises as fs } from "node:fs";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { commandUsage, SHORT_USAGE } from "../src/cli.ts";
-import { MeshSession } from "../src/client.ts";
+import { MeshSession, READ_MARK_KEEP_MS } from "../src/client.ts";
+import { fsOps } from "../src/fsx.ts";
 import { processIo, type Proc } from "../src/io.ts";
 import { WimMcp } from "../src/mcp.ts";
 import { BY_HAND, FS, framedText, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, sleep, spooled, term, until, breakerOf } from "./helpers.ts";
@@ -265,7 +267,7 @@ describe("derived messages (revision 8)", () => {
     const b = await openSession(devices[1]!, mesh, relay, { name: "b", now: () => now });
     const c = await openSession(devices[2]!, mesh, relay, { name: "c", now: () => now });
     open.push(a, b, c);
-    return { a, b, c, mesh, devices, relay, advance: (ms: number) => (now += ms) };
+    return { a, b, c, mesh, devices, relay, now: () => now, advance: (ms: number) => (now += ms) };
   }
 
   it("marks sends derived during a mesh-started turn and in the window after information-only items", async () => {
@@ -335,6 +337,161 @@ describe("derived messages (revision 8)", () => {
     await b2.send("a@one", "after an offline approval");
     await until(async () => (await a.spool.unread()).some((i) => i.rendered.includes("after an offline approval")));
     expect((await a.spool.unread()).find((i) => i.rendered.includes("after an offline approval"))!.rendered).toMatch(/Derived:/);
+  });
+
+  /** Session b of a trio, stopped, with an item from the held device the person approved meanwhile. */
+  async function approvedOffline() {
+    const t = await trio();
+    const { decideHeld } = await import("../src/offline.ts");
+    const reopen = async (): Promise<MeshSession> => {
+      const s = await MeshSession.open({ ...sessionOpts(t.devices[1]!, t.mesh, t.relay, { name: "keyed", now: t.now }), sessionKey: "key:b" });
+      open.push(s);
+      s.start();
+      await s.ready(3000);
+      return s;
+    };
+    const before = await reopen();
+    const held = await t.c.send("keyed@two", "approved offline");
+    await until(async () => (await before.held.list()).length === 1);
+    await before.stop();
+    expect(await decideHeld(before.mesh, held.id, "approve", FS, t.now)).toBe(1);
+    /** Whether what `s` sends now says it is derived. */
+    const derived = async (s: MeshSession, text: string): Promise<boolean> => {
+      await s.send("a@one", text);
+      const got = async () => (await t.a.spool.unread()).find((i) => i.rendered.includes(text));
+      await until(async () => (await got()) !== undefined);
+      return /Derived:/.test((await got())!.rendered);
+    };
+    return { ...t, reopen, derived, id: held.id };
+  }
+
+  it("opens the window when the inbox is only peeked at", async () => {
+    const t = await approvedOffline();
+    const b = await t.reopen();
+    expect(await t.derived(b, "before the peek")).toBe(false);
+    expect((await b.inbox(true)).map((i) => i.id)).toContain(t.id);
+    expect(await t.derived(b, "after the peek")).toBe(true);
+  });
+
+  it("opens the window for an item the plugin added to a running turn, at once", async () => {
+    const t = await approvedOffline();
+    // No pass runs between the mark and the send: the send itself looks.
+    const b = await t.reopen();
+    clearInterval((b as unknown as { ticker: NodeJS.Timeout }).ticker);
+    await fs.writeFile(b.files.presencePath, "busy");
+    expect(await t.derived(b, "before the item")).toBe(false);
+    await fs.writeFile(join(b.files.readDir, `${t.id}.read`), "");
+    expect(await t.derived(b, "after the item")).toBe(true);
+  });
+
+  it("opens the window when an item the plugin added cannot be read, and keeps a mark until its item was looked at", async () => {
+    const t = await approvedOffline();
+    const b = await t.reopen();
+    clearInterval((b as unknown as { ticker: NodeJS.Timeout }).ticker);
+    await fs.writeFile(b.files.presencePath, "busy");
+    const mark = join(b.files.readDir, `${t.id}.read`);
+    const readFile = fsOps.readFile;
+    const onDiskNow = b.spool.onDiskNow.bind(b.spool);
+    // Once the item's own file fails, once the look at the spool.
+    for (const how of ["file", "spool"] as const) {
+      expect(await t.derived(b, `before the ${how}`), how).toBe(false);
+      await fs.writeFile(mark, "");
+      if (how === "file") fsOps.readFile = async (p) => (p.startsWith(b.spool.dir) && p.endsWith(".json") ? Promise.reject(Object.assign(new Error("EIO: read"), { code: "EIO" })) : readFile(p));
+      else b.spool.onDiskNow = async () => Promise.reject(Object.assign(new Error("EIO: scandir"), { code: "EIO" }));
+      try {
+        await b.send("a@one", `at the ${how}`);
+      } finally {
+        fsOps.readFile = readFile;
+        b.spool.onDiskNow = onDiskNow;
+      }
+      await until(async () => (await t.a.spool.unread()).some((i) => i.rendered.includes(`at the ${how}`)));
+      expect((await t.a.spool.unread()).find((i) => i.rendered.includes(`at the ${how}`))!.rendered, how).toMatch(/Derived:/);
+      expect(await fs.readdir(b.files.readDir), how).toEqual([`${t.id}.read`]);
+      t.advance(11 * 60_000);
+      // The next look finds the item, acts on the mark and removes it.
+      expect(await t.derived(b, `after the ${how}`), how).toBe(true);
+      expect(await fs.readdir(b.files.readDir), how).toEqual([]);
+      t.advance(11 * 60_000);
+    }
+    // A damaged file is no failed look: a mark for an item it never had opens nothing.
+    await fs.writeFile(join(b.spool.dir, "000000000099.json"), "{");
+    await fs.writeFile(join(b.files.readDir, "01J00000000000000000000001.read"), "");
+    expect(await t.derived(b, "a mark for nothing")).toBe(false);
+    // Nor does a failed look at another file, once the marked item itself was read.
+    const plain = await t.a.send("keyed@two", "plain");
+    await until(async () => (await b.spool.onDisk()).some((i) => i.id === plain.id));
+    await fs.writeFile(join(b.files.readDir, `${plain.id}.read`), "");
+    fsOps.readFile = async (p) => (p.endsWith("000000000099.json") ? Promise.reject(Object.assign(new Error("EIO: read"), { code: "EIO" })) : readFile(p));
+    try {
+      expect(await t.derived(b, "a mark for a plain message")).toBe(false);
+    } finally {
+      fsOps.readFile = readFile;
+    }
+  });
+
+  it("opens the window once for a mark whose item may be gone, and drops the mark after a day", async () => {
+    const t = await approvedOffline();
+    const b = await t.reopen();
+    clearInterval((b as unknown as { ticker: NodeJS.Timeout }).ticker);
+    let clock = 0;
+    (b as unknown as { steady: () => number }).steady = () => clock;
+    await fs.writeFile(b.files.presencePath, "busy");
+    // A file that stays unreadable, and marks for items that are in no file.
+    const bad = join(b.spool.relayedDir, "000000000099.json");
+    await fs.mkdir(b.spool.relayedDir, { recursive: true });
+    await fs.writeFile(bad, "{}");
+    const [gone, other] = ["01J00000000000000000000001.read", "01J00000000000000000000002.read"] as const;
+    const readFile = fsOps.readFile;
+    const relayed = b.spool.relayed.bind(b.spool);
+    fsOps.readFile = async (p) => (p === bad ? Promise.reject(Object.assign(new Error("EIO: read"), { code: "EIO" })) : readFile(p));
+    try {
+      await fs.writeFile(join(b.files.readDir, gone), "");
+      expect(await t.derived(b, "the first look")).toBe(true);
+      t.advance(11 * 60_000);
+      expect(await t.derived(b, "a later look")).toBe(false);
+      // The same when the box itself cannot be listed: a new mark opens it once.
+      b.spool.relayed = async () => Promise.reject(new Error("EIO: scandir"));
+      await fs.writeFile(join(b.files.readDir, other), "");
+      expect(await t.derived(b, "the first failed list")).toBe(true);
+      t.advance(11 * 60_000);
+      expect(await t.derived(b, "a later failed list")).toBe(false);
+      b.spool.relayed = relayed;
+      clock = READ_MARK_KEEP_MS - 1;
+      expect(await t.derived(b, "just before a day")).toBe(false);
+      expect((await fs.readdir(b.files.readDir)).sort()).toEqual([gone, other]);
+      clock = READ_MARK_KEEP_MS;
+      expect(await t.derived(b, "after a day")).toBe(false);
+      expect(await fs.readdir(b.files.readDir)).toEqual([]);
+      // Marks that cannot be listed at all may be there: that counts each time.
+      await fs.rm(b.files.readDir, { recursive: true });
+      await fs.writeFile(b.files.readDir, "");
+      expect(await t.derived(b, "no list of marks")).toBe(true);
+    } finally {
+      fsOps.readFile = readFile;
+      b.spool.relayed = relayed;
+    }
+  });
+
+  it("keeps the window across a restart, and ends it at its time", async () => {
+    const t = await approvedOffline();
+    const b = await t.reopen();
+    await b.inbox(false);
+    await b.stop();
+    const again = await t.reopen();
+    expect(again.sid).toBe(b.sid);
+    expect(await t.derived(again, "after a restart")).toBe(true);
+    t.advance(11 * 60_000);
+    expect(await t.derived(again, "after its time")).toBe(false);
+  });
+
+  it("opens the window all the same when it cannot be written", async () => {
+    const t = await approvedOffline();
+    const b = await t.reopen();
+    const save = b.files.save.bind(b.files);
+    b.files.save = async () => Promise.reject(new Error("ENOSPC"));
+    await b.informed();
+    b.files.save = save;
+    expect(await t.derived(b, "after a failed write")).toBe(true);
   });
 
   it("frames an offline release from a trusted device as the live path does", async () => {

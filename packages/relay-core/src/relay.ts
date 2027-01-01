@@ -47,7 +47,7 @@ import {
   type SendResult,
 } from "@worldinmotion/protocol";
 import type { RdvOutcome, RdvPut } from "./rdv.ts";
-import type { ExpiryRow, ForkRow, IdleRow, JoinRow, LeaseRow, MeshStore, QueueItem, RoomRow, SessionRow } from "./store.ts";
+import { ENDED_TRIM_BATCH, type ExpiryRow, type ForkRow, type IdleRow, type JoinRow, type LeaseRow, type MeshStore, type QueueItem, type RoomRow, type SessionRow } from "./store.ts";
 
 /** One client connection, as the host's transport presents it. */
 export type Conn = {
@@ -106,6 +106,11 @@ export type RelayConfig = {
   ci?: boolean;
 };
 
+/**
+ * A host commits what one call of the relay (`onOpen`, `onMessage`, `onClose`, `tick`, `ci`) changes
+ * in the store as a whole or not at all, and lets what it sends out only after that commit:
+ * one event writes more than once (a message and its cursor, a roster and the sessions it revokes).
+ */
 export type RelayHost = {
   store: MeshStore;
   now(): number;
@@ -184,9 +189,9 @@ type Target = { to: string; session: SessionRow };
 
 /**
  * A relay's answer to a CI sender's HTTP request (SPEC section 18): the status, the JSON body,
- * and for 429 the seconds to wait.
+ * and for 429 the seconds to wait. 503 is the host's, when the event could not be committed.
  */
-export type CiAnswer = { status: 200 | 400 | 403 | 404 | 413 | 429; body: Record<string, unknown>; retryAfter?: number };
+export type CiAnswer = { status: 200 | 400 | 403 | 404 | 413 | 429 | 503; body: Record<string, unknown>; retryAfter?: number };
 
 /** What a relay that takes no CI senders answers (an older relay answers 404 too). */
 export const CI_NOT_FOUND: CiAnswer = { status: 404, body: { t: "error", code: "not_found", message: "this relay takes no CI senders" } };
@@ -202,6 +207,16 @@ const RDV_REFUSALS: Record<Exclude<RdvOutcome, "stored">, [string, string]> = {
   unavailable: ["unavailable", "the relay could not store the short invite code"],
 };
 type LeaseStatus = "granted" | "held" | "released" | "expired" | "renewed" | "refused";
+
+/**
+ * What a connection may still do for a session that is offline and may have been another's since (`owns`):
+ * send what it sent, say what it received, read, and use its device's own rights. Nothing in here
+ * changes the session, its queue, rooms, leases, card or notices, and a frame that is not in here is not taken.
+ */
+const LATE_FRAMES: ReadonlySet<string> = new Set<ClientFrame["t"]>([
+  "send", "receipt", "blob.put", "blob.get", "peers", "cards.get", "room.history", "lease.list",
+  "roster.get", "roster.publish", "roster.fork", "invite.create", "rdv.put", "mesh.delete", "ping", "auth", "create", "join",
+]);
 
 /**
  * The relay for one mesh: a state machine with no I/O. The host feeds it connection events and a
@@ -224,6 +239,12 @@ export class MeshRelay {
    * mesh makes the next upload read the store again. No upload sums every chunk.
    */
   private blobUsed: number | undefined;
+  /**
+   * The connections that were missing when this instance was built, by the session they had (reconcile).
+   * A host that rebuilds the relay for a closing connection's last frame finds that connection's socket
+   * gone already: it still has its session, until another connection signs in for it.
+   */
+  private readonly missing = new Map<string, string>();
 
   constructor(config: RelayConfig, host: RelayHost) {
     if (config.relayUrls.length === 0) throw new TypeError("MeshRelay: at least one relay URL");
@@ -290,7 +311,27 @@ export class MeshRelay {
     if (st === undefined || st.phase === "closed") return;
     this.host.setState(conn, { ...st, phase: "closed" });
     // A disconnect is not an end: the session keeps its name, queue, rooms and leases.
-    if (st.phase === "authed") this.goOffline(this.store.getSession(st.sid!)!);
+    if (st.phase !== "authed") return;
+    const s = this.speaksFor(conn, st);
+    if (s !== undefined) this.goOffline(s);
+  }
+
+  /**
+   * The session an authenticated connection may still speak for, or undefined once it has none:
+   * another connection has it, or it ended or was forgotten, before the host told of this one's close
+   * (see `claim`). With no connection in the row, whether it still has it is for `owns` to say.
+   */
+  private speaksFor(conn: Conn, st: ConnState): SessionRow | undefined {
+    const s = this.store.getSession(st.sid!);
+    return s !== undefined && s.ended === null && (s.conn === null || s.conn === conn.id) ? s : undefined;
+  }
+
+  /**
+   * Whether `s` is still this connection's, so that it may change it. Else another one may have had it
+   * since and left it offline, and what it holds (queued mail, leases, rooms) is for the next.
+   */
+  private owns(conn: Conn, s: SessionRow): boolean {
+    return (s.conn ?? this.missing.get(s.sid)) === conn.id;
   }
 
   /**
@@ -314,6 +355,7 @@ export class MeshRelay {
     // Sessions first, so a sender gone for a day no longer receives receipts below.
     const sessions = this.store.sessions();
     let forgotAbandoned = false;
+    const ended = new Map<string, SessionRow[]>();
     for (const s of sessions) {
       const tombstoneDone = s.ended !== null && s.ended <= now - L.queueLifetimeMs;
       const abandoned = s.ended === null && s.conn === null && s.since <= now - L.queueLifetimeMs;
@@ -322,8 +364,14 @@ export class MeshRelay {
       if (tombstoneDone || (abandoned && this.store.queueCount(s.sid, "msg") + this.store.queueCount(s.sid, "ci") === 0)) {
         this.forget(s, now);
         if (abandoned) forgotAbandoned = true;
+      } else if (s.ended !== null) {
+        const of = ended.get(s.device);
+        if (of === undefined) ended.set(s.device, [s]);
+        else of.push(s);
       }
     }
+    // A relay from before the cap may have left more than it allows.
+    for (const rows of ended.values()) this.trimEnded(rows, now);
     // A forgotten session stays in every connected session's peer list until the next push,
     // so the sweep pushes once when it forgot at least one abandoned session. Tombstones
     // need no push: ended sessions are not in peer lists.
@@ -541,6 +589,7 @@ export class MeshRelay {
     row.kind = f.session.kind;
     row.resume = hash(f.session.resume);
     row.conn = conn.id;
+    this.missing.delete(row.sid);
     row.status = "idle";
     row.since = now;
     // A resume cursor acknowledges what the client already holds, never more than was delivered.
@@ -591,10 +640,15 @@ export class MeshRelay {
       if (own.resume !== hash(f.session.resume)) return "the session id is not available without its resume secret";
       if (own.conn !== null) {
         // The same process reconnecting before its old socket was noticed as gone.
-        const old = this.connFor(own)!;
-        this.shut(old, this.host.getState(old)!, CLOSE.replaced, "replaced by a new connection");
+        // A host may have dropped that socket from its list and not told of the close yet: then nothing is
+        // left to shut, and what still comes from it finds the session in other hands (holds).
+        const old = this.connFor(own);
+        if (old !== undefined) this.shut(old, this.host.getState(old)!, CLOSE.replaced, "replaced by a new connection");
       }
-      return { ...own, name: this.freeName(f.device, name, sid) };
+      // Mail queued for its present name keeps that name for now: under another the client drops it.
+      const held = Math.max(own.acked, Math.min(f.resume?.cursor ?? 0, own.delivered));
+      const next = this.freeName(f.device, name, sid);
+      return { ...own, name: next !== own.name && this.mailToName(own, held) ? own.name : next };
     }
     // A sid the relay forgot stays its device's while message rows can still name it: on another
     // device it would take over the old session's receipts.
@@ -719,6 +773,19 @@ export class MeshRelay {
     this.store.deleteSession(s.sid);
   }
 
+  /**
+   * Whether a message or CI notice queued after cursor `after` is addressed to the session by its
+   * present name. Receivers check the address themselves (SPEC section 6), so one that got another
+   * name first would refuse it, and acknowledge it. `*` and rooms reach it under any name.
+   */
+  private mailToName(s: SessionRow, after: number): boolean {
+    const address = this.address(s);
+    return this.store.queue(s.sid, after).some((item) => {
+      const { to } = JSON.parse(item.msg) as { to: string | string[] };
+      return item.kind === "ci" ? to === s.name : to.includes(address);
+    });
+  }
+
   /** `name`, or the first free `name-2`, `name-3`, ... on the device (ignoring session `self`). */
   private freeName(device: string, name: string, self: string): string {
     const taken = new Set(
@@ -746,8 +813,15 @@ export class MeshRelay {
     }
     const f: ClientFrame = parsed.value;
     if (f.t === "card.set" && !fitsUtf8(text, this.limits.cardFrameBytes)) return this.error(conn, "too_large", "card is too large", f.t);
-    const s = this.store.getSession(st.sid!)!;
+    const s = this.speaksFor(conn, st);
+    if (s === undefined) return;
     const now = this.host.now();
+    if (!this.owns(conn, s) && !LATE_FRAMES.has(f.t)) {
+      // Its `bye`, whatever it says, is only the end of that connection.
+      if (f.t !== "bye") return;
+      this.shut(conn, st, CLOSE.bye, "bye");
+      return this.goOffline(s);
+    }
     switch (f.t) {
       case "auth":
       case "create":
@@ -1101,12 +1175,25 @@ export class MeshRelay {
     this.releaseAll(s.sid, now);
     this.store.putSession({ ...s, conn: null, ended: now, since: now });
     this.fireIdle(s, "ended", now);
+    this.trimEnded(this.store.sessionsOf(s.device).filter((o) => o.ended !== null), now);
     this.pushPeers();
   }
 
+  /**
+   * Keeps the newest of one device's ended sessions (`rows`), since every sweep reads each of them:
+   * the others are forgotten early, at most ENDED_TRIM_BATCH at once, and sends to them get `unknown`.
+   */
+  private trimEnded(rows: SessionRow[], now: number): void {
+    const over = Math.min(rows.length - this.limits.endedPerDevice, ENDED_TRIM_BATCH);
+    if (over <= 0) return;
+    rows.sort((a, b) => a.ended! - b.ended!);
+    for (const s of rows.slice(0, over)) this.forget(s, now);
+  }
+
+  /** Marks a session offline and tells the others. One marked so already (reconcile) has only to be told. */
   private goOffline(s: SessionRow): void {
-    const row = { ...s, conn: null, since: this.host.now() };
-    this.store.putSession(row);
+    const row = s.conn === null ? s : { ...s, conn: null, since: this.host.now() };
+    if (row !== s) this.store.putSession(row);
     this.pushPeer(row);
   }
 
@@ -1732,7 +1819,9 @@ export class MeshRelay {
     const open = new Set<string>();
     for (const c of this.host.connections()) open.add(c.id);
     for (const s of this.store.sessions()) {
-      if (s.conn !== null && !open.has(s.conn)) this.store.putSession({ ...s, conn: null, since: this.host.now() });
+      if (s.conn === null || open.has(s.conn)) continue;
+      this.missing.set(s.sid, s.conn);
+      this.store.putSession({ ...s, conn: null, since: this.host.now() });
     }
   }
 

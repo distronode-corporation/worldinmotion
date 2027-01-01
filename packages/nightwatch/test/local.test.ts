@@ -380,6 +380,32 @@ describe("takeDrops", () => {
       expect(await settleCheckin(dir, again)).toBe("turn");
     });
 
+    it("is not said to be untaken while the file that would say so cannot be read", async () => {
+      const dir = await allowed();
+      const id = await dropOne(dir, 1000, checkin());
+      await takeAs(dir, 1000);
+      const file = join(dir, "checkin.json");
+      const text = readFileSync(file);
+      // A directory in its place stands for a read that fails.
+      rmSync(file);
+      mkdirSync(file);
+      await expect(settleCheckin(dir, id)).rejects.toThrow("checkin.json cannot be read");
+      rmSync(file, { recursive: true });
+      writeFileSync(file, text);
+      // And nobody was left holding the lock.
+      expect(await settleCheckin(dir, id)).toBe("turn");
+    });
+
+    it.each(["turns.json", "checkin-turns.json"])("no turn starts while the count in %s cannot be read, and the drop waits", async (file) => {
+      const dir = await allowed();
+      const id = await dropOne(dir, 1000, file === "turns.json" ? {} : checkin());
+      mkdirSync(join(dir, file));
+      await expect(takeAs(dir, 1000)).rejects.toThrow(`${file} cannot be read`);
+      expect(existsSync(join(dir, "in", `${id}.json`))).toBe(true);
+      rmSync(join(dir, file), { recursive: true });
+      expect((await takeAs(dir, 1000)).taken).toHaveLength(1);
+    });
+
     it("may be sent again when it could not be put in the spool", async () => {
       const dir = await allowed();
       const id = await dropOne(dir, 1000, checkin());

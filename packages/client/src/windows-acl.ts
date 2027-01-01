@@ -11,7 +11,7 @@
 import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import { win32 } from "node:path";
-import { dialogProgram, runProgram, type Run, type RunResult } from "./autostart.ts";
+import { dialogProgram, PS_MODULES, runProgram, type Run, type RunResult } from "./autostart.ts";
 import { NotReadyYet } from "./errors.ts";
 import type { FsEnv } from "./fsx.ts";
 import { homeChoice } from "./platform.ts";
@@ -33,6 +33,7 @@ const ADMINISTRATORS = "S-1-5-32-544";
  */
 export function windowsAclScript(root: string, create: boolean): string {
   return String.raw`
+${PS_MODULES}
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }

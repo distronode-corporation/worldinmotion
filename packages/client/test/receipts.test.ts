@@ -11,7 +11,7 @@ import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { heldWaitLine, PAUSE_GRACE_MS, receiptLine, SENT_MEANING } from "../src/cli.ts";
 import { clock as clock_ } from "../src/breaker.ts";
-import { heldForAgentLine, heldReceiptLine, MeshSession, RECEIPT_LOOKUPS_MAX, RECEIPTS_MAX, SENT_IDS_MAX } from "../src/client.ts";
+import { heldForAgentLine, heldReceiptLine, MeshSession, RECEIPT_LOOKUPS_MAX, RECEIPTS_MAX, RECEIPTS_PER_ID_MAX, SENT_IDS_MAX } from "../src/client.ts";
 import { deliveryNote, History, parseEntry, parseReceipt, renderForAgent, renderForPerson, type HistoryEntry } from "../src/history.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionFiles, takesSends } from "../src/session.ts";
@@ -34,6 +34,8 @@ describe("receipts in history", () => {
     await h.appendReceipt(a.id, { to: "b@two", status: "held", at: 10 });
     await h.appendReceipt(b.id, { to: "b@two", status: "delivered", at: 11 });
     await h.append(b);
+    // However short the page is.
+    expect(await h.query({ limit: 1, receipts: true })).toMatchObject([{ id: b.id, receipts: [{ status: "delivered" }] }]);
     await h.appendReceipt(b.id, { to: "b@two", status: "refused", at: 12 });
     const inbound: HistoryEntry = { dir: "in", peer: "b@two", device: "D", id: ulid(4), kind: "msg", at: 4, text: "in" };
     await h.append(inbound);
@@ -54,6 +56,17 @@ describe("receipts in history", () => {
     expect(await h.find(b.id)).toEqual(b);
     // The receipt lines never count as entries against a limit.
     expect((await h.query({ limit: 2, receipts: true })).map((e) => e.id)).toEqual([inbound.id, c.id]);
+  });
+
+  it("are looked for no further back than a minute before the oldest sent entry shown", async () => {
+    const h = new History(join(await scratch("rcpt-far"), "history.jsonl"), () => 0);
+    const [far, before, last] = [out(1), out(100_000), out(200_000)];
+    await h.appendReceipt(last.id, { to: "b@two", status: "held", at: 1 });
+    await h.append(far);
+    await h.appendReceipt(last.id, { to: "b@two", status: "delivered", at: 200_001 });
+    await h.append({ ...before, at: 199_000 });
+    await h.append(last);
+    expect((await h.query({ limit: 1, receipts: true })).map((e) => e.receipts!.map((r) => r.status))).toEqual([["delivered"]]);
   });
 
   it("finds which of some ids this session sent, in one pass, and none for none", async () => {
@@ -274,6 +287,24 @@ describe("a receipt for a message this session did not send", () => {
     }
     expect(told).toEqual([]);
     expect((await a.spool.unread()).filter((i) => i.kind === "notice")).toEqual([]);
+  });
+
+  it("is taken once for each recipient and status, however often it comes, and only so many for one message", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const a = await openSession(devices[0]!, mesh, relay, { name: "sender" });
+    open.push(a);
+    const b = await openSession(devices[1]!, mesh, relay, { name: "inbox" });
+    open.push(b);
+    const { id } = await a.send("inbox@two", "one");
+    for (let i = 0; i < 50; i++) inside(a).onReceipt({ id, to: "inbox@two", status: "held" });
+    expect(a.receipts.get(id)).toEqual([{ to: "inbox@two", status: "held" }]);
+    await until(async () => (await a.spool.unread()).filter((i) => i.kind === "notice").length >= 2);
+    await sleep(50);
+    // One for the person and one for the agent.
+    expect((await a.spool.unread()).filter((i) => i.kind === "notice")).toHaveLength(2);
+    for (let i = 0; i < RECEIPTS_PER_ID_MAX + 10; i++) inside(a).onReceipt({ id, to: `x${i}@two`, status: "routed" });
+    expect(a.receipts.get(id)).toHaveLength(RECEIPTS_PER_ID_MAX);
   });
 
   it("is looked up in history a few at a time; more at once are dropped", async () => {

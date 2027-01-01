@@ -124,16 +124,19 @@ export async function issueInvite(session: MeshSession, o: { ttlMs: number; auto
   if (me?.role !== "admin") throw new ClientError("only an admin device can invite", "not_admin");
   const now = o.now();
   const tls = session.config.tls;
+  // The relay starts the joining device's chain at the pin in the code. Without it here, a roster that
+  // another admin publishes meanwhile would start it too late, and the code could never be used.
+  const pin = rosterRef(session.roster);
   // `by` names this device, so the joining device can tell whether the device that admits it is
   // the one whose invite it holds (another admin could add it first).
-  const invite = createInvite({ relay: session.config.relay, mesh: session.config.mesh, pin: rosterRef(session.roster), exp: now + o.ttlMs, now, by: session.device.id, ...(tls === undefined ? {} : { tls }) });
+  const invite = createInvite({ relay: session.config.relay, mesh: session.config.mesh, pin, exp: now + o.ttlMs, now, by: session.device.id, ...(tls === undefined ? {} : { tls }) });
   const invites = new Invites(session.mesh, session.files.env, o.now);
   // Nobody approves an auto-accept join, so it never trusts (SPEC section 6a).
   const own = o.own === true && !o.auto;
   await invites.put({ v: 1, id: invite.inviteId, exp: invite.exp, auto: o.auto, ...(own ? { own } : {}), used: false, created: now, secret: b64u.encode(invite.secret) });
   const link = await session.ready();
   const refused = await link.request(
-    { t: "invite.create", invite: invite.inviteId, exp: invite.exp },
+    { t: "invite.create", invite: invite.inviteId, exp: invite.exp, pin },
     (f) => (f.t === "invite.created" && f.invite === invite.inviteId) || errorFor("invite.create")(f),
     10_000,
   );
@@ -302,6 +305,7 @@ export async function publishRoster(session: MeshSession, make: (current: Roster
     )) as RelayFrame;
     if (answer.t === "error") throw relayRefusal("the relay refused the roster", answer);
     const accepted = await session.book.accept([next]);
+    if (!accepted.ok) await session.rosterRefused(accepted, link);
     if (!accepted.ok) throw new ClientError(`the new roster did not verify here: ${accepted.reason}`, accepted.reason);
     await then?.();
     return next;
@@ -395,6 +399,22 @@ export async function joinMesh(o: {
   }
 }
 
+/** Asks for a session of `o.device`, with `newest` as its pin: the relay's `ready`, or its refusal. */
+async function authenticate(link: Link, nonce: string, o: { device: Device; now: () => number }, at: { relay: string; mesh: string }, newest: Roster, name: string, answerMs = 15_000): Promise<RelayFrame> {
+  const auth = await signAuthWith(
+    {
+      relay: at.relay,
+      mesh: at.mesh,
+      nonce,
+      at: o.now(),
+      session: { name, kind: "cli", sid: ulid(), resume: b64u.encode(randomBytes(32)) },
+      pin: rosterRef(newest),
+    },
+    o.device.keyring,
+  );
+  return link.request(auth, (f) => f.t === "ready" || errorFor("auth")(f), answerMs);
+}
+
 async function walkAuthenticated(
   link: Link,
   nonce: string,
@@ -403,18 +423,7 @@ async function walkAuthenticated(
   chain: Roster[],
   newest: Roster,
 ): Promise<Roster> {
-  const auth = await signAuthWith(
-    {
-      relay: invite.relay,
-      mesh: invite.mesh,
-      nonce,
-      at: o.now(),
-      session: { name: "join", kind: "cli", sid: ulid(), resume: b64u.encode(randomBytes(32)) },
-      pin: rosterRef(newest),
-    },
-    o.device.keyring,
-  );
-  const ready = await link.request(auth, (f) => f.t === "ready" || errorFor("auth")(f), 15_000);
+  const ready = await authenticate(link, nonce, o, invite, newest, "join");
   if (ready.t !== "ready") throw new ClientError("the relay refused this device after admitting it", "auth");
   let head = newest;
   for (;;) {
@@ -422,6 +431,7 @@ async function walkAuthenticated(
     if (page.t !== "roster") throw new ClientError("the relay would not serve the roster chain", "roster");
     const step = verifyRosterChain(rosterRef(head), page.chain);
     if (!step.ok) throw new ClientError(`the relay's roster chain does not verify (${step.reason})`, step.reason);
+    if (page.more && step.value.seq === head.seq) throw new ClientError("the relay says its roster chain goes on, but serves no more of it", "roster");
     chain.push(...page.chain.slice(1));
     head = step.value;
     if (!page.more) break;
@@ -470,11 +480,41 @@ export async function promoteDevice(session: MeshSession, name: string, now: () 
 }
 
 /**
+ * A recovery whose roster was sent, and which this device could not finish. With the code
+ * `unsaved` the relay has that roster, so the mesh's recovery code is `recoveryCode`; otherwise it
+ * is the old one or `recoveryCode`, depending on whether the relay stored it. The person must see
+ * the new one either way (never in the message: whoever shows it chooses where).
+ */
+export class RecoveryUnclear extends ClientError {
+  readonly recoveryCode: string;
+
+  constructor(message: string, code: string, recoveryCode: string) {
+    super(message, code);
+    this.recoveryCode = recoveryCode;
+  }
+}
+
+/** Whether the relay takes `o.device` with the recovery roster `next`: it does only once it stored it. */
+async function recoveryStored(o: { device: Device; relay: string; tls?: string; dialer: Dialer; now: () => number }, next: Roster, answerMs: number): Promise<boolean> {
+  const { link, hello } = await Link.open(o.dialer, relayDialUrl(o.relay, next.mesh), o.tls === undefined ? {} : { tlsPin: o.tls });
+  try {
+    const ready = await authenticate(link, hello.nonce, o, { relay: o.relay, mesh: next.mesh }, next, "recover", answerMs);
+    if (ready.t !== "ready") return false;
+    link.send({ t: "bye", ended: true });
+    return ready.roster.seq > next.seq || hash(ready.roster) === hash(next);
+  } finally {
+    link.close();
+  }
+}
+
+/**
  * Recovers admin access with the recovery code (SPEC section 4a): verifies the whole chain from
  * the genesis the code pins, shows the person the newest roster and waits for confirmation, then
  * signs one roster that adds this device as an admin, adds a fresh recovery record, revokes the
  * used one and any devices named in `revoke`. Returns the new recovery code, shown once. The
- * recovery keys live only in memory and are wiped before returning.
+ * recovery keys live only in memory and are wiped before returning. When the connection ends with
+ * no answer to the new roster, the relay is asked as this device whether it stored it; if that
+ * does not say so either, this throws RecoveryUnclear, which carries the new code.
  *
  * The chain fetch and the publish need a session the relay accepts. Relays refuse recovery
  * records (revision 4, M2) and wim/1 defines no other way for a device outside the roster to
@@ -515,8 +555,14 @@ export async function recoverMesh(o: {
       for (let from = 1; ; ) {
         const page = await link.request({ t: "roster.get", from }, (f) => f.t === "roster" || errorFor("roster.get")(f), answerMs);
         if (page.t !== "roster") throw relayRefusal("the relay would not serve the roster chain", page as ErrorFrame);
-        chain.push(...page.chain.filter((r) => r.seq >= from));
-        from = chain.at(-1)!.seq + 1;
+        const more = page.chain.filter((r) => r.seq >= from);
+        if (more.length === 0) throw new ClientError("the relay says its roster chain goes on, but serves no more of it", "roster");
+        // Each page is verified as it comes: a relay cannot make up a chain that never ends.
+        const last = chain.at(-1);
+        const step = last === undefined ? verifyRosterChain({ seq: 1, hash: rec.genesis }, more) : verifyRosterChain(rosterRef(last), [last, ...more]);
+        if (!step.ok) throw new ClientError(`the roster chain does not match this recovery code (${step.reason})`, step.reason);
+        chain.push(...more);
+        from = more.at(-1)!.seq + 1;
         // Walk up to the newest roster the relay named in `recover.ready`.
         if (!page.more || from > (ready as RecoverReadyFrame).roster.seq) break;
       }
@@ -532,16 +578,28 @@ export async function recoverMesh(o: {
       }
       const fresh = createRecoveryIdentity(rec.mesh, { name: nextRecoveryName(current), now: o.now(), genesis: rec.genesis });
       const me = { ...admitJoin({ id: o.device.id, name: o.device.name, sign: b64u.encode(o.device.keyring.signPub), box: b64u.encode(o.device.keyring.boxPub) }, o.now()), role: "admin" as const };
-      const next = nextRoster(current, { add: [me, fresh.record], revoke }, { keys: rec }, o.now());
+      // Listed already when an earlier recovery on this device reached the relay but not this disk (RecoveryUnclear).
+      const listed = current.devices.find((d) => d.id === o.device.id);
+      const change = { add: listed === undefined ? [me, fresh.record] : [fresh.record], revoke, promote: listed?.role === "member" ? [listed.id] : [] };
+      const next = nextRoster(current, change, { keys: rec }, o.now());
       // The relay may confirm with the new roster, and then closes the connection with 4000.
       const answer = await link
         .request({ t: "roster.publish", roster: next }, (f) => (f.t === "roster" && f.chain.some((r) => hash(r) === hash(next))) || errorFor("roster.publish")(f), answerMs)
         .catch(async () => (link.isOpen ? undefined : await link.closed));
-      if (answer === undefined) throw new ClientError("the relay did not confirm the recovery roster", "unconfirmed");
-      if (typeof answer.code === "number" && answer.code !== CLOSE.recovered) throw new ClientError(`the relay closed the recovery connection (${answer.code})`, "closed");
-      if ("t" in answer && answer.t === "error") throw relayRefusal("the relay refused the recovery roster", answer);
+      if (answer !== undefined && "t" in answer && answer.t === "error") throw relayRefusal("the relay refused the recovery roster", answer);
+      const closed = answer !== undefined && typeof answer.code === "number" ? answer.code : undefined;
+      if (answer === undefined || (closed !== undefined && closed !== CLOSE.recovered)) {
+        link.close();
+        if (!(await recoveryStored(o, next, answerMs).catch(() => false))) {
+          throw closed === undefined
+            ? new RecoveryUnclear("the relay did not confirm the recovery roster", "unconfirmed", fresh.code)
+            : new RecoveryUnclear(`the relay closed the recovery connection (${closed})`, "closed", fresh.code);
+        }
+      }
       const files = new MeshFiles(o.home.meshDir(rec.mesh), o.home.env);
-      await files.createConfig(newConfig(rec.mesh, o.relay, o.device.id, next, o.tls), [...chain, next]);
+      await files.createConfig(newConfig(rec.mesh, o.relay, o.device.id, next, o.tls), [...chain, next]).catch((error: unknown) => {
+        throw new RecoveryUnclear(`the relay has the recovery roster, but this device could not save the mesh: ${(error as Error).message}`, "unsaved", fresh.code);
+      });
       return { mesh: rec.mesh, roster: next, recoveryCode: fresh.code };
     } finally {
       link.close();

@@ -24,11 +24,12 @@ import {
   type Prekey,
   type Roster,
 } from "@worldinmotion/protocol";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { MeshRelay } from "@worldinmotion/relay-core";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { start, type RunningRelay } from "../src/index.ts";
 import { fetchJwks } from "../src/server.ts";
 import { githubClaims, issuer, type Issuer } from "./ci-issuer.ts";
-import { Dial, scratchDir } from "./helpers.ts";
+import { Dial, failCommitAfter, scratchDir } from "./helpers.ts";
 import { b64u, randomBytes, rosterRef, signAuth, ulid } from "@worldinmotion/protocol";
 
 let iss: Issuer;
@@ -191,6 +192,28 @@ describe("relay-node CI senders", () => {
     const refused = await post(r.port, path, "{}", from);
     expect(refused).toMatchObject({ status: 429, json: { code: "limited" } });
     expect(refused.headers["retry-after"]).toBe("60");
+  });
+
+  it("answers 503 and keeps nothing when the notice could not be stored", async () => {
+    const r = await relay();
+    const { r: roster, laptop } = await ciMesh(r.relayUrls[0]!);
+    const failed = vi.spyOn(MeshRelay.prototype, "ci").mockImplementationOnce(() => {
+      throw new Error("no ci");
+    });
+    onTestFinished(() => void failed.mockRestore());
+    const body = JSON.stringify({ t: "ci.prekey", device: laptop.id, via: "github" });
+    expect(await post(r.port, `/v1/${roster.mesh}/ci`, body)).toMatchObject({ status: 503, json: { code: "unavailable" } });
+    expect(await post(r.port, `/v1/${roster.mesh}/ci`, body)).toMatchObject({ status: 200 });
+  });
+
+  it("answers 503, not the success it had worked out, when the commit fails, and takes the notice when it is sent again", async () => {
+    const r = await relay();
+    const m = await ciMesh(r.relayUrls[0]!);
+    const path = `/v1/${m.r.mesh}/ci`;
+    const body = JSON.stringify(await githubSend(m));
+    failCommitAfter("ci");
+    expect(await post(r.port, path, body)).toMatchObject({ status: 503, json: { code: "unavailable" } });
+    expect(await post(r.port, path, body)).toMatchObject({ status: 200, json: { t: "ci.sent", status: "routed" } });
   });
 });
 

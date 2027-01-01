@@ -154,13 +154,14 @@ export class Home {
   }
 
   /**
-   * This device's name, for what only reads files (`wim board`): from the key file's public part, with
+   * This device's name and id, for what only reads files (`wim board`): from the key file's public part, with
    * no key used and no signer asked, so it is there while the signer is locked or not running.
    */
-  async deviceName(): Promise<string> {
+  async publicDevice(): Promise<{ name: string; id: string }> {
     const file = await this.readKeyFile();
     if (file === undefined) throw this.notSetUp();
-    return "plain" in file ? file.plain.name : file.sealed.name;
+    const { name, id } = "plain" in file ? file.plain : file.sealed;
+    return { name, id };
   }
 
   /** Generates this device's keys. Refuses to replace an existing key file, also against a concurrent first run. */

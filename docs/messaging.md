@@ -33,6 +33,10 @@ for it: `--take` with `--as <name>`, `WIM_TAKE=1` with `WIM_NAME`, or the `renam
 `take`, which the person confirms. A name a live session holds is never taken, and every takeover is listed by `wim status`
 for 24 hours ([design.md](design.md), "Taking a session back").
 
+A session that got `name-2` keeps that address while a message sent to it waits, even when `name` is
+free again, so the message still reaches it. Once it has read its mail, it is `name` again the next time
+it starts (a resumed tab, a reloaded panel), and a notice says so.
+
 ## Send
 
 ```sh
@@ -40,6 +44,12 @@ wim send reviewer@laptop "the branch is ready for review"
 wim send '#ops' "deploy finished"
 wim send reviewer@laptop "please review" --wait 2m        # wait for the delivery receipt
 ```
+
+A `wim send` under a name that another wim command is using (a second `wim send --wait`, say) runs as
+`<name>-2` and prints that address. Answers to it wait there: read them with `wim inbox --as <name>-2`.
+`wim inbox --as <name>` says when some of them are on this device already. It cannot know of those the relay still
+keeps for the offline `<name>-2`, so look there yourself when you expect an answer.
+A running `wim watch` sends for you instead, and shows the answers itself.
 
 Tool: `send` with `to` and `text` (and optionally `reply_to`, the id of the message it answers).
 

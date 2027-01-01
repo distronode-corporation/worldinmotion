@@ -51,6 +51,9 @@ The relay sees metadata, never content:
   session is busy with a turn. If you set up `wim codex panel-wake`, that covers the turns you start
   yourself in the Codex panel: the relay learns when each one runs, to within 15 seconds, also with
   `share_cards` set to `false`;
+- when a session's card changes, its size and which devices it is encrypted for. If you turn on sharing
+  for the board (`wim board share on`), two things say more: the cards change more often, which hints at when
+  a session works, and the list of devices shows which ones you trust from there;
 - message sizes and times, who sent to whom, and room membership;
 - that a short invite code exists, its size and when it is fetched, never the code itself;
 - each connection's source address while it is connected. For rate limits it keeps only a keyed

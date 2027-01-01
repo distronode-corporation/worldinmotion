@@ -8,12 +8,16 @@
 import { cardSchema, sanitizeForDisplay, type Card, type ClientInfo } from "@worldinmotion/protocol";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { readText } from "./fsx.ts";
+import { sameWork } from "./work.ts";
 
 export type { Card, ClientInfo };
 
 /** The card field limits, as the protocol's card schema states them (SPEC section 17). */
 const limit = (field: "cwd" | "branch" | "title"): number => cardSchema.shape[field].unwrap().maxLength!;
 export const CARD_LIMITS = { cwd: limit("cwd"), branch: limit("branch"), title: limit("title") } as const;
+
+/** The first `max` characters, none of them cut in half: a card with half a character in it cannot be sent. */
+const cut = (text: string, max: number): string => [...text].slice(0, max).join("");
 
 /** The branch checked out at `cwd`, from `.git/HEAD` in it or the nearest parent, or undefined. */
 export async function readBranch(cwd: string): Promise<string | undefined> {
@@ -25,15 +29,17 @@ export async function readBranch(cwd: string): Promise<string | undefined> {
       // A worktree or submodule has a `.git` file naming the real git directory.
       const pointer = await readText(dotGit).catch(() => undefined);
       const m = pointer === undefined ? null : /^gitdir: (.+)$/m.exec(pointer);
-      if (m !== null) {
-        const gitdir = isAbsolute(m[1]!.trim()) ? m[1]!.trim() : join(dir, m[1]!.trim());
+      const named = m?.[1]!.trim();
+      // Only a path on this computer is read.
+      if (named !== undefined && !/^[\\/]{2}/.test(named)) {
+        const gitdir = isAbsolute(named) ? named : join(dir, named);
         head = await readText(join(gitdir, "HEAD")).catch(() => undefined);
       }
     }
     if (head !== undefined) {
       const text = head.trim();
       const ref = /^ref: refs\/heads\/(.+)$/.exec(text);
-      if (ref !== null) return ref[1]!.slice(0, CARD_LIMITS.branch);
+      if (ref !== null) return cut(ref[1]!, CARD_LIMITS.branch);
       return /^[0-9a-f]{7,64}$/.test(text) ? `detached ${text.slice(0, 12)}` : undefined;
     }
     const up = dirname(dir);
@@ -50,11 +56,11 @@ export async function readBranch(cwd: string): Promise<string | undefined> {
 export async function cardFor(cwd: string, full: boolean, home: string): Promise<Card> {
   const branch = await readBranch(cwd);
   const shown = full ? cwd : basename(resolve(cwd));
-  return { ...(resolve(cwd) === resolve(home) ? {} : { cwd: shown.slice(0, CARD_LIMITS.cwd) }), ...(branch === undefined ? {} : { branch }) };
+  return { ...(resolve(cwd) === resolve(home) ? {} : { cwd: cut(shown, CARD_LIMITS.cwd) }), ...(branch === undefined ? {} : { branch }) };
 }
 
 export function sameCard(a: Card | undefined, b: Card): boolean {
-  return a !== undefined && a.cwd === b.cwd && a.branch === b.branch && a.title === b.title && a.poll?.every === b.poll?.every && a.poll?.busy === b.poll?.busy && a.client?.name === b.client?.name && a.client?.version === b.client?.version;
+  return a !== undefined && a.cwd === b.cwd && a.branch === b.branch && a.title === b.title && a.poll?.every === b.poll?.every && a.poll?.busy === b.poll?.busy && a.client?.name === b.client?.name && a.client?.version === b.client?.version && sameWork(a.work, b.work);
 }
 
 /** The client a peer says it runs, for display beside its row: sanitized, a label only; nothing for an older client. */

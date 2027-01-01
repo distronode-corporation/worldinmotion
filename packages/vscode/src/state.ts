@@ -11,7 +11,7 @@ import type {
   BreakerRow,
   CiList,
   DeviceRow,
-  ForgottenRow,
+  BoardSettings, ForgottenRow,
   HeldRow,
   JoinRow,
   KeysAt,
@@ -99,6 +99,8 @@ export class Store {
    * what Bring Back Forgotten Sessions... offers.
    */
   forgotten: ForgottenRow[] = [];
+  /** The board's settings, once a client that has them said so. */
+  board: BoardSettings | undefined;
   /** Live messages to this window's own session not yet seen: each one's sender, by `session\nid`. */
   private readonly unseen = new Map<string, string>();
   private readonly seen = new Set<string>();
@@ -141,6 +143,7 @@ export class Store {
     for (const m of [this.devices, this.sessions, this.rooms, this.leases, this.held, this.breakers, this.receipts, this.joins]) m.clear();
     this.messages = [];
     this.forgotten = [];
+    this.board = undefined;
     this.ci = undefined;
     this.seen.clear();
     this.unseen.clear();
@@ -165,6 +168,8 @@ export class Store {
         this.hello = { version: ev.version, device: ev.device, ...(ev.keys === undefined ? {} : { keys: ev.keys }), ...(ev.agent === undefined ? {} : { agent: ev.agent }), session: ev.session, relay: ev.relay, mesh: ev.mesh };
         break;
       case "connection":
+        // The relay names a second window `vscode-2`: `hello` came before it said so.
+        if (ev.session !== undefined && this.hello !== undefined) this.hello = { ...this.hello, session: ev.session };
         this.connection = ev.detail === undefined ? { state: ev.state } : { state: ev.state, detail: ev.detail };
         break;
       case "snapshot":
@@ -178,6 +183,9 @@ export class Store {
         this.replace(this.breakers, ev.breakers, breakerKey);
         this.replace(this.joins, ev.joins, joinKey);
         this.forgotten = [...ev.forgotten];
+        break;
+      case "board":
+        this.board = ev.board;
         break;
       case "forgotten":
         this.forgotten = [...ev.entries];
@@ -193,7 +201,8 @@ export class Store {
         this.devices.set(ev.device.name, ev.device);
         break;
       case "device-removed":
-        this.devices.delete(ev.name);
+        // Not one admitted since under the same name.
+        if (this.devices.get(ev.name)?.id === ev.id) this.devices.delete(ev.name);
         break;
       case "peer":
         this.sessions.set(ev.session.address, ev.session);
@@ -248,7 +257,7 @@ export class Store {
     for (const name of rooms) this.rooms.set(name, [...(this.rooms.get(name) ?? []), address]);
   }
 
-  /** Adds a message unless this session already has it; keeps the newest MESSAGE_CAP. */
+  /** Adds a message unless this session already has it; keeps the newest MESSAGE_CAP. Whether it is among them. */
   private add(m: MessageRow): boolean {
     const key = `${m.session}\n${m.id}`;
     if (this.seen.has(key)) return false;
@@ -262,7 +271,7 @@ export class Store {
       // Unread goes with it, so the count never holds more than the store keeps.
       this.unseen.delete(`${old.session}\n${old.id}`);
     }
-    return true;
+    return this.seen.has(key);
   }
 
   /** Merges the answer to a `history` request. Past messages do not count as unread. */

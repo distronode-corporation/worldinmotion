@@ -28,6 +28,9 @@ export interface InitOptions {
   /** The command line that runs this wim: [node, wim.mjs] from a bundle. */
   wim: readonly string[];
   ledgerPath: string;
+  /** Direct mode: the built-in runner's config, and the one directory its jobs may read. */
+  runnerPath: string;
+  cwd: string;
   /** The privileged runner's launcher (sudoers allows exactly it). */
   launcher: string;
   /** The receiving session, whose key files the privileged runner reads: its state directory, mesh, address and user. */
@@ -65,10 +68,18 @@ export function workerTemplate(o: InitOptions): Record<string, unknown> {
       ? // The privileged runner waits for its lock (up to 900 s) and then runs the job (up to 1800 s)
         // and answers a timeout itself (exit 5); the peer's own limit only catches a runner that hangs.
         { command: "sudo", args: ["-n", o.launcher], timeoutSeconds: PRIVILEGED_PEER_TIMEOUT, killGraceSeconds: 15, passEnv: ["PATH", "LANG", "TZ"] }
-      : { command: o.wim[0], args: [...o.wim.slice(1), "agent", "runner"], timeoutSeconds: LIMITS.timeoutSeconds, killGraceSeconds: 15 },
+      : { command: o.wim[0], args: [...o.wim.slice(1), "agent", "runner", "--config", o.runnerPath], timeoutSeconds: LIMITS.timeoutSeconds, killGraceSeconds: 15 },
     limits: { ledgerPath: o.ledgerPath, maxTaskChars: LIMITS.maxTaskChars, perSenderPerHour: LIMITS.perSenderPerHour, dailyJobs: LIMITS.dailyJobs },
     replies: { refused: "generic", ...(o.room === undefined ? {} : { room: o.room }) },
   };
+}
+
+/**
+ * The built-in runner's config `init` writes in direct mode: the directory a job may read, and the
+ * worker's profiles, since the runner refuses one it does not list.
+ */
+export function runnerTemplate(o: Pick<InitOptions, "cwd" | "profiles">): Record<string, unknown> {
+  return { cwd: o.cwd, ...(o.profiles.length === 0 ? {} : { profiles: Object.fromEntries(o.profiles.map((p) => [p, {}])) }) };
 }
 
 /** The privileged runner's config `init --mode privileged` writes, for root to install. */
@@ -105,6 +116,7 @@ export function initNotes(o: InitOptions, path: string, left: readonly string[])
   return [
     `Wrote ${path}.`,
     ...(others.length === 0 ? ["This mesh has no other device yet: `wim invite` adds one, and its id goes in senders.devices."] : ["Devices in this mesh (allow by id; names are the sender's choice):", ...others.map((d) => `  ${d.id}  ${d.name}`)]),
+    ...(o.mode === "direct" ? [`A job can read the files under ${o.cwd} and nothing else: put there only what every allowed device may see, or set another \`cwd\` in ${o.runnerPath}.`] : []),
     ...(left.length === 0 ? [] : [`Still to fill in: ${left.join(", ")}.`]),
     `Then \`wim agent doctor ${path}\` checks the install, and \`wim agent serve ${path}\` starts it.`,
   ];

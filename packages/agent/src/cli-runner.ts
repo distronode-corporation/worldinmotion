@@ -18,6 +18,7 @@ const { join } = posix;
 import { z } from "zod";
 import { Cooldown } from "./cooldown.ts";
 import { parseRequest } from "./once.ts";
+import { STATE_DIR_ENV, workdirProblem } from "./workdir.ts";
 import { RUNNER_EXIT, RUNNER_MAX_BYTES, RUNNER_MAX_REQUEST_BYTES, signalGroup, truncateUtf8, type RunnerRequest } from "./runner.ts";
 
 export type CliName = "codex" | "agy";
@@ -529,12 +530,14 @@ function runCli(io: CliRunnerIO, command: string, args: readonly string[], cwd: 
       if (timedOut) return;
       timedOut = true;
       const pid = child.pid;
-      if (pid === undefined) return;
-      signalGroup(pid, "SIGTERM", kill, log);
+      if (pid !== undefined) signalGroup(pid, "SIGTERM", kill, log);
       grace = setTimeout(() => {
-        signalGroup(pid, "SIGKILL", kill, log);
+        if (pid !== undefined) signalGroup(pid, "SIGKILL", kill, log);
         killed = true;
-        if (held !== undefined) resolve(held);
+        if (held !== undefined) return resolve(held);
+        // As in runner.ts: what left the group can hold the pipes open for good.
+        for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe!.destroy();
+        finish({ code: null, timedOut: true, stdout: "", stderr: "" });
       }, graceMs);
     };
     const timer = setTimeout(stop, timeoutMs);
@@ -588,6 +591,13 @@ export async function cliRunnerMain(argv: readonly string[], io: CliRunnerIO): P
     io.stderr(`${name}: ${(err as Error).message}`);
     return 1;
   }
+  const env = cliEnv(io.env, config, cli);
+  // The CLIs read what is under `cwd`: never the worker's keys, a home directory or the CLI's own sign-in.
+  const unsafe = await workdirProblem(config.cwd, { home: io.env["HOME"], stateDir: io.env[STATE_DIR_ENV], secrets: [env["HOME"], env["CODEX_HOME"]].filter((p) => p !== undefined) });
+  if (unsafe !== undefined) {
+    io.stderr(`${name}: ${unsafe}`);
+    return 1;
+  }
 
   const body = await readStdin(io.stdin);
   if (body === undefined) {
@@ -616,7 +626,6 @@ export async function cliRunnerMain(argv: readonly string[], io: CliRunnerIO): P
     return RUNNER_EXIT.busy;
   }
 
-  const env = cliEnv(io.env, config, cli);
   for (const g of guards(cli, config, env)) {
     let text: string | undefined;
     try {

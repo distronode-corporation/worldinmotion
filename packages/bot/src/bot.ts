@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { estimateTokens, type Budget } from "./budget.ts";
+import { estimateTokens, type Budget, type Reservation } from "./budget.ts";
 import type { Conversations } from "./conversations.ts";
 import { MAX_TEXT_BYTES, type Gate, type Guards } from "./guards.ts";
 import { ModelRefusedError, type ChatModel, type ChatResponse, type ChatUsage } from "./model.ts";
@@ -145,28 +145,42 @@ export class Bot {
 
   private async answer(item: BotItem): Promise<void> {
     const deadline = item.kind === "task" ? item.deadline : undefined;
-    if (deadline !== undefined && deadline <= this.o.now()) {
-      this.o.log(`bot: task ${item.id} from ${item.from} arrived past its deadline`);
-      await this.reply(item, "deadline passed before the task started", "timeout");
-      return;
-    }
+    if (await this.isLate(item, deadline)) return;
 
     const thread = item.kind === "task" ? item.id : item.from;
     const label = item.kind === "task" ? "task" : "message";
-    const { messages, userText } = this.o.conversations.context(
+    const context = this.o.conversations.context(
       thread,
       `${label} from ${item.from}:\n${item.text}`,
     );
+    if (context === undefined) {
+      this.o.log(`bot: not answering ${item.kind} ${item.id} from ${item.from}: over maxChars`);
+      await this.reply(item, `declined: text is over the ${this.o.conversations.maxChars} characters this bot sends to its model`, "declined");
+      return;
+    }
+    const { messages, userText, notes } = context;
     const outputTokens = this.o.model.outputLimit?.(this.o.maxTokens) ?? this.o.maxTokens;
     const inputTokens = estimateTokens(this.system, ...messages.map((m) => m.text));
     const estimate = { inputTokens, outputTokens };
 
-    const reservation = this.o.budget.reserve(estimate);
+    let reservation: Reservation | null;
+    try {
+      reservation = await this.o.budget.reserve(estimate);
+    } catch (err) {
+      this.o.log(`bot: no model call for ${item.kind} ${item.id} from ${item.from}: the ledger cannot be written: ${describe(err)}`);
+      await this.reply(item, MODEL_FAILED, "failed");
+      return;
+    }
     if (reservation === null) {
       this.o.log(`bot: budget exhausted, not answering ${item.kind} ${item.id} from ${item.from}`);
       if (await this.o.budget.markNotified(item.from)) {
         await this.reply(item, BUDGET_EXHAUSTED, "declined");
       }
+      return;
+    }
+
+    if (await this.isLate(item, deadline)) {
+      await this.o.budget.settle(reservation, NOTHING);
       return;
     }
 
@@ -228,8 +242,16 @@ export class Bot {
         `out=${res.usage.outputTokens} stop=${res.stopReason}`,
     );
     await this.o.budget.settle(reservation, res.usage);
-    this.o.conversations.commit(thread, userText, res.text);
+    this.o.conversations.commit(thread, userText, res.text, notes);
     await this.reply(item, res.text === "" ? "(empty reply)" : res.text, "done");
+  }
+
+  /** Whether a task's deadline has passed before its call; its sender is then told. */
+  private async isLate(item: BotItem, deadline: number | undefined): Promise<boolean> {
+    if (deadline === undefined || deadline > this.o.now()) return false;
+    this.o.log(`bot: task ${item.id} from ${item.from} arrived past its deadline`);
+    await this.reply(item, "deadline passed before the task started", "timeout");
+    return true;
   }
 
   /** A task is answered with a `result`; a message with a `msg` threaded to it. */

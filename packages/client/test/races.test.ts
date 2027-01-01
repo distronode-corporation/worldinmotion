@@ -163,6 +163,30 @@ describe("busy files on Windows", () => {
     expect(await spool.cursor()).toBe(3);
   });
 
+  it("keeps a push mark as long as its item, and a mark that cannot go never costs the item its receipt", async () => {
+    const dir = join(await scratch("marks"), "spool");
+    const spool = await Spool.open(dir, win, 0);
+    for (const n of [1, 2, 3]) {
+      await spool.write(item(n));
+      await spool.markPushed(n);
+    }
+    const marks = async (): Promise<string[]> => (await fs.readdir(join(dir, "..", "pushed"))).sort();
+    await spool.take(1);
+    expect((await spool.sweep()).map((i) => i.id)).toEqual(["01"]);
+    expect(await marks()).toEqual(["000000000002.json", "000000000003.json"]);
+    fsOps.rm = async (path) => (path.includes("pushed") ? Promise.reject(Object.assign(new Error("io"), { code: "EIO" })) : real.rm(path));
+    await spool.take(2);
+    expect((await spool.sweep()).map((i) => i.id)).toEqual(["02"]);
+    expect(await marks()).toEqual(["000000000002.json", "000000000003.json"]);
+    // Nor does it keep the session from opening again.
+    expect((await (await Spool.open(dir, win, 0)).unread()).map((i) => i.id)).toEqual(["03"]);
+    fsOps.rm = real.rm;
+    // The next open removes the mark whose item is gone, and no other.
+    const again = await Spool.open(dir, win, 0);
+    expect(await marks()).toEqual(["000000000003.json"]);
+    expect([await again.wasPushed(2), await again.wasPushed(3)]).toEqual([false, true]);
+  });
+
   it("a sweep skips an item it cannot delete yet, sends its receipt on a later pass, and boxes a relayed one once", async () => {
     const spool = await Spool.open(join(await scratch("sw"), "spool"), win, 0);
     await spool.write(item(1, true));
@@ -210,7 +234,7 @@ describe("busy files on Windows", () => {
     await fs.mkdir(s.files.controlDir, { recursive: true });
     const request = join(s.files.controlDir, "resume-x@one");
     let tries = 0;
-    fsOps.rm = async (path) => (path === request && ++tries < 4 ? busy() : real.rm(path));
+    fsOps.unlink = async (path) => (path === request && ++tries < 4 ? busy() : real.unlink(path));
     await fs.writeFile(request, "");
     // Gone only when it is not found: on Windows a file the session is deleting at that moment
     // cannot be opened or read (EPERM), which is not gone yet.
@@ -298,6 +322,24 @@ describe("busy files on Windows", () => {
     fsOps.rm = real.rm;
     expect(await takeMarks(dir, ["approve"], win)).toEqual([{ id, mark: "approve" }]);
     expect(await takeMarks(dir, ["approve"], win)).toEqual([]);
+  });
+});
+
+describe("a spool file whose read fails", () => {
+  it("stays once the cursor passed it while the items after it go on, and is kept for the inbox once it can be read", async () => {
+    const spool = await Spool.open(join(await scratch("eio"), "spool"), FS, 0);
+    for (let i = 1; i <= 3; i++) await spool.write({ kind: "msg", from: "x@two", device: "d", id: `0${i}`, at: 1, rendered: `secret ${i}`, relayed: true });
+    await spool.take(2);
+    const sweep = async () => (await spool.sweep()).map((i) => i.id);
+    const first = join(spool.dir, "000000000001.json");
+    fsOps.readFile = async (path) => (path === first ? Promise.reject(Object.assign(new Error("EIO: read"), { code: "EIO" })) : real.readFile(path));
+    expect(await sweep()).toEqual(["02"]);
+    await spool.take(3);
+    expect(await sweep()).toEqual(["03"]);
+    expect(existsSync(first)).toBe(true);
+    fsOps.readFile = real.readFile;
+    expect(await sweep()).toEqual(["01"]);
+    expect((await spool.relayed()).map((i) => i.id)).toEqual(["01", "02", "03"]);
   });
 });
 

@@ -138,14 +138,14 @@ describe("test vectors", { timeout: 60_000 }, () => {
     for (const v of ping.invalid_plaintexts) expect(plaintextSchema.safeParse(v.plaintext).success, v.why).toBe(false);
   });
 
-  it("card.json: a card with every field one with unknown fields and one with the longest client open as given, the invalid ones are refused, and a client up to 2.3 refuses all three", () => {
+  it("card.json: a card with every field one with unknown fields or words, one with the longest client and one with work open as given, one without a box does not, the invalid ones are refused, and a client up to 2.3 refuses each", () => {
     const card = load("card.json");
     const pk = load("prekey.json");
     const bob = load("keys.json").keys[1];
     const prekey = (p: string) => (p === pk.prekeys.bob.prekey.id ? b64u.decode(pk.prekeys.bob.secret) : undefined);
     const atBob = { deviceId: bob.id, keys: deviceKeysFromSecrets(bytes(bob.signSec), bytes(bob.boxSec)), prekey };
     const older = z.strictObject(Object.fromEntries(card.older_card_fields.map((f: string) => [f, z.unknown().optional()])));
-    for (const which of ["every_field", "unknown_fields", "longest_client"] as const) {
+    for (const which of ["every_field", "unknown_fields", "longest_client", "work", "unknown_words"] as const) {
       const v = card[which];
       expect(openMessage(v.frame, { roster: card.roster, me: { ...v.receiver, ...atBob }, now: v.now, history: true }), which).toEqual({ ok: true, value: { ...v.plaintext, card: v.read } });
       expect(older.safeParse(v.plaintext.card).success, which).toBe(false);
@@ -153,6 +153,11 @@ describe("test vectors", { timeout: 60_000 }, () => {
     const { client: _client, ...before } = card.every_field.read;
     expect(older.safeParse(before).success).toBe(true);
     expect(card.every_field.read).toEqual(card.every_field.plaintext.card);
+    const own = card.own_device_only;
+    expect(openMessage(own.frame, { roster: card.roster, me: { ...own.receiver, ...atBob }, now: own.now, history: true })).toEqual({ ok: false, reason: own.reason });
+    expect(verifyPrekey(own.frame.pk, card.roster, own.now).ok).toBe(true);
+    expect(card.work.read).toEqual(card.work.plaintext.card);
+    expect(card.unknown_words.read).toEqual({ work: { state: "dreaming", why: "tired", since: expect.any(Number) } });
     expect(card.unknown_fields.read).toEqual({ cwd: "billing", client: { name: "cli", version: "9.0.0" } });
     for (const v of card.invalid_plaintexts) expect(plaintextSchema.safeParse(v.plaintext).success, v.why).toBe(false);
   });

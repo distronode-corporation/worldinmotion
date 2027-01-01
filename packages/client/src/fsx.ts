@@ -50,6 +50,7 @@ export const fsOps = {
   lstat: (path: string): Promise<BigIntStats> => fs.lstat(path, { bigint: true }),
   readFile: (path: string): Promise<string> => fs.readFile(path, "utf8"),
   rm: (path: string): Promise<void> => fs.rm(path, { force: true }),
+  unlink: (path: string): Promise<void> => fs.unlink(path),
   kill: (pid: number, signal: 0): void => void process.kill(pid, signal),
   readlink: (path: string): Promise<string> => fs.readlink(path),
   utimes: (path: string, at: Date): Promise<void> => fs.utimes(path, at, at),
@@ -183,7 +184,8 @@ export async function writeNew(path: string, data: string, env: FsEnv = realFsEn
     if (code(error) === "EEXIST") throw error;
     await fs.writeFile(path, data, { mode, flag: "wx", flush: durability.flush });
   } finally {
-    await fs.rm(tmp, { force: true });
+    // The file is there, or the error says why not: a temp file that is busy now changes neither.
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
   }
 }
 
@@ -220,6 +222,49 @@ export async function readJson(path: string): Promise<unknown> {
   const parsed = parseJson(text);
   if (!parsed.ok) throw new Error(`${path}: ${parsed.reason === "duplicate_key" ? "duplicate key" : "not valid JSON"}`);
   return parsed.value;
+}
+
+/**
+ * readJson where a damaged file counts as none. A read that failed rejects all the same (the system's
+ * error has a code): the file may be whole, so nothing is concluded from it, deleted or written over it.
+ */
+export async function readUndamaged(path: string): Promise<unknown> {
+  return readJson(path).catch((error: unknown) => {
+    if (code(error) !== undefined) throw error;
+    return undefined;
+  });
+}
+
+/** How long a file whose reads keep failing holds back what came after it. */
+const GIVE_UP_MS = 10 * 60_000;
+/** Failures further apart than this are not one fault: nobody looked in between. */
+const ONE_FAULT_MS = 60_000;
+
+/**
+ * The files whose reads fail now, by path, each since its first failed read (`performance.now()`,
+ * which setting the clock does not move). Kept in the process: a restart starts the time again.
+ */
+export class FailedReads {
+  private readonly since = new Map<string, { first: number; last: number; over: boolean }>();
+
+  /**
+   * Notes that a read of `path` failed: `waits` while what came after it is to wait for it, `gives_up`
+   * once, when its reads have failed for GIVE_UP_MS, and `given_up` from then on.
+   */
+  failed(path: string): "waits" | "gives_up" | "given_up" {
+    const now = performance.now();
+    const was = this.since.get(path);
+    if (was?.over === true) return "given_up";
+    const first = was !== undefined && now - was.last <= ONE_FAULT_MS ? was.first : now;
+    const over = now - first >= GIVE_UP_MS;
+    this.since.set(path, { first, last: now, over });
+    return over ? "gives_up" : "waits";
+  }
+
+  /** Notes that `path` was read, or is not there. */
+  worked(path: string): void {
+    this.since.delete(path);
+  }
 }
 
 export async function writeJson(path: string, value: unknown, env: FsEnv = realFsEnv): Promise<void> {
@@ -263,6 +308,20 @@ export async function tryRemove(path: string, env: FsEnv = realFsEnv): Promise<b
     return true;
   } catch (error) {
     if (momentarilyBusy(code(error), env.platform)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Removes a file that two processes may each remove to claim what it asks for: true for the one that
+ * did. False when it was gone already, or is busy (tryRemove): then another has it, or may have.
+ */
+export async function tryTake(path: string, env: FsEnv = realFsEnv): Promise<boolean> {
+  try {
+    await fsOps.unlink(path);
+    return true;
+  } catch (error) {
+    if (code(error) === "ENOENT" || momentarilyBusy(code(error), env.platform)) return false;
     throw error;
   }
 }
@@ -488,23 +547,48 @@ async function create(path: string, env: FsEnv): Promise<boolean> {
   }
 }
 
+/** `withLock` waited as long as it may for the lock at `path`: another holder kept it. */
+export class LockTimeout extends Error {
+  readonly path: string;
+
+  constructor(path: string) {
+    super(`${path} is held by another process`);
+    this.path = path;
+  }
+}
+
 /**
  * Runs `fn` while holding `lockPath`. The lock file holds the holder's pid, so a lock left by a
  * process that died is taken over instead of blocking forever. Waits up to `timeoutMs`.
  */
 export async function withLock<T>(lockPath: string, fn: () => Promise<T>, env: FsEnv = realFsEnv, timeoutMs = 10_000): Promise<T> {
   await ensureDir(dirname(lockPath));
-  const started = Date.now();
+  const started = performance.now();
   while (!(await create(lockPath, env))) {
     // Another holder in this same process waits like any other: the lock is not reentrant.
     if ((await contend(lockPath, env, false)) === "retry") continue;
-    if (Date.now() - started > timeoutMs) throw new Error(`${lockPath} is held by another process`);
+    if (performance.now() - started > timeoutMs) throw new LockTimeout(lockPath);
     await fsOps.sleep(15);
   }
   try {
     return await fn();
   } finally {
     await releaseLock(lockPath, env);
+  }
+}
+
+/**
+ * `withLock` for an `fn` that takes something its caller is to give back later (a session, its lock). When
+ * the lock cannot be let go of, the caller gets nothing, so `undo` gives that back. Its own failure is not
+ * told: the lock's is.
+ */
+export async function takeUnder<T>(lockPath: string, fn: () => Promise<T>, undo: (taken: T) => Promise<unknown>, env: FsEnv = realFsEnv, timeoutMs?: number): Promise<T> {
+  let taken: { it: T } | undefined;
+  try {
+    return await withLock(lockPath, async () => (taken = { it: await fn() }).it, env, timeoutMs);
+  } catch (error) {
+    if (taken !== undefined) await Promise.allSettled([undo(taken.it)]);
+    throw error;
   }
 }
 

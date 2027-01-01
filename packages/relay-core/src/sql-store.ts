@@ -222,15 +222,81 @@ export function meshCount(db: SqlDb): number {
   return Number(db.one("SELECT COUNT(*) AS n FROM rosters WHERE seq = 1")!["n"]);
 }
 
-/**
- * Deletes every row of one mesh, from every table that has a `mesh` column (relay-core's, and a
- * host's own tables keyed the same way). The schema stays.
- */
+/** Every table that has a `mesh` column: relay-core's, and a host's own tables keyed the same way. A Durable Object keeps a `_cf_` table there that nobody may read. */
+function meshTables(db: SqlDb): string[] {
+  return db
+    .all("SELECT m.name AS name FROM sqlite_master m WHERE m.type = 'table' AND m.name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'mesh')")
+    .map((t) => `"${String(t["name"])}"`);
+}
+
+/** Deletes every row of one mesh, from every table that has a `mesh` column. The schema stays. */
 export function dropMesh(db: SqlDb, mesh: string): void {
-  const tables = db.all(
-    "SELECT m.name AS name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'mesh')",
-  );
-  for (const t of tables) db.exec(`DELETE FROM "${String(t["name"])}" WHERE mesh = ?`, mesh);
+  for (const t of meshTables(db)) db.exec(`DELETE FROM ${t} WHERE mesh = ?`, mesh);
+}
+
+/** The devices each mesh's newest roster revokes, for a statement that reads `gone (mesh, device)`. */
+const GONE = `WITH head AS (SELECT mesh, json, MAX(seq) FROM rosters GROUP BY mesh),
+  gone AS (SELECT head.mesh AS mesh, r.value AS device FROM head, json_each(head.json, '$.revoked') r)`;
+/** The columns that name a session, by table. */
+const SID_COLUMNS = [["queue", "sid"], ["idle", "sub"], ["idle", "target"], ["room_members", "sid"], ["leases", "holder"], ["lease_waiters", "sid"], ["lease_watches", "sid"], ["cards", "sid"]] as const;
+
+/**
+ * Puts right what a relay up to 2.3 left in its database when it stopped in the middle of an event:
+ * it committed each statement on its own. A host that commits each event as a whole needs this once
+ * per start, for such a database; it changes nothing in one that is whole. Returns how many rows it
+ * changed. In order:
+ *
+ * - a mesh being deleted: what is left of it goes;
+ * - a device being revoked: its sessions, and what it stored, go;
+ * - a session being forgotten, or moved to another sid: rows that name a session that is not there
+ *   go (queued mail among them: whose it was is not recorded);
+ * - a CI notice queued without its message row: it gets one, as the sweep expects;
+ * - a cursor given out but not counted: a session's or room's next one is past every one in use, and
+ *   a queue with mail at a cursor its session had acknowledged before gets new ones, in the same order,
+ *   so all of it is delivered.
+ *
+ * The first time on a database, a cursor is taken for used when it was delivered, not only when it was
+ * acknowledged: a relay that stopped twice could give out a cursor its client had acknowledged, with no
+ * record of that, and a client that comes back with it would delete the new mail there unread. Once every
+ * event is one commit, mail delivered and not yet acknowledged is what every restart finds, and moving it
+ * would only send it to its client twice. `wim_meta.repaired` records the first time.
+ */
+export function repair(db: SqlDb, now: number): number {
+  let changed = 0;
+  const run = (sql: string, ...params: SqlValue[]): void => {
+    db.exec(sql, ...params);
+    changed += num(db.one("SELECT changes() AS n")!["n"]);
+  };
+  db.transaction(() => {
+    const first = db.one("SELECT v FROM wim_meta WHERE k = 'repaired'") === undefined;
+    if (first) db.exec("INSERT INTO wim_meta (k, v) VALUES ('repaired', 1)");
+    for (const t of meshTables(db)) run(`DELETE FROM ${t} WHERE mesh NOT IN (SELECT mesh FROM rosters WHERE seq = 1)`);
+
+    run(`${GONE} INSERT OR IGNORE INTO retired_sids (mesh, sid, device, at) SELECT mesh, sid, device, ? FROM sessions WHERE (mesh, device) IN gone`, now);
+    run(`${GONE} DELETE FROM joins WHERE (mesh, invite) IN (SELECT mesh, id FROM invites WHERE (mesh, device) IN gone)`);
+    for (const t of ["sessions", "expiry_notices", "chunks", "ci_rules", "invites"]) run(`${GONE} DELETE FROM ${t} WHERE (mesh, device) IN gone`);
+    run(`${GONE} DELETE FROM queue WHERE (mesh, fromDevice) IN gone`);
+
+    for (const [t, sid] of SID_COLUMNS) run(`DELETE FROM ${t} WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.mesh = ${t}.mesh AND s.sid = ${t}.${sid})`);
+
+    run("INSERT OR IGNORE INTO messages (mesh, id, sender, at) SELECT mesh, id, '', queuedAt FROM queue WHERE kind = 'ci'");
+
+    run(`UPDATE sessions SET nextCursor = 1 + MAX(acked, delivered, (SELECT COALESCE(MAX(cur), 0) FROM queue q WHERE q.mesh = sessions.mesh AND q.sid = sessions.sid))
+      WHERE nextCursor <= MAX(acked, delivered, (SELECT COALESCE(MAX(cur), 0) FROM queue q WHERE q.mesh = sessions.mesh AND q.sid = sessions.sid))`);
+    // All of such a queue moves, not only what lies below: `cur` is the order the relay took the mail
+    // in (its clock can be set back), and a client drops mail older than what it has from that sender.
+    // Every new cursor is past all that were given out, so none is one the client already holds.
+    const missed = db.all(`SELECT s.mesh AS mesh, s.sid AS sid, s.nextCursor - MIN(q.cur) AS up FROM sessions s JOIN queue q ON q.mesh = s.mesh AND q.sid = s.sid
+      GROUP BY s.mesh, s.sid HAVING MIN(q.cur) <= ${first ? "MAX(s.acked, s.delivered)" : "s.acked"}`);
+    for (const m of missed) {
+      const at = [m["mesh"]!, m["sid"]!] as const;
+      run("UPDATE queue SET cur = cur + ? WHERE mesh = ? AND sid = ?", m["up"]!, ...at);
+      run("UPDATE sessions SET nextCursor = (SELECT MAX(cur) + 1 FROM queue WHERE mesh = ? AND sid = ?) WHERE mesh = ? AND sid = ?", ...at, ...at);
+    }
+    run(`UPDATE rooms SET nextCursor = (SELECT MAX(cur) + 1 FROM room_history h WHERE h.mesh = rooms.mesh AND h.room = rooms.room)
+      WHERE EXISTS (SELECT 1 FROM room_history h WHERE h.mesh = rooms.mesh AND h.room = rooms.room AND h.cur >= rooms.nextCursor)`);
+  });
+  return changed;
 }
 
 const str = (v: SqlValue | undefined): string => v as string;

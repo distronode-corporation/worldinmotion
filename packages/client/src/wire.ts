@@ -156,11 +156,13 @@ const octets = (x: number, y: number): number[] => [x >> 8, x & 255, y >> 8, y &
  * True for an IPv6 address that is not public and not loopback: unspecified `::`, unique local
  * fc00::/7, link-local fe80::/10, the deprecated site-local fec0::/10, the local-use NAT64 prefix
  * 64:ff9b:1::/48, and any form that carries an IPv4 address (IPv4-mapped ::ffff:0:0/96,
- * IPv4-compatible ::/96, NAT64 64:ff9b::/96, 6to4 2002::/16) when that address is not public.
+ * IPv4-translated ::ffff:0:0:0/96, IPv4-compatible ::/96, NAT64 64:ff9b::/96, 6to4 2002::/16)
+ * when that address is not public.
  */
 function privateV6(g: number[]): boolean {
   const zeros = (from: number, to: number): boolean => g.slice(from, to).every((x) => x === 0);
   if (zeros(0, 5) && g[5] === 0xffff) return privateV4(octets(g[6]!, g[7]!));
+  if (zeros(0, 4) && g[4] === 0xffff && g[5] === 0) return privateV4(octets(g[6]!, g[7]!));
   // `::` is unspecified; `::1` is loopback, left to the URL rule like 127/8.
   if (zeros(0, 7) && g[7]! <= 1) return g[7] === 0;
   if (zeros(0, 6)) return privateV4(octets(g[6]!, g[7]!));
@@ -255,6 +257,8 @@ export class Link {
   private readonly waiters = new Set<Waiter>();
   private readonly listeners: Array<(f: RelayFrame) => void> = [];
   private isClosed = false;
+  /** Whether this side gave it up, as an answer that did not come could still come (retire). */
+  retired = false;
   /** Resolves with the close code and reason once the socket is gone. */
   readonly closed: Promise<{ code: number; reason: string }>;
 
@@ -262,19 +266,35 @@ export class Link {
 
   private constructor(socket: WireSocket) {
     this.socket = socket;
-    let done!: (v: { code: number; reason: string }) => void;
-    this.closed = new Promise((resolve) => (done = resolve));
+    this.closed = new Promise((resolve) => (this.done = resolve));
     socket.onClose((code, reason) => {
-      this.isClosed = true;
-      for (const w of this.waiters) {
-        clearTimeout(w.timer);
-        const what = `the relay closed the connection (${code})`;
-        const quote = reason === "" ? undefined : { what, said: relayText(reason) };
-        w.reject(new WireError(quote === undefined ? what : `the relay closed the connection (${code} ${quote.said})`, "closed", quote));
-      }
-      this.waiters.clear();
-      done({ code, reason });
+      const what = `the relay closed the connection (${code})`;
+      const quote = reason === "" ? undefined : { what, said: relayText(reason) };
+      this.end({ code, reason }, new WireError(quote === undefined ? what : `the relay closed the connection (${code} ${quote.said})`, "closed", quote));
     });
+  }
+
+  private done!: (v: { code: number; reason: string }) => void;
+
+  private end(how: { code: number; reason: string }, error: WireError): void {
+    if (this.isClosed) return;
+    this.isClosed = true;
+    for (const w of this.waiters) {
+      clearTimeout(w.timer);
+      w.reject(error);
+    }
+    this.waiters.clear();
+    this.done(how);
+  }
+
+  /**
+   * Gives the connection up at once, without waiting for the socket to close: nothing more is sent, heard
+   * or waited for on it. For a request whose late answer would be taken for the answer to another.
+   */
+  retire(reason: string): void {
+    this.retired = true;
+    this.close(CLOSE.bye, reason);
+    this.end({ code: CLOSE.bye, reason }, new WireError(`this connection was given up: ${reason}`, "closed"));
   }
 
   /** Dials and waits for the relay's `hello`. */
@@ -298,6 +318,7 @@ export class Link {
   }
 
   private receive(text: string): void {
+    if (this.isClosed) return;
     const parsed = parseRelayFrame(text);
     // Frames that do not parse are ignored: the relay is not trusted to send good ones.
     if (!parsed.ok) return;
@@ -449,6 +470,7 @@ export class Connection {
   private readyWaiters: Array<{ resolve: (l: Link) => void; reject: (e: Error) => void }> = [];
   private retry: NodeJS.Timeout | undefined;
   private beat: NodeJS.Timeout | undefined;
+  /** By `performance.now()`, which no change of the computer's clock moves. */
   private lastFrame = 0;
   private fatal: WireError | undefined;
   /** Why the relay refused this connection's `auth`, in this client's words. */
@@ -514,7 +536,7 @@ export class Connection {
       const early: RelayFrame[] = [];
       let live = false;
       link.on((f) => {
-        this.lastFrame = Date.now();
+        this.lastFrame = performance.now();
         if (live) this.o.onFrame(f);
         else if (f.t !== "ready") early.push(f);
       });
@@ -529,6 +551,7 @@ export class Connection {
         if (this.byeOnStop !== undefined) link.send({ t: "bye", ended: this.byeOnStop.ended });
         return link.close(CLOSE.bye, "stopped");
       }
+      const before = this.attempt;
       this.attempt = 0;
       this.link = link;
       this.armHeartbeat(link);
@@ -538,6 +561,8 @@ export class Connection {
       this.o.onState?.("open");
       for (const w of this.readyWaiters.splice(0)) w.resolve(link);
       const closed = await link.closed;
+      // A relay that greets and then leaves a request unanswered is dialled again as one that cannot be reached.
+      if (link.retired) this.attempt = before;
       this.link = undefined;
       const detail = `connection closed (code ${closed.code}${closed.reason === "" ? "" : `, ${relayText(closed.reason)}`})`;
       this.o.log(`wim: ${detail}`);
@@ -555,10 +580,10 @@ export class Connection {
   private armHeartbeat(link: Link): void {
     const every = this.o.heartbeatMs ?? 30_000;
     clearInterval(this.beat);
-    this.lastFrame = Date.now();
+    this.lastFrame = performance.now();
     let pinged = false;
     this.beat = setInterval(() => {
-      const quiet = Date.now() - this.lastFrame;
+      const quiet = performance.now() - this.lastFrame;
       if (quiet < every) {
         pinged = false;
         return;

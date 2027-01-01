@@ -9,6 +9,7 @@
 import type { WorkerConfig } from "./config.ts";
 import { parseProfile, stripCode } from "./gate.ts";
 import { DailyLedger, RateLimit } from "./limits.ts";
+import { STATE_DIR_ENV } from "./workdir.ts";
 import { RUNNER_MAX_BYTES, runJob, runnerEnv, type RunDeps, type RunnerOutcome, type RunnerRequest, type RunnerSpec } from "./runner.ts";
 
 /** One verified inbound item, as the mesh client hands it over. */
@@ -74,7 +75,7 @@ export interface WorkerOptions {
   ledger: DailyLedger;
   /** The wake code when `wake.mode` is `local`. */
   code?: string;
-  /** The worker's own environment, from which the runner gets only `runner.passEnv`. */
+  /** The worker's own environment, from which the runner gets only `runner.passEnv` and STATE_DIR_ENV. */
   env: Readonly<Record<string, string | undefined>>;
   now: () => number;
   log: (line: string) => void;
@@ -244,22 +245,22 @@ export class Worker {
 
   private async runOne(item: WorkerItem, profile: string, text: string, begun: () => void): Promise<void> {
     const c = this.o.config;
-    let timeoutMs = c.runner.timeoutSeconds * 1000;
-    if (item.kind === "task" && item.deadline !== undefined) {
-      const left = item.deadline - this.o.now();
-      if (left <= 0) {
-        this.o.log(`worker: task ${item.id} arrived past its deadline`);
-        return this.reply(item, "deadline passed before the job started", "timeout");
-      }
-      timeoutMs = Math.min(timeoutMs, left);
-    }
+    const left = (): number => (item.kind === "task" && item.deadline !== undefined ? item.deadline - this.o.now() : Infinity);
+    const late = (): Promise<void> => {
+      this.o.log(`worker: task ${item.id} is past its deadline`);
+      return this.reply(item, "deadline passed before the job started", "timeout");
+    };
+    if (left() <= 0) return late();
     if (!(await this.o.ledger.take())) {
       this.refused(item, "daily");
       return this.reply(item, DAILY_CAP, "declined");
     }
-    // Stopped while the trust or the allowance was looked up: nothing is awaited from here to the start.
-    if (this.stopped) {
+    // Stopped, or the deadline passed, while the trust or the allowance was looked up: nothing is
+    // awaited from here to the start.
+    const time = left();
+    if (this.stopped || time <= 0) {
       await this.o.ledger.giveBack().catch((err: unknown) => this.o.log(`worker: allowance of ${item.id} not given back: ${(err as Error).message}`));
+      if (!this.stopped) return late();
       this.refused(item, "stopping");
       return this.reply(item, STOPPING, "declined");
     }
@@ -267,9 +268,9 @@ export class Worker {
     const spec: RunnerSpec = {
       command: c.runner.command,
       args: c.runner.args,
-      timeoutMs,
+      timeoutMs: Math.min(c.runner.timeoutSeconds * 1000, time),
       killGraceMs: c.runner.killGraceSeconds * 1000,
-      env: runnerEnv(this.o.env, c.runner.passEnv),
+      env: runnerEnv(this.o.env, [...c.runner.passEnv, STATE_DIR_ENV]),
     };
     const req: RunnerRequest = { v: 2, id: item.id, from: { device: item.device!, address: item.from }, profile, text, ...(item.frame === undefined ? {} : { frame: item.frame }) };
     const started = this.o.now();

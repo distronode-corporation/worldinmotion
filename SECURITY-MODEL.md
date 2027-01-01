@@ -237,7 +237,10 @@ Cannot:
   roster.
 - Forge or alter an item so the receiver accepts it.
 - Replay a live message: outside the 47-hour freshness window it is stale, inside it the durable id
-  store and sequence check catch it, across a client restart too.
+  store and sequence check catch it, across a client restart too. A message that names a session
+  is taken once under that name, by whichever session of the device the relay gives it. A broadcast
+  or room message can still reach a session it was not delivered to, but not one that began more
+  than 10 minutes after it was sent.
 - Deliver a message to a session it was not addressed to: receivers check that their own address,
   `*`, or a room they joined is in the signed `to`.
 - Take over an offline session's name and queue for another connection: that needs the session's
@@ -740,7 +743,11 @@ roster.
   to a limit for each mesh (`forksPerMesh`). A device whose pin does not match is recorded once, under
   a limit of its own. While more than about 1,000 records from an older relay are left to trim, a new
   fork is only logged, as often as a device may report forks; one past that limit is neither stored nor
-  logged. Clients do not depend on these records: each one checks the chain itself.
+  logged. Clients do not depend on these records: each one checks the chain itself. When the relay's
+  roster is not on this device's chain and does not prove a fork at once, the client asks for the
+  rosters before it until the first that differs does. A relay that shows none that does is told to the
+  person once per device. Two sessions of one device never keep different rosters for one seq: the
+  second one finds the fork.
 - **Revoked admin keys.** A revoked admin's past signatures stay valid for history, which is
   correct. A stolen revoked admin key can still sign a branch from a roster in which it was admin;
   only clients that have not yet seen the revocation could accept it, and they meet the real chain,
@@ -985,6 +992,39 @@ device whose items are held cannot reach an agent through its card. Cards are pa
 message ordering. Peer rows carry each session's sid, which is not a secret, so that cards can be
 matched to rows; a relay could still attach a card's labels to the wrong row of the same device.
 
+**Sharing what a session does** (`wim board share on`, off by default; SPEC section 17, Work and Sharing). The
+card of each session of that mesh on that device then also holds its state, a coarse activity, times and the line its
+agent wrote, and has boxes only for the device itself and those whose inbound policy is `deliver`. So:
+
+- Other members of the mesh learn less than before: no folder, branch or line of these sessions. A
+  device that trust is taken from, or that is revoked, gets no box in the next card, within about a
+  minute. What it read before it keeps, as with any message.
+- To the relay, the card's content stays sealed. Two things it could always see tell more: how often a card
+  changes, which hints at activity (at most once a minute, and for a sign of life alone every 5
+  minutes), and the ids in `boxes`, which show the devices this one trusts.
+- The states and the line are labels from another device. They are escaped, shown on one line, and decide nothing:
+  no message, approval or wake depends on them. A device that lies about its sessions can hide that one waits,
+  or claim that one does.
+- An agent sees them only for devices the person trusts, in every listing and also when it runs
+  `wim board` or `wim events` itself, so a held device cannot reach an agent through its card. The line
+  itself, which a card carries as its `title`, no agent gets, in no listing, from another device or this one:
+  nothing there says whose words it is.
+- The line passes the check for secrets when the agent writes it, and again before each card is sealed, with no
+  override. It is a filter of known patterns: it does not recognise a customer's name or other private detail,
+  and the text the person confirms says so.
+- The relay can show an older card again. The times in it are part of what is sealed, so it looks old. A card
+  that cannot be opened drops the labels of an older one only after its signature verified.
+- Sharing is on for one mesh, the one whose devices the person was shown, and is saved in that mesh's
+  directory. The sessions of another mesh share nothing until the person says so there. While that file cannot
+  be read, a session sends no card, rather than the plain one that every device can open.
+- Turning sharing on or off, and the slots, are the person's commands, refused in an agent's shell. Any program
+  that runs as the person can write `board-share.json` (section 5.8): it could turn sharing on, for the devices the person
+  already trusts and no other.
+
+**The board on one computer** (`wim board`, `work.json` and `said.json` in a session's directory) sends nothing. The files
+hold words of fixed lists, times and the agent's line, and never a command, a path, a prompt or text of the
+conversation. A program that runs as the person can write them, and so show a false state.
+
 ### 6.14 Forward secrecy
 
 Bounded, from signed prekeys (SPEC section 6b). Each device makes a new X25519 prekey every day per
@@ -1078,8 +1118,17 @@ The relay can always deny service. Against members and outsiders the limits are 
   attempt that fails verification never touches;
 - 600 WebSocket dials a minute per source address, refused with HTTP 429 before the handshake,
   so a refused dial costs the relay no state for its mesh id; relay-node also holds at most 256
-  connections per source address that have not authenticated (the Workers relay closes each one
-  at its 10-second auth deadline);
+  connections per source address that have not authenticated, each counted until its socket is gone
+  (the Workers relay closes each one at its 10-second auth deadline);
+- on relay-node, a socket before `auth` is dropped once it has sent 80 KiB without a whole message,
+  or leaves more than 64 KiB of answers unread. The 80 KiB are bytes on the wire: in a message sent in
+  continuation frames, each frame's header (at least 6 bytes) counts too, so 16 KiB cut into frames of
+  one byte are too many;
+- on relay-node after `auth`, a client's next frames wait while more than 1 MiB is unread; it is
+  dropped when more than 4 MiB of frames wait (each counted 4 KiB over its bytes), or when more than
+  128 MiB is unread in all. Frames that wait when the client closes the connection properly are still
+  handled in order, before its close, and nothing goes back; when the connection breaks, or the relay
+  ends it, they are dropped, as if they had never arrived;
 - 16 idle notices and 16 live invites per session or device; 64 rooms per mesh, 16 per session, and
   room sends count as broadcasts; room history at most 64 MiB per mesh;
 - 256 leases per mesh, 32 per device, 16 held and 16 watched per session, and no lease held
@@ -1243,9 +1292,10 @@ readable by this user account alone, since the directory is (mode 0700; on Windo
   and when. `wim mcp` writes it, after the secret filter a message goes through; that filter cannot know every
   private detail.
 
-`wim board` and `wim events`, and so VS Code, read them; nothing of them is sent. They are only shown and decide
-nothing. Any program that runs as the person, an agent included, can read them, and can write them and so
-show a false state.
+`wim board`, `wim events` (and so VS Code) and the plugin's `/wim` pane read them. Nothing of them is sent
+until the person turns sharing on (`wim board share on`, above). They are only shown and decide nothing.
+Any program that runs as the person, an agent included, can read them, and can write them and so show a
+false state.
 
 The VS Code extension can also start a turn in an idle Antigravity agent panel, behind an
 experimental setting that is off by default (`worldinmotion.experimental.agyWake`,
@@ -1468,9 +1518,10 @@ counts as one:
   itself, never from the request, and shows the code and each item (sender, sessions, kind, time,
   its first line or, for a CI notice, the text that is delivered, escaped and on one line) in the
   terminal it runs in (`wim signer start --foreground` at an interactive terminal: a typed `y`) or
-  else in a native dialog (zenity with markup off or kdialog, an AppleScript dialog that takes the
-  text as an argument, a Windows message box), whose default button is Cancel where the tool
-  allows it. Each dialog program is run by its absolute path (`/usr/bin/zenity`, `/usr/bin/kdialog`,
+  else in a native dialog (zenity, or kdialog with the text in one window and the question in the
+  next, an AppleScript dialog, a Windows message box), whose default button is Cancel where the tool
+  allows it. On Linux and macOS the text is never on a command line: zenity and kdialog take it over stdin, the AppleScript from a variable. Each
+  dialog program is run by its absolute path (`/usr/bin/zenity`, `/usr/bin/kdialog`,
   `/usr/bin/osascript`, Windows PowerShell under `%SystemRoot%`), never looked up on `PATH`, and on
   Linux and macOS only when it and its directory are root's and writable by nobody else, so a
   program of the user's put in its place cannot answer for the person; the passphrase dialog is
@@ -1902,8 +1953,12 @@ to act on what another session says, so its edges are these.
   processes.
 - **The built-in runner** loads no settings, hooks, `CLAUDE.md` or MCP servers from the machine,
   denies every tool not listed (read-only tools by default), and keeps no session. Prompt
-  injection is contained, not prevented: the model reads only what its OS user and `cwd` allow,
-  and its answer goes only to the sender and the configured room.
+  injection is contained, not prevented: the file tools read only under `cwd`, also through links,
+  and never the runner's config, its key files or the worker's wim state; the answer goes only to the
+  sender and the configured room. There is no default `cwd`: without one, or with one that holds the
+  runner's home directory, a key file or the wim state, or is inside the wim state, no job starts.
+  The Codex and Antigravity runners check their `cwd` the same way. A tool that runs commands is not
+  bound by this: it reads what the OS user can.
 - **Spend.** Task length, attempts per device per hour, one job at a time, a job timeout, and a
   daily job cap kept on disk (a ledger that cannot be read counts as the cap reached), on top of
   wim's loop and cost breaker (section 7.3) and whatever limit the model provider enforces.
@@ -2519,6 +2574,8 @@ that does the same) is asked like any other, and the person has to read it.
   control characters, or with more than three combining marks on one letter, which can draw over the
   lines above. A part is never shown for the whole. Vietnamese, Thai, Arabic and Hebrew as usually
   written need no more than three; some words of other scripts (Burmese, Tibetan) do, and stay local.
+  Around a word written from right to left the signer puts invisible marks, so that a window shows the
+  line in the order it runs in.
 - One that looks like it holds a secret, since the request would show it on another screen, or that
   touches an environment file (`.env*`). The patterns know common tokens, headers, password options
   and webhook addresses; they can miss one.

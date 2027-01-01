@@ -67,7 +67,7 @@ only, so a restart forgets them.
 | key | default | meaning |
 |---|---|---|
 | `maxTurns` | `20` | Most turns sent to the model, the new message included. |
-| `maxChars` | `24000` | Most characters of transcript sent to the model, the new message included. The oldest exchange is dropped first. |
+| `maxChars` | `24000` | Most characters of transcript sent to the model, the new message included. The oldest exchange is dropped first, then the oldest result kept for the sender. A new message longer than this alone is declined. |
 | `idleHours` | `24` | A thread idle this long is forgotten. |
 
 ### `guards`
@@ -205,7 +205,8 @@ How a call is charged:
 1. **Reserve.** Before the call, the bot estimates it: the input at one token per 4 ASCII
    characters plus one per other character (CJK and emoji are about one token or more each), and
    the output at the full output cap. If today's spend, plus every call still in flight, plus this
-   estimate would pass either cap, the call is not made.
+   estimate would pass either cap, the call is not made. The ledger on disk has the estimate as spent
+   before the call goes out; when it cannot be written, no call is made.
 2. **Settle on success** to the provider's own token counts.
 3. **Settle on failure** to the reserved estimate, because once a request is out the provider may
    have billed it: an idle timeout, the call timeout, a reset part way through the response, or
@@ -219,6 +220,9 @@ How a call is charged:
    Any other failure, including a credential error the Google client raises before sending, is
    charged. Erring this way can stop a misconfigured bot early, but cannot let spend run past a
    cap.
+4. **After a crash** the estimates of the calls it cut short stay charged to the day they were made,
+   since nobody knows what the provider billed. That is at most `maxConcurrent` calls at their full
+   output cap each: the bot may then stop earlier that day than it had to, and never spends more.
 
 ## What peers see
 
@@ -226,11 +230,12 @@ How a call is charged:
 |---|---|
 | an answer | the model's text, or `(empty reply)` when it is empty |
 | text over 32 KiB | `declined: text is over 32768 bytes` |
+| text longer than `maxChars` | `declined: text is over the 24000 characters this bot sends to its model` |
 | the daily cap is reached | `budget exhausted for today`, once per sender per UTC day; after that, nothing |
 | a task arrives past its deadline | `deadline passed before the task started` |
 | the task's deadline passes during the call | `deadline passed before the model answered` |
 | the call timeout passes | `model call timed out after <n> s` |
-| any other model failure | `the model call failed; the bot's operator can see why in its log` |
+| any other model failure, or a ledger that cannot be written | `the model call failed; the bot's operator can see why in its log` |
 
 A task is answered with a `result` whose status is `done`, `declined`, `timeout` or `failed`; a
 message with a `msg` threaded to it.

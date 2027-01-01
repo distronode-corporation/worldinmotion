@@ -40,7 +40,8 @@ export function sanitizeForDisplay(text: string): string {
 // An emoji, optionally with a skin tone modifier or emoji presentation selector, just before a
 // zero-width joiner; and an emoji just after it. Joiners between emoji build one visible glyph
 // (a family, a profession) and cannot hide text, so agent text keeps them.
-const EMOJI_BEFORE = /\p{Extended_Pictographic}[\u{1F3FB}-\u{1F3FF}\uFE0F]?$/u;
+// No `[...]` here: V8 7d259d7c2090 (2026-10-12) fixes what Node 26.15.1 gets wrong with one before `$` (test/regex-node26.test.ts).
+const EMOJI_BEFORE = /\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\uFE0F)?$/u;
 const EMOJI_AFTER = /^\p{Extended_Pictographic}/u;
 
 /** Like `sanitizeForDisplay`, but keeps zero-width joiners inside emoji sequences. */

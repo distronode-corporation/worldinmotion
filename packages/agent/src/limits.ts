@@ -47,6 +47,12 @@ export function utcDay(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+/** Whether `text` is a day as utcDay writes one: another would read as a day gone by, with its jobs forgotten. */
+function isDay(text: string): boolean {
+  const at = Date.parse(`${text}T00:00:00Z`);
+  return !Number.isNaN(at) && utcDay(at) === text;
+}
+
 /**
  * Jobs started per UTC day, on disk so a restart does not reset the cap. A job is counted before
  * it starts: one that fails or times out still used the allowance, and one the runner refused or
@@ -84,7 +90,7 @@ export class DailyLedger {
       value = undefined;
     }
     const v = value as { day?: unknown; jobs?: unknown } | undefined;
-    if (typeof v?.day !== "string" || typeof v.jobs !== "number" || !Number.isInteger(v.jobs) || v.jobs < 0) {
+    if (typeof v?.day !== "string" || !isDay(v.day) || typeof v.jobs !== "number" || !Number.isInteger(v.jobs) || v.jobs < 0) {
       return new DailyLedger(path, cap, now, today, cap);
     }
     return new DailyLedger(path, cap, now, v.day, v.jobs);

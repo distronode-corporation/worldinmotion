@@ -62,6 +62,8 @@ describe("MeshView", () => {
     expect(item(v, coder!).tooltip).toContain("Rooms: #ops\nClient: cli 2.4<U+202E>.0\nTitle: Coder");
     s.apply({ type: "peer", at: NOW, session: { ...s.sessions.get("coder@buildbox")!, client: { name: "c\tli", version: "2.4.0\nBranch: release" } } });
     expect((item(v, coder!).tooltip as string).split("\n").filter((l) => /^(Client|Branch):/.test(l))).toEqual(["Client: c li 2.4.0 Branch: release", "Branch: main"]);
+    s.apply({ type: "peer", at: NOW, session: { ...s.sessions.get("coder@buildbox")!, card: { title: "a\nBranch: x", cwd: "b\nBranch: y", branch: "c\nTitle: z" } } });
+    expect((item(v, coder!).tooltip as string).split("\n").slice(-3)).toEqual(["Title: a Branch: x", "Directory: b Branch: y", "Branch: c Title: z"]);
     expect((item(v, tester!).iconPath as ThemeIcon).id).toBe("circle-outline");
     expect(item(v, tester!).tooltip).toMatch(/\nOffline, last seen \d{4}-/);
     expect(v.getChildren(coder!)).toEqual([]);

@@ -111,6 +111,32 @@ async function perItem(): Promise<{ total: number; by: Record<string, number> }>
   return { total: Object.values(by).reduce((a, b) => a + b, 0), by };
 }
 
+describe("wim held resume of a session that runs", () => {
+  it.each([1, 2])("leaves what it holds to that session, and says so (%i)", async (n) => {
+    const { relay, mesh, devices, box, holder } = await heldBy(n);
+    const b = await openSession(devices[1]!, mesh, relay, holder);
+    const out = await resume(devices[1]!, relay);
+    expect(out.code).toBe(0);
+    expect(out.said).toContain(`Resumed a@one; released 0 held by the breaker. ${n} more queued for the running sessions to review. Tasks may still require approval.`);
+    await until(async () => (await box.count()) === 0);
+    expect((await spooled(b)).length).toBeGreaterThanOrEqual(n);
+    await b.stop();
+  }, 30_000);
+
+  it("does not promise the release of a task that the person has to approve there", async () => {
+    const { relay, mesh, devices, box, holder } = await heldBy(1);
+    const item = (await box.list())[0]!;
+    await box.add({ ...item, kind: "task", entry: { ...item.entry, kind: "task" } });
+    const b = await openSession(devices[1]!, mesh, relay, { ...holder, asks: () => false });
+    open.push(b);
+    const out = await resume(devices[1]!, relay);
+    expect(out.code).toBe(0);
+    expect(out.said).toContain("1 more queued for the running sessions to review. Tasks may still require approval.");
+    await until(async () => (await box.get(item.id))?.reason === "assignment");
+    expect((await b.spool.unread()).some((i) => i.id === item.id)).toBe(false);
+  }, 30_000);
+});
+
 describe("wim held resume, per item released (#195)", () => {
   it("costs a fixed number of file calls per item", async () => {
     const { total, by } = await perItem();

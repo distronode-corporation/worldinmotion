@@ -55,7 +55,7 @@ async function make(extra: Record<string, unknown> = {}, opts: { outcome?: Runne
     io,
     ledger,
     ...(opts.code === undefined ? {} : { code: opts.code }),
-    env: { PATH: "/bin", HOME: "/home/w", ANTHROPIC_API_KEY: "k", WAKE: CODE, OTHER: "x" },
+    env: { PATH: "/bin", HOME: "/home/w", ANTHROPIC_API_KEY: "k", WAKE: CODE, OTHER: "x", WIM_AGENT_STATE_DIR: "/home/w/wim" },
     now: c.now,
     log: (l) => logs.push(l),
     run: async (spec, req, deps) => {
@@ -306,7 +306,8 @@ describe("limits", () => {
   it("uses the runner timeout and spec from the config, and only passEnv", async () => {
     const w = await make({ runner: { command: "/opt/r", args: ["--x"], timeoutSeconds: 30, killGraceSeconds: 2, passEnv: ["PATH", "NOPE"] } });
     await w.send(item());
-    expect(w.runs[0]!.spec).toEqual({ command: "/opt/r", args: ["--x"], timeoutMs: 30_000, killGraceMs: 2000, env: { PATH: "/bin" } });
+    // Beside passEnv, the runner is told where the worker's state is, so it can keep a job out of it.
+    expect(w.runs[0]!.spec).toEqual({ command: "/opt/r", args: ["--x"], timeoutMs: 30_000, killGraceMs: 2000, env: { PATH: "/bin", WIM_AGENT_STATE_DIR: "/home/w/wim" } });
   });
 
   it("ends a task's job by its deadline when that is sooner, and skips one already past", async () => {
@@ -318,6 +319,34 @@ describe("limits", () => {
     await w.send(item({ kind: "task", deadline: w.clock.now() }));
     expect(w.runs).toHaveLength(2);
     expect(w.sent.at(-1)).toMatchObject({ text: "deadline passed before the job started", opts: { kind: "result", status: "timeout" } });
+  });
+});
+
+describe("a deadline that passes while the day's count is written", () => {
+  /** A worker whose ledger takes `ms` to write a job. */
+  async function slow(ms: number) {
+    const w = await make({ runner: { command: "/opt/r", timeoutSeconds: 30 } });
+    const take = w.ledger.take.bind(w.ledger);
+    w.ledger.take = async () => {
+      const ok = await take();
+      w.clock.advance(ms);
+      return ok;
+    };
+    return w;
+  }
+
+  it("starts no job, says so, and gives the day's slot back", async () => {
+    const w = await slow(2000);
+    await w.send(item({ kind: "task", deadline: w.clock.now() + 1000 }));
+    expect(w.runs).toEqual([]);
+    expect(w.sent).toMatchObject([{ text: "deadline passed before the job started", opts: { status: "timeout" } }]);
+    expect(w.ledger.used).toBe(0);
+  });
+
+  it("gives a job only the time that is left then", async () => {
+    const w = await slow(2000);
+    await w.send(item({ kind: "task", deadline: w.clock.now() + 5000 }));
+    expect(w.runs[0]!.spec.timeoutMs).toBe(3000);
   });
 });
 

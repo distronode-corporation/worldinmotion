@@ -48,7 +48,7 @@ const notSent = (why: string): never => {
 
 /** What each relay status means for the job's log. */
 const SENT_LINES: Readonly<Record<string, (to: string) => NotifyOutcome>> = {
-  routed: (to) => ({ sent: true, line: `wim ci notify: sent to ${to}, delivered now.` }),
+  routed: (to) => ({ sent: true, line: `wim ci notify: sent to ${to}: the relay handed it to the running session. Whether it was taken is not known here.` }),
   queued: (to) => ({ sent: true, line: `wim ci notify: sent to ${to}, queued (it is offline now; kept up to 24 hours).` }),
   unknown: (to) => ({
     sent: false,
@@ -153,6 +153,10 @@ async function send(req: NotifyRequest, io: NotifyIO): Promise<NotifyOutcome> {
   const { request } = sealCiNotice({ mesh: r.mesh, device: r.device, prekey: prekey.value, to, text, token, via, ...(otk === undefined ? {} : { otk }), at: io.now() });
   const sent = ciSentSchema.safeParse(await post(io, url, request));
   if (!sent.success || sent.data.id !== request.id) return notSent("the relay's answer is malformed");
+  // To a GitLab job, whose token it never sees, the relay answers `queued` whatever it did (SPEC section 18).
+  if (via === "gitlab" && sent.data.status === "queued") {
+    return { sent: true, line: `wim ci notify: sent to the relay for ${to}. For a GitLab job the relay does not say whether it reached a session, waits for one or was dropped.` };
+  }
   return SENT_LINES[sent.data.status]!(to);
 }
 

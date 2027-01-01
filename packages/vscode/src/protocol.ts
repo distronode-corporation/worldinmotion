@@ -38,7 +38,9 @@ export type SessionRow = {
   work?: Work;
   local: boolean;
 };
-export const BOARD_STATES = ["working", "needs_you", "waiting", "idle", "stopped", "no_news", "offline", "unknown"] as const;
+/** The board's settings: whether this device's sessions share what they do, why they cannot, and the slots by device name. */
+export type BoardSettings = { share: boolean; off?: string; slots: Record<string, number> };
+export const BOARD_STATES = ["working", "needs_you", "waiting", "idle", "stopped", "no_news", "offline", "standby", "unknown"] as const;
 export type BoardState = (typeof BOARD_STATES)[number];
 /** The client's reading of one session (docs/events.md, session `work`). `why` and `doing` are words of its fixed lists; one this extension does not know is not shown. */
 export type Work = {
@@ -118,7 +120,7 @@ export type KeysAt = "local" | "signer";
 
 export type WimEvent =
   | { type: "hello"; at: number; version: string; device: { name: string; id: string }; keys?: KeysAt; agent?: string; session: string; relay: string; mesh: string }
-  | { type: "connection"; at: number; state: "connecting" | "open" | "closed"; detail?: string }
+  | { type: "connection"; at: number; state: "connecting" | "open" | "closed"; detail?: string; session?: string }
   | {
       type: "snapshot";
       at: number;
@@ -143,6 +145,7 @@ export type WimEvent =
   | { type: "breaker"; at: number; peer: string; session?: string; state: "tripped" | "resumed"; reason?: BreakerReason; until?: number }
   | { type: "join"; at: number; op: "add" | "remove"; request: JoinRow }
   | { type: "forgotten"; at: number; entries: ForgottenRow[] }
+  | { type: "board"; at: number; board: BoardSettings }
   | { type: "setup"; at: number; version: string; device?: DeviceRef }
   | { type: "joined"; at: number; mesh: string; devices: JoinedDevice[]; admitted_by?: DeviceRef; admitted_other?: AdmittedOther }
   | { type: "join_failed"; at: number; message: string }
@@ -258,6 +261,11 @@ export function sessionRow(x: unknown): SessionRow {
     work: opt(o, "work", (o, k) => workOf(obj(o[k], k))),
     local: bool(o, "local"),
   });
+}
+
+function boardSettings(o: Obj): BoardSettings {
+  const slots = obj(o["slots"], "slots");
+  return compact<BoardSettings>({ share: bool(o, "share"), off: opt(o, "off", str), slots: Object.fromEntries(Object.keys(slots).map((k) => [k, num(slots, k)])) });
 }
 
 /** A state of a newer client that this extension does not know counts as `unknown`, not as a bad row. */
@@ -379,7 +387,8 @@ function event(o: Obj, type: string, at: number): WimEvent | undefined {
       });
     }
     case "connection":
-      return compact({ type, at, state: oneOf(o, "state", ["connecting", "open", "closed"] as const), detail: opt(o, "detail", str) });
+      // `session` was added in 3.0.
+      return compact({ type, at, state: oneOf(o, "state", ["connecting", "open", "closed"] as const), detail: opt(o, "detail", str), session: opt(o, "session", str) });
     case "snapshot":
       return {
         type,
@@ -419,6 +428,8 @@ function event(o: Obj, type: string, at: number): WimEvent | undefined {
       });
     case "join":
       return { type, at, op: oneOf(o, "op", ["add", "remove"]), request: joinRow(o.request) };
+    case "board":
+      return { type, at, board: boardSettings(o) };
     case "forgotten":
       return { type, at, entries: list(o, "entries", forgottenRow) };
     case "setup":

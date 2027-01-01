@@ -84,6 +84,8 @@ describe("checkDialable", () => {
       host("wss://0x0a.0.0.1"), host("wss://167772161"),
       // IPv4-mapped, in the dotted and the hex spelling (the URL parser turns the first into the second).
       "[::ffff:10.0.0.1]", host("wss://[::ffff:10.0.0.1]"), host("wss://[0:0:0:0:0:ffff:c0a8:1]"), "[::ffff:100.64.0.1]",
+      // IPv4-translated: the mapped form with one more group.
+      "[::ffff:0:10.0.0.1]", host("wss://[::ffff:0:192.168.0.1]"),
       // IPv4-compatible, NAT64 (well-known prefix to a private address, and the local-use prefix), 6to4.
       "[::10.0.0.1]", host("wss://[::192.168.0.1]"), "[64:ff9b::10.0.0.1]", host("wss://[64:ff9b::a9fe:1]"), "[64:ff9b:1::1]", "[2002:a00:1::1]",
       // Unspecified, site-local, and the full eight-group form; a zone index is ignored.
@@ -92,7 +94,7 @@ describe("checkDialable", () => {
     for (const h of nonPublic) expect(isPrivateAddress(h), h).toBe(true);
     const publicOrLoopback = [
       "100.63.255.255", "100.128.0.1", "192.0.1.1", "192.0.2.1", "198.17.0.1", "198.20.0.1", "1.0.0.1",
-      "[::ffff:8.8.8.8]", host("wss://[::ffff:8.8.8.8]"), "[64:ff9b::8.8.8.8]", "[64:ff9b:2::1]", "[2002:808:808::1]", "[::8.8.8.8]",
+      "[::ffff:8.8.8.8]", "[::ffff:0:8.8.8.8]", "[::1:ffff:0:10.0.0.1]", host("wss://[::ffff:8.8.8.8]"), "[64:ff9b::8.8.8.8]", "[64:ff9b:2::1]", "[2002:808:808::1]", "[::8.8.8.8]",
       // A first group that only starts with the same letters is not in the range.
       "[fd::1]", "[fe8::1]", "[fc0::1]", "[2001:db8:0:0:0:0:0:1]",
       // Loopback is unchanged: a pin is not required for it (ws:// to it is handled by the URL rule).
@@ -148,6 +150,24 @@ describe("Link", () => {
     expect(() => link.request({ t: "ping" }, () => true, 10)).toThrow(/not connected/);
     link.close();
     expect(seen).toEqual(["pong"]);
+  });
+
+  it("is over at once when it is given up, whatever the socket still does", async () => {
+    const { dialer, socks } = fake(() => undefined);
+    const { link } = await Link.open(dialer, "ws://x");
+    // As a socket whose other side is gone: no close event comes for a long time.
+    socks[0]!.close = () => undefined;
+    const seen: string[] = [];
+    link.on((f) => seen.push(f.t));
+    const pending = expect(link.wait((f) => f.t === "pong", 5000)).rejects.toMatchObject({ code: "closed", message: "this connection was given up: too late" });
+    link.retire("too late");
+    expect([link.isOpen, await link.closed]).toEqual([false, { code: 1000, reason: "too late" }]);
+    await pending;
+    socks[0]!.push(JSON.stringify({ t: "pong" }));
+    await new Promise((r) => setTimeout(r, 5));
+    (socks[0] as unknown as { shut(code: number, reason: string): void }).shut(1006, "");
+    expect([seen, await link.closed]).toEqual([[], { code: 1000, reason: "too late" }]);
+    expect(() => link.send({ t: "ping" })).toThrow(/not connected/);
   });
 
   it("has caught up only once the relay answered what this very call asked", async () => {
@@ -313,6 +333,24 @@ describe("Connection", () => {
     expect(logs.some((l) => /refused auth \(unauthorized\)/.test(l))).toBe(true);
     await expect(conn.ready(10)).rejects.toThrow(fatal[0]);
     expect(socks.length).toBe(1);
+  });
+
+  it("closes a link that stops answering pings also when the computer's clock was set back", async () => {
+    const { dialer, socks } = fake((sent, sock) => {
+      if ((JSON.parse(sent) as { t: string }).t === "auth") sock.push(READY(roster));
+    });
+    const conn = new Connection({ dialer, url: "ws://x", auth, onReady: async () => undefined, onFrame: () => undefined, onFatal: () => undefined, log: () => undefined, heartbeatMs: 20, baseMs: 1000 });
+    conn.start();
+    await conn.ready(1000);
+    const now = Date.now;
+    const back = vi.spyOn(Date, "now").mockImplementation(() => now() - 3_600_000);
+    try {
+      for (let i = 0; i < 100 && socks[0]!.closedWith === undefined; i++) await sleep(20);
+      expect(socks[0]!.closedWith).toBe(CLOSE.pingTimeout);
+    } finally {
+      back.mockRestore();
+      conn.stop();
+    }
   });
 
   it("closes a link that stops answering pings, and stops cleanly mid-connect", async () => {

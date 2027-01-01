@@ -8,6 +8,7 @@ import {
   detectFork,
   hash,
   isRelayUrl,
+  parseJson,
   rosterRef,
   rosterSchema,
   verifyGenesisRoster,
@@ -17,7 +18,7 @@ import {
 } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { listDir, readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
+import { listDir, readJson, readText, withLock, writeJson, type FsEnv } from "./fsx.ts";
 
 /**
  * Inbound policy for a sender device (SPEC section 6a). `deliver-relayed` also delivers items the
@@ -196,6 +197,10 @@ export class MeshFiles {
   get keysDir(): string {
     return join(this.dir, "claude");
   }
+  /** Held while a session key's mapping is written or removed (SessionKeys). */
+  get keysLock(): string {
+    return join(this.dir, "claude.lock");
+  }
   get seenPath(): string {
     return join(this.dir, "seen.json");
   }
@@ -244,9 +249,29 @@ export class MeshFiles {
   get rosterLock(): string {
     return join(this.dir, "roster.lock");
   }
+  /** Held while a session keeps the next roster, so no two sessions of this device keep different ones (RosterBook). */
+  get keepLock(): string {
+    return join(this.dir, "rosters.lock");
+  }
+  /** Beside mesh.json once the person was told that the relay's rosters do not match this device's. */
+  get mismatchToldPath(): string {
+    return join(this.dir, "roster-mismatch.json");
+  }
   /** Serializes the same-project rule's scan for a renamed session (MeshSession.renamedHere). */
   get renamedLock(): string {
     return join(this.dir, "renamed.lock");
+  }
+  /**
+   * Held while a command looks for the CLI session `name` and opens it (cli.ts whenFree). A name is
+   * lower case letters, digits and hyphens (isName), so behind the prefix it is a safe file name on
+   * every platform, and no two names share one.
+   */
+  openLock(name: string): string {
+    return join(this.dir, `open-${name}.lock`);
+  }
+  /** Held while a send beside another command of `name` gets its session (cli.ts beside). */
+  sendLock(name: string): string {
+    return join(this.dir, `send-${name}.lock`);
   }
   sessionDir(sid: string): string {
     return join(this.sessionsDir, sid);
@@ -278,12 +303,38 @@ export class MeshFiles {
     await writeJson(join(this.rostersDir, `${r.seq}.json`), r, this.env);
   }
 
+  /**
+   * Stores `r`, unless a different roster is stored at its number that `follows` says may stand
+   * there: that one is returned and stays. A file whose content is damaged is no roster a session
+   * took, so it is replaced. A read that fails says nothing about what is there: it throws, and
+   * nothing is written.
+   */
+  async keepRoster(r: Roster, follows: (stored: Roster) => boolean): Promise<Roster | undefined> {
+    return withLock(this.keepLock, async () => {
+      const text = await readText(join(this.rostersDir, `${r.seq}.json`));
+      const json = text === undefined ? undefined : parseJson(text);
+      const stored = rosterSchema.safeParse(json?.ok === true ? json.value : undefined);
+      if (stored.success && hash(stored.data) !== hash(r) && follows(stored.data)) return stored.data;
+      await this.saveRoster(r);
+      return undefined;
+    }, this.env);
+  }
+
   async loadRoster(seq: number): Promise<Roster | undefined> {
     const raw = await readJson(join(this.rostersDir, `${seq}.json`));
     if (raw === undefined) return undefined;
     const parsed = rosterSchema.safeParse(raw);
     if (!parsed.success) throw new Error(`${this.rostersDir}/${seq}.json is not a roster`);
     return parsed.data;
+  }
+
+  /** Records the first roster of the relay's that did not match this device's; false when one was recorded before. */
+  async mismatchFirst(ref: RosterRef, at: number): Promise<boolean> {
+    return withLock(this.keepLock, async () => {
+      if ((await readText(this.mismatchToldPath)) !== undefined) return false;
+      await writeJson(this.mismatchToldPath, { ...ref, at }, this.env);
+      return true;
+    }, this.env);
   }
 
   async saveForkEvidence(a: Roster, b: Roster): Promise<void> {
@@ -376,7 +427,8 @@ export class RosterBook {
       if (r.seq > this.head.seq + 1) return { ok: false, reason: "gap" };
       const step = verifyNextRoster(this.head, r);
       if (!step.ok) return { ok: false, reason: step.reason };
-      await this.files.saveRoster(step.value);
+      const problem = await this.keep(step.value);
+      if (problem !== undefined) return problem;
       this.head = step.value;
       advanced = true;
     }
@@ -385,6 +437,17 @@ export class RosterBook {
       await this.files.updateConfig((c) => (c.pin.seq >= ref.seq ? c : { ...c, pin: ref }));
     }
     return { ok: true, advanced };
+  }
+
+  /**
+   * Stores the roster after the head, unless another session of this device stored a different one
+   * at that number: both follow this head, so they prove a fork, and neither overwrites the other.
+   */
+  private async keep(r: Roster): Promise<AcceptResult | undefined> {
+    const stored = await this.files.keepRoster(r, (s) => verifyNextRoster(this.head, s).ok);
+    if (stored === undefined) return undefined;
+    await this.markFork(stored, r, this.head);
+    return { ok: false, reason: "forked", fork: { a: stored, b: r } };
   }
 
   /** A roster at or below the head: fine if it is the one stored (or unknown here), else a mismatch or fork. */

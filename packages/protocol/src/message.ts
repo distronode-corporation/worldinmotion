@@ -4,7 +4,7 @@
 
 import { z } from "zod";
 import { findSecrets } from "./agent.ts";
-import { b64u, bytesEqual, canon, canonBytes, fitsUtf8, fromUtf8, hash, sha256, utf8 } from "./encoding.ts";
+import { b64u, canon, canonBytes, fitsUtf8, fromUtf8, hash, isCanonical, sha256, utf8 } from "./encoding.ts";
 import { sendFrameSchema, type Box, type SendFrame } from "./frames.ts";
 import { deviceIdFromSignPub, ulid } from "./ids.ts";
 import { parseJson } from "./json.ts";
@@ -37,6 +37,23 @@ export const clientInfoSchema = z.object({ name: z.string().min(1).max(32), vers
 export type ClientInfo = z.infer<typeof clientInfoSchema>;
 
 /**
+ * What an agent session does (SPEC section 17), sent only where the person turned sharing on. The words
+ * are of lists the spec gives; they are read as words, so that a later one makes no card unreadable.
+ * Times are the relay's.
+ */
+const word = z.string().regex(/^[a-z_]{1,24}$/);
+export const workInfoSchema = z.object({
+  state: word,
+  why: word.optional(),
+  since: timeSchema,
+  seen: timeSchema.optional(),
+  doing: word.optional(),
+  said: timeSchema.optional(),
+  needs_you: z.literal(true).optional(),
+});
+export type WorkInfo = z.infer<typeof workInfoSchema>;
+
+/**
  * A peer card (SPEC section 17): labels for a session's peer row, never trusted input. A field this
  * client does not know is left out, not refused, so a later version can add one.
  */
@@ -46,6 +63,7 @@ export const cardSchema = z.object({
   title: z.string().max(120).optional(),
   poll: pollSchema.optional(),
   client: clientInfoSchema.optional(),
+  work: workInfoSchema.optional(),
 });
 export type Card = z.infer<typeof cardSchema>;
 
@@ -321,7 +339,8 @@ function planSeal(opts: SealOptions & { sender: { deviceId: string } }, signPub:
     throw new TypeError("sealMessage: a recovery record cannot receive messages");
   }
   const acting = roster.devices.filter((d) => !isRecoveryName(d.name));
-  if (group && named.filter((d) => !isRecoveryName(d.name)).length !== acting.length) {
+  // A card may be sealed to fewer: its sender chooses who reads its labels (SPEC section 17, Sharing).
+  if (group && kind !== "card" && named.filter((d) => !isRecoveryName(d.name)).length !== acting.length) {
     throw new TypeError("sealMessage: a broadcast or room send needs a box for every device in the roster");
   }
   const prekeys = opts.prekeys ?? {};
@@ -518,15 +537,6 @@ function checkFrame(
   if (box === undefined) return fail("no_box");
   if (!("s" in box) && ctx.legacy === false) return fail("legacy_box");
   return ok({ f, req: { mesh: roster.mesh, sender: sender.id, recipient: me.deviceId, senderBox: b64u.decode(sender.box), box, aad: headerAad(f) } });
-}
-
-/** Whether `bytes` are the canonical encoding of `value`; false for a value that has none. */
-function isCanonical(value: unknown, bytes: Uint8Array): boolean {
-  try {
-    return bytesEqual(canonBytes(value), bytes);
-  } catch {
-    return false;
-  }
 }
 
 /** The checks after decryption: the plaintext is canonical and repeats the header's fields. */

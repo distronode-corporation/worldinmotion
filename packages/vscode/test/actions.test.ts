@@ -58,6 +58,20 @@ describe("pickTarget", () => {
 });
 
 describe("sendMessage", () => {
+  it("warns when nobody gets it, and says so of one of several", async () => {
+    const answers = [[{ to: "coder@buildbox", status: "full" }], [{ to: "a@x", status: "held" }, { to: "b@x", status: "ended" }]];
+    const { d } = deps(mesh(), async () => ({ results: answers.shift() }));
+    for (let i = 0; i < 2; i += 1) {
+      fake.state.quickPickAnswers.push(pick("coder@buildbox"));
+      fake.state.inputAnswers.push("hello");
+      await actions.sendMessage(d);
+    }
+    expect(fake.state.messages).toMatchObject([
+      { level: "warning", message: "worldinmotion: not sent. coder@buildbox: full" },
+      { level: "info", message: "worldinmotion: sent. a@x: held, b@x: ended" },
+    ]);
+  });
+
   it("sends a typed line to a picked target, and stops when either is not given", async () => {
     const { d, calls } = deps();
     fake.state.quickPickAnswers.push(pick("coder@buildbox"));
@@ -134,7 +148,7 @@ describe("sendSelection and askAboutSelection", () => {
       { to: "#ops", text: "Why does this fail?\n\nsrc/a.ts:1-1\none", kind: "task" },
       { to: "#ops", text: "src/a.ts:1-1\none", kind: "task" },
     ]);
-    expect(last()).toMatchObject({ message: "worldinmotion: sent. No recipients reported." });
+    expect(last()).toMatchObject({ level: "warning", message: "worldinmotion: not sent. No recipients reported." });
   });
 
   it("explains a send the secrets check refused, and other failures plainly", async () => {
@@ -346,6 +360,8 @@ describe("approve and refuse", () => {
     // Show all decides nothing and opens the whole set where it scrolls.
     expect(calls).toEqual([]);
     const doc = fake.state.shown.at(-1)!;
+    // In the thread language, which makes no link of an address in a held text.
+    expect(doc.languageId).toBe("wim-thread");
     const text = doc.getText();
     expect(text.split("\n").filter((l) => /^\d+ of \d+\./.test(l))).toHaveLength(n);
     expect(text).not.toContain("more from this sender");
@@ -432,9 +448,9 @@ describe("setTrust", () => {
     await actions.setTrust(d, d.nodes.device("buildbox"), "untrust");
     const asks = fake.state.messages.filter((m) => m.level === "warning");
     expect(asks.map((m) => [m.message, m.items])).toEqual([
-      ['Trust the device "buildbox"?', ["Trust"]],
-      ['Trust, relayed text too the device "buildbox"?', ["Trust, relayed text too"]],
-      ['Untrust the device "buildbox"?', ["Untrust"]],
+      ['Trust the device "buildbox"?', ["Not Now", "Trust"]],
+      ['Trust, relayed text too the device "buildbox"?', ["Not Now", "Trust, relayed text too"]],
+      ['Untrust the device "buildbox"?', ["Not Now", "Untrust"]],
     ]);
     expect(asks[0]!.options).toMatchObject({ modal: true, detail: expect.stringContaining("from hold (held for you) to deliver (trusted)") });
     expect(asks[1]!.options).toMatchObject({ detail: expect.stringContaining("to deliver-relayed (trusted, relayed text too)") });
@@ -496,8 +512,9 @@ describe("a decision the signer confirms", () => {
 
 describe("resume", () => {
   it("lifts a pause on a session node only", async () => {
-    const answers = [{ released: 2 }, {}];
+    const answers = [{ released: 2 }, {}, { released: 0, later: 3 }];
     const { d, calls } = deps(mesh(), async () => answers.shift());
+    await actions.resume(d, d.nodes.session("coder@buildbox"));
     await actions.resume(d, d.nodes.session("coder@buildbox"));
     await actions.resume(d, d.nodes.session("coder@buildbox"));
     await actions.resume(d, { kind: "session", address: "coder@buildbox" });
@@ -505,10 +522,12 @@ describe("resume", () => {
     expect(calls.map((c) => [c.op, c.args])).toEqual([
       ["resume", { peer: "coder@buildbox" }],
       ["resume", { peer: "coder@buildbox" }],
+      ["resume", { peer: "coder@buildbox" }],
     ]);
     expect(fake.state.messages.map((m) => m.message)).toEqual([
       "worldinmotion: resumed coder@buildbox; 2 held messages released.",
       "worldinmotion: resumed coder@buildbox; 0 held messages released.",
+      "worldinmotion: resumed coder@buildbox; 0 held messages released; 3 more queued for review. Tasks may still require approval.",
     ]);
   });
 

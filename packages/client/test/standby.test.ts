@@ -385,7 +385,7 @@ describe("a session that checks in, seen from another device", () => {
     cleanup.push(() => s.stop());
     relay.toClient = (text) => {
       const f = JSON.parse(text) as { t: string; peers?: object[]; peer?: object };
-      const claim = { checkIn: { state: "made up", every: 1, last: 1 }, card: { cwd: 5, title: "made up" }, client: { name: "made up", version: "1" } };
+      const claim = { checkIn: { state: "made up", every: 1, last: 1 }, card: { cwd: 5, title: "made up" }, client: { name: "made up", version: "1" }, work: { state: "needs_you", needs_person: true } };
       if (f.t === "peers") f.peers = f.peers!.map((p) => ({ ...p, ...claim }));
       if (f.t === "peer") f.peer = { ...f.peer, ...claim };
       return JSON.stringify(f);
@@ -394,6 +394,8 @@ describe("a session that checks in, seen from another device", () => {
     expect(listed).toMatchObject({ status: "idle" });
     for (const row of [listed, (await v.listPeers({ forPane: true })).find((p) => p.address === "plain@two"), rowOf(v, "plain@two")]) {
       for (const field of ["checkIn", "card", "client"]) expect(row).not.toHaveProperty(field);
+      // What this client says of a session that shares nothing, never the relay's word.
+      expect(row!.work).toMatchObject({ state: "idle", why: "not_shared", needs_person: false });
     }
   });
 
@@ -999,7 +1001,7 @@ describe("a command that needs the session while a check holds it", () => {
 });
 
 describe("a command under the panel's name", () => {
-  it("takes the session itself once a check ends, not a throwaway one, and only a throwaway one checks in for nobody", async () => {
+  it("takes the session itself once a check ends, not a throwaway one, and a check never takes a throwaway one", async () => {
     const { relay, mesh, two, v } = await world();
     await check(two, mesh, relay, { every: EVERY });
     const meshFiles = new MeshFiles(two.home.meshDir(mesh), FS);
@@ -1019,7 +1021,7 @@ describe("a command under the panel's name", () => {
     expect(from).toEqual([PANEL]);
     expect(await listSessions(meshFiles)).toEqual(expect.arrayContaining([sid]));
 
-    // The waker's own check while a command keeps the name: a throwaway session, which has no check-in file.
+    // The waker's own check while a command keeps the name: it says so, and makes no second session.
     await writePoll(files, { every: EVERY }, Date.now(), FS);
     expect(await claimLock(files.liveLock, waker)).toBe(true);
     const codexHome = await scratch("cxh");
@@ -1039,13 +1041,12 @@ describe("a command under the panel's name", () => {
     const before = new Set(await listSessions(meshFiles));
     const w = term(two.root, relay, { codexSocket: f.path }, { CODEX_HOME: codexHome });
     const running = run(w, "codex", "panel-wake");
-    await until(() => said(w).includes("no wake: nothing waiting"), 9000, "the check");
+    await until(() => said(w).includes("cannot read the session codex-panel: codex-panel is busy with another wim command"), 9000, "the check");
     spy.mockRestore();
     w.stop.abort();
     expect(await running).toBe(0);
-    const thrown = (await listSessions(meshFiles)).filter((x) => !before.has(x));
-    expect(thrown).toHaveLength(1);
-    expect(await pollFile(new SessionFiles(meshFiles, thrown[0]!, FS))).toBeUndefined();
+    expect(new Set(await listSessions(meshFiles))).toEqual(before);
+    expect(await pollFile(files)).toMatchObject({ pid: FS.pid });
     await releaseLock(files.liveLock, waker);
   });
 });

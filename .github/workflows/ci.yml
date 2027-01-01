@@ -76,7 +76,8 @@ jobs:
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Windows needed up to 19 minutes for the tests of 2.3, and 3.0 has more.
+    timeout-minutes: 35
     # A push to main re-runs what the merge queue just passed, so no macOS failure there, whatever its
     # cause, fails the run: its leg still shows red. Pull requests, the merge queue and a release's
     # tag still need macOS.

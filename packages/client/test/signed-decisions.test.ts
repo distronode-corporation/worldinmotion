@@ -340,7 +340,7 @@ describe("the signer's own desk (wim signer)", () => {
     const out: string[] = [];
     const runs: Array<[string, readonly string[]]> = [];
     const options: unknown[] = [];
-    const run: Run = async (cmd, args, _input, o) => (runs.push([cmd, args]), options.push(o), { code: 0, stdout: "", stderr: "" });
+    const run: Run = async (cmd, args, _input, o) => (runs.push([cmd, args]), options.push(o), args.includes("--entry") ? { code: 0, stdout: "", stderr: "" } : { code: 1, stdout: args.includes("--extra-button=Sign") ? "Sign\n" : "Approve once\n", stderr: "" });
     const { Home } = await import("../src/home.ts");
     const ctx = {
       home: new Home(root, { platform: process.platform, pid: process.pid, uid: process.getuid?.() }),
@@ -603,8 +603,8 @@ describe("the signer's own desk (wim signer)", () => {
     const text = 'rm "$x" <b>&amp;</b>\n\ttwo  spaces';
     const r = (code: number | null, stdout = "", stderr = "") => ({ code, stdout, stderr });
     const mac = choosePrompts("darwin", text, 90)[0]!;
-    expect([mac.cmd, mac.args.at(-1)]).toEqual(["/usr/bin/osascript", text]);
-    const script = mac.args.slice(0, -1).join("\n");
+    expect([mac.cmd, mac.env]).toEqual(["/usr/bin/osascript", { WIM_DIALOG_TEXT: text }]);
+    const script = mac.args.join("\n");
     expect(script).not.toContain("$x");
     expect(script).toContain('buttons {"Reject", "Not now", "Approve once"} default button "Not now" with icon caution giving up after 90');
     expect(script.indexOf("activate")).toBeLessThan(script.indexOf("display dialog"));
@@ -617,8 +617,10 @@ describe("the signer's own desk (wim signer)", () => {
     expect(win).toContain("'it''s\n\nYes: approve once. No: reject. Cancel: not now.'");
     expect(win).toContain("'YesNoCancel', 'Warning', 'Button3'");
     const [zenity, kdialog] = choosePrompts("linux", text, 90) as [ReturnType<typeof choosePrompts>[number], ReturnType<typeof choosePrompts>[number]];
-    expect(zenity.args).toEqual(expect.arrayContaining(["--no-markup", "--default-cancel", "--timeout=90", `--text=${text}`]));
-    expect([r(0), r(1, "Reject\n"), r(1), r(5), r(1, "", "Gtk-WARNING: cannot open display: "), r(127)].map(zenity.read)).toEqual(["allow", "deny", "later", "later", undefined, undefined]);
+    expect(zenity.args).toEqual(expect.arrayContaining(["--text-info", "--timeout=90", "--ok-label=Not now", "--cancel-label=Close", "--extra-button=Reject", "--extra-button=Approve once"]));
+    expect(zenity.input).toBe(text);
+    // Return ends it with 0 and Escape with 1, and neither prints a button's name.
+    expect([r(0), r(1, "Approve once\n"), r(1, "Reject\n"), r(1), r(5), r(0, "Approve once\n"), r(1, "", "Gtk-WARNING: cannot open display: "), r(127)].map(zenity.read)).toEqual(["later", "allow", "deny", "later", "later", "later", undefined, undefined]);
     expect(kdialogRich(text)).toBe('<qt>rm&nbsp;"$x"&nbsp;&lt;b&gt;&amp;amp;&lt;/b&gt;<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;two&nbsp;&nbsp;spaces</qt>');
     // kdialog turns \\n and \\\\ in a text into a new line and one backslash: none is left for it.
     expect(kdialogRich("echo a\\nb \\\\ C:\\new")).toBe("<qt>echo&nbsp;a&#92;nb&nbsp;&#92;&#92;&nbsp;C:&#92;new</qt>");
@@ -636,9 +638,14 @@ describe("the signer's own desk (wim signer)", () => {
     };
     const none = { code: 1, stdout: "", stderr: "cannot open display" };
     const missing = Object.assign(new Error("spawn"), { code: "ENOENT" });
-    expect(await chooseGui("linux", answers(none, { code: 0, stdout: "Approve once\n", stderr: "" }), ["x"], 1_001, OK)).toBe("allow");
-    expect(seen).toEqual([["/usr/bin/zenity", { timeoutMs: 1_001 }], ["/usr/bin/kdialog", { timeoutMs: 1_001 }]]);
-    expect(await chooseGui("linux", answers(missing, { code: 0, stdout: "Reject\n", stderr: "" }), ["x"], 1_000, OK)).toBe("deny");
+    // kdialog shows the call in one window and asks in the next, both within the time there is.
+    const read = { code: 0, stdout: "", stderr: "" };
+    expect(await chooseGui("linux", answers(none, read, { code: 0, stdout: "Approve once\n", stderr: "" }), ["x"], 1_001, OK)).toBe("allow");
+    expect(seen).toEqual([["/usr/bin/zenity", { timeoutMs: 1_001 }], ["/usr/bin/kdialog", { timeoutMs: 1_001 }], ["/usr/bin/kdialog", { timeoutMs: expect.any(Number) }]]);
+    expect((seen[2]![1] as { timeoutMs: number }).timeoutMs).toBeLessThanOrEqual(1_001);
+    expect(await chooseGui("linux", answers(missing, read, { code: 0, stdout: "Reject\n", stderr: "" }), ["x"], 1_000, OK)).toBe("deny");
+    // The first one closed: nothing is asked, and nothing is signed.
+    expect(await chooseGui("linux", answers(none, { code: 1, stdout: "", stderr: "" }), ["x"], 1_000, OK)).toBe("later");
     // Stopped by its time or its asker: whatever it printed, no answer.
     const stop = new AbortController().signal;
     expect(await chooseGui("linux", answers({ code: 0, stdout: "", stderr: "", stopped: true }), ["x"], 1_000, OK, stop)).toBe("later");
@@ -655,16 +662,16 @@ describe("the signer's own desk (wim signer)", () => {
     const text = 'a <b>&amp;</b>\nquote " end'
     const mac = confirmPrompts("darwin", text)[0]!;
     expect(mac.cmd).toBe("/usr/bin/osascript");
-    expect(mac.args.at(-1)).toBe(text);
-    expect(mac.args.slice(0, -1).join(" ")).not.toContain("quote");
+    expect(mac.env).toEqual({ WIM_DIALOG_TEXT: text });
+    expect(mac.args.join(" ")).not.toContain("quote");
     const win = confirmPrompts("win32", "it's")[0]!;
     expect(Buffer.from(win.args.at(-1)!, "base64").toString("utf16le")).toContain("'it''s'");
     const linux = confirmPrompts("linux", text);
     expect(linux.map((p) => p.cmd)).toEqual(["/usr/bin/zenity", "/usr/bin/kdialog"]);
-    expect(linux[0]!.args).toContain("--no-markup");
-    expect(linux[0]!.args).toContain(`--text=${text}`);
+    expect(linux[0]!.args).toContain("--text-info");
+    expect(linux[0]!.input).toBe(text);
     // Exactly as it is, a backslash too, and a long line may still break at a space.
-    expect(confirmPrompts("linux", 'C:\\new  <b> &amp; x')[1]!.args.at(-1)).toBe("<qt>C:&#92;new&nbsp; &lt;b&gt; &amp;amp; x</qt>");
+    expect(confirmPrompts("linux", 'C:\\new  <b> &amp; x')[1]!.input).toBe("<qt>C:&#92;new&nbsp; &lt;b&gt; &amp;amp; x</qt>");
 
     const answers = (...rs: Array<{ code: number | null; stdout?: string; stderr?: string } | "missing">): Run => {
       const queue = [...rs];
@@ -674,9 +681,13 @@ describe("the signer's own desk (wim signer)", () => {
         return { code: r.code, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
       };
     };
-    expect(await confirmGui("linux", answers({ code: 0 }), ["x"], OK)).toBe(true);
-    for (const code of [1, 2, 5]) expect(await confirmGui("linux", answers({ code }), ["x"], OK)).toBe(false);
-    expect(await confirmGui("linux", answers("missing", { code: 0 }), ["x"], OK)).toBe(true);
+    expect(await confirmGui("linux", answers({ code: 1, stdout: "Sign\n" }), ["x"], OK)).toBe(true);
+    // zenity ends with 0 when Return presses its first button: no yes.
+    for (const code of [0, 1, 5]) expect(await confirmGui("linux", answers({ code }), ["x"], OK)).toBe(false);
+    // kdialog: the text's window first, then the question.
+    expect(await confirmGui("linux", answers("missing", { code: 0 }, { code: 0 }), ["x"], OK)).toBe(true);
+    for (const code of [1, 2]) expect(await confirmGui("linux", answers("missing", { code: 0 }, { code }), ["x"], OK)).toBe(false);
+    expect(await confirmGui("linux", answers("missing", { code: 1 }), ["x"], OK)).toBe(false);
     // A script that failed is no No.
     expect(await confirmGui("win32", answers({ code: 2 }), ["x"], OK)).toBe(false);
     await expect(confirmGui("win32", answers({ code: 1 }), ["x"], OK)).rejects.toThrow("powershell.exe: exit 1");
@@ -688,7 +699,7 @@ describe("the signer's own desk (wim signer)", () => {
       for (const stdout of ["", "Cancel\n", "Sign it\n"]) await expect(confirmGui(platform, answers({ code: 0, stdout }), ["x"], OK)).rejects.toThrow("exit 0, with no answer that can be read)");
     }
     // zenity refusing its arguments (a locale that is not UTF-8), then kdialog: asked there.
-    expect(await confirmGui("linux", answers({ code: 255, stderr: "This option is not available." }, { code: 0 }), ["x"], OK)).toBe(true);
+    expect(await confirmGui("linux", answers({ code: 255, stderr: "This option is not available." }, { code: 0 }, { code: 0 }), ["x"], OK)).toBe(true);
     await expect(confirmGui("linux", answers({ code: 1, stderr: "Gtk: cannot open display :9" }, { code: null }), ["x"], OK)).rejects.toThrow(/could not show its dialog \(\/usr\/bin\/kdialog: exit null\)/);
     await expect(confirmGui("linux", answers({ code: 1, stderr: "Gtk: cannot open display :9" }, { code: 1, stderr: "kdialog: cannot open display" }), ["x"], OK)).rejects.toThrow(/could not show its dialog \(\/usr\/bin\/kdialog: it reached no display\)/);
     await expect(confirmGui("linux", answers("missing", "missing"), ["x"], OK)).rejects.toThrow(/has no dialog to ask you in/);
@@ -1226,6 +1237,22 @@ describe("a decision file that cannot be taken yet", () => {
     }
     expect(await box.takeDecisions()).toEqual([{}]);
     expect(await fs.readdir(dir)).toEqual(["other.txt"]);
+  });
+
+  it("stays for the next pass when it cannot be read, though it could be removed", async () => {
+    const dir = await scratch("held");
+    const box = new HeldBox(dir, FS);
+    for (const text of ["{}", "{"]) await fs.writeFile(join(dir, `${ulid()}.decision`), text);
+    const read = fsOps.readFile;
+    fsOps.readFile = async () => Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" }));
+    try {
+      expect(await box.takeDecisions()).toEqual([]);
+    } finally {
+      fsOps.readFile = read;
+    }
+    // A damaged one is taken, for the session to refuse.
+    expect((await box.takeDecisions()).map(String).sort()).toEqual(["[object Object]", "undefined"]);
+    expect(await fs.readdir(dir)).toEqual([]);
   });
 });
 

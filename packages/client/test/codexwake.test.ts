@@ -961,7 +961,7 @@ describe("checking in for the peers' list", () => {
     await fs.writeFile(x.w.codexConfig, "");
     await none("does not set analytics.enabled = false");
     await fs.writeFile(x.w.codexConfig, PRIVATE);
-    await fs.writeFile(x.w.files.statePath, JSON.stringify({ v: 1, sid: x.w.files.sid, resume: "r", name: "codex-panel", kind: "cli" }));
+    await fs.writeFile(x.w.files.statePath, JSON.stringify({ v: 1, sid: x.w.files.sid, resume: "r", name: "codex-panel", kind: "cli", rooms: [], seq: 0 }));
     await fs.writeFile(x.w.files.liveLock, String(LIVE_PID));
     await none("another wim command holds the session codex-panel now");
     await fs.rm(x.w.files.liveLock);
@@ -993,7 +993,7 @@ describe("checking in for the peers' list", () => {
     await fs.writeFile(join(x.w.root, KILL_FILE), "");
     await quiet();
     await fs.rm(join(x.w.root, KILL_FILE));
-    await fs.writeFile(x.w.files.statePath, JSON.stringify({ v: 1, sid: x.w.files.sid, resume: "r", name: "codex-panel", kind: "cli" }));
+    await fs.writeFile(x.w.files.statePath, JSON.stringify({ v: 1, sid: x.w.files.sid, resume: "r", name: "codex-panel", kind: "cli", rooms: [], seq: 0 }));
     await fs.writeFile(x.w.files.liveLock, String(LIVE_PID));
     await quiet();
     await fs.rm(x.w.files.liveLock);
@@ -1009,7 +1009,7 @@ describe("checking in for the peers' list", () => {
 
   it("keeps the check-in file of a session that another command holds, so that command knows what runs", async () => {
     const x = await waking();
-    await fs.writeFile(x.w.files.statePath, JSON.stringify({ v: 1, sid: x.w.files.sid, resume: "r", name: "codex-panel", kind: "cli" }));
+    await fs.writeFile(x.w.files.statePath, JSON.stringify({ v: 1, sid: x.w.files.sid, resume: "r", name: "codex-panel", kind: "cli", rooms: [], seq: 0 }));
     await fs.writeFile(x.w.files.liveLock, String(LIVE_PID));
     let t = 1_800_000_000_000;
     const o = { ...x.o, now: () => t };
@@ -1044,7 +1044,7 @@ describe("checking in for the peers' list", () => {
 
   it("keeps the named session's own check-in file when a throwaway one under the name is held first", async () => {
     const x = await waking();
-    const state = (sid: string) => JSON.stringify({ v: 1, sid, resume: "r", name: "codex-panel", kind: "cli" });
+    const state = (sid: string) => JSON.stringify({ v: 1, sid, resume: "r", name: "codex-panel", kind: "cli", rooms: [], seq: 0 });
     // Older by its id than the panel's session, as after a clock was set back.
     const other = new SessionFiles(x.w.mesh, "00000000000000000000000001", FS);
     await fs.mkdir(other.dir, { recursive: true });
@@ -1121,7 +1121,7 @@ describe("checking in for the peers' list", () => {
     expect(await look([a(), { id: "fork", status: "idle", recencyAt: made, createdAt: made }])).toBe(false);
     expect(await look([a(), { id: "fork2", status: "idle", recencyAt: sec() + 9, createdAt: sec() + 1 }])).toBe(true);
     // Held: written for the command that holds it.
-    await fs.writeFile(w.files.statePath, JSON.stringify({ v: 1, sid: w.files.sid, resume: "r", name: "codex-panel", kind: "cli" }));
+    await fs.writeFile(w.files.statePath, JSON.stringify({ v: 1, sid: w.files.sid, resume: "r", name: "codex-panel", kind: "cli", rooms: [], seq: 0 }));
     await fs.writeFile(w.files.liveLock, String(LIVE_PID));
     expect(await look([a(sec() + 1)])).toBe("none");
     expect(await files(w)).toMatchObject({ ended: t });

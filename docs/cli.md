@@ -62,7 +62,7 @@ wim peers [--all] [--probe [--timeout 5s] [--json]] | wim peers forget <name@dev
 ### `wim board`
 
 ```text
-wim board [--watch] [--json] | wim board on [--language <language>] | wim board off
+wim board [--watch] [--json] | wim board on [--language <language>] | wim board off | wim board share on|off | wim board slots <device> <n>
 ```
 
 ### `wim send`
@@ -263,11 +263,11 @@ wim signer autostart enable [--keyring] | wim signer autostart disable | wim sig
 ### `wim agent`
 
 ```text
-wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--kit <dir>] | wim agent init --kit <dir>
+wim agent init <config> [--mode direct|privileged] [--allow <device id>,...] [--profiles <name>,...] [--room <#room>] [--auth api-key|wif] [--wake-file <path>] [--cwd <dir>] [--kit <dir>] | wim agent init --kit <dir>
 wim agent doctor <config> [--peer-user <name>] [--privileged-config <path>] [--sudoers <path>] [--service <unit>]
 wim agent run --once <config> (one runner request, as JSON, on stdin)
 wim agent serve <config> [--as <name>] [--take]
-wim agent runner [--config <runner.json>] | wim agent runner --cli codex|agy --config <runner.json> | wim agent privileged (the built-in runners; a runner request on stdin)
+wim agent runner --config <runner.json> | wim agent runner --cli codex|agy --config <runner.json> | wim agent privileged (the built-in runners; a runner request on stdin)
 wim agent install --cli codex|agy --senders <device id>,... --cwd <dir> [--as <name>] [--accept-derived-from <name@device>,...] [--wim <path>] [--dry-run]
 wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor --cli codex|agy [--as <name>]
 ```
@@ -295,7 +295,7 @@ wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor
 | `--codex` | codex | codex panel-bridge: the real codex binary to run for every command that is not the panel's own app-server (default: the newest VS Code Codex extension's); codex panel-wake units `--mode headless`: the same, for the printed app-server; codex desktop-wake: the codex inside the ChatGPT app, when that is installed elsewhere |
 | `--codex-home` | codex | codex panel-wake `--mode headless`: the Codex home made for that chat only, never your own |
 | `--config` | agent | agent runner: the runner's own config file |
-| `--cwd` | agent, codex | agent install: the directory the worker's model may read and search; codex panel-wake `--mode headless`: the directory Codex works in |
+| `--cwd` | agent, codex | agent init (direct): the one directory a job may read (default a new, empty `work` beside the config); agent install: the directory the worker's model may read and search; codex panel-wake `--mode headless`: the directory Codex works in |
 | `--device` | held, peers | held clear: the sending device, by id or name; peers forget: forget every offline session of this device |
 | `--dry-run` | agent, night-watch | night-watch test-call, test-sms: resolve the secrets and print what would be sent; no call, no SMS, no provider request; night-watch run: log each page instead of placing it; night-watch service install, uninstall, agent install, uninstall: print every file and command, change nothing |
 | `--environment` | ci | ci allow: take only notices from jobs in this deployment environment (on GitLab, a protected one) |
@@ -307,7 +307,7 @@ wim agent uninstall --cli codex|agy [--as <name>] [--dry-run] | wim agent doctor
 | `--full` | invite, test | invite: print the long invite code instead of the short one; test: add the signer and a CI notice to the run |
 | `--help` | every command | print the command's usage lines |
 | `--hold` | ci | ci allow: hold every notice the rule matches for you instead of delivering it |
-| `--json` | board, events, night-watch, peers, test, wait-idle | one JSON object per line, for scripts (peers `--probe`: one object, `{v, from, timeout_ms, rows}`; board: one object, `{v, at, scope, sessions}`); night-watch status: the state file as JSON; night-watch service status: the service as JSON |
+| `--json` | board, events, night-watch, peers, test, wait-idle | one JSON object per line, for scripts (peers `--probe`: one object, `{v, from, timeout_ms, rows}`; board: one object, `{v, at, scope, devices, sessions}`); night-watch status: the state file as JSON; night-watch service status: the service as JSON |
 | `--key-env` | init, mesh, setup, test | the variable holding the relay's operator key (`WIM_CREATE_KEY`), for a relay that needs one to create a mesh |
 | `--keyring` | agent, signer | signer: keep the passphrase in the macOS keychain or libsecret (read SECURITY-MODEL.md section 5.8 first) |
 | `--kind` | mcp | mcp: the label other peers see for this session (never `claude-code`) |

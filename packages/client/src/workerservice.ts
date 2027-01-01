@@ -8,7 +8,7 @@
 
 import { constants, promises as fs } from "node:fs";
 import { resolve } from "node:path";
-import { loadConfig } from "@worldinmotion/agent";
+import { loadConfig, workdirProblem } from "@worldinmotion/agent";
 import { CLI_NAMES, loadCliConfig, type CliName } from "@worldinmotion/agent/cli-runner";
 import { argvProblem, perform, preview, StepFailed, SYSTEMCTL } from "@worldinmotion/nightwatch";
 import { installPlan, inspectWorker, runnerConfigFor, serviceArgv, serviceEnv, signInLines, uninstallPlan, WORKER_NAMES, workerChecks, workerConfigFor, workerLayout, type InstallSpec, type WorkerFound, type WorkerPlatform } from "./agentinstall.ts";
@@ -100,6 +100,8 @@ export async function installWorker(c: WorkerCli): Promise<number> {
   if (cwdFlag === undefined) throw new SetupError("--cwd <dir> is required: the directory the model may read and search");
   const cwd = resolve(c.cwd, cwdFlag);
   if (!(await fs.stat(cwd).then((st) => st.isDirectory(), () => false))) throw new SetupError(`--cwd ${cwd} is not a directory`);
+  const unsafe = await workdirProblem(cwd, { home: c.homedir, stateDir: c.home });
+  if (unsafe !== undefined) throw new SetupError(unsafe);
   const cliPath = await which(cli, c.env["PATH"]);
   if (cliPath === undefined) throw new SetupError(`no ${cli} on PATH: install ${cli === "codex" ? "Codex CLI" : "Antigravity CLI"} first`);
   const launch = await c.launch(value(c, "wim"));

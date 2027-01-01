@@ -4,7 +4,7 @@
 
 // The live check's verdicts, on fake jobs: the real CLI is never run here.
 
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { INTERNET_CANARY, LIVE_CHECK_USAGE, liveCheckMain, realLiveDeps, realRunJob, realServe, type JobResult, type LiveCheckDeps } from "../src/live-check.ts";
@@ -241,21 +241,23 @@ describe("the live check's real deps", () => {
 
   it.runIf(process.platform !== "win32")("runs a job through the real runner and returns its answer", async () => {
     const dir = await scratchDir();
+    await mkdir(join(dir, "work"));
     const cli = join(dir, "codex");
     // A stand-in codex: writes its answer where --output-last-message says, after reading the prompt.
     await writeFile(cli, '#!/bin/sh\ncat >/dev/null\nwhile [ $# -gt 0 ]; do if [ "$1" = "--output-last-message" ]; then printf "the answer" > "$2"; fi; shift; done\n', { mode: 0o755 });
     const config = join(dir, "runner.json");
-    await writeFile(config, JSON.stringify({ command: cli, cwd: dir, home: dir, cooldown: { path: join(dir, "cooldown.json") } }));
+    await writeFile(config, JSON.stringify({ command: cli, cwd: join(dir, "work"), home: join(dir, "home"), cooldown: { path: join(dir, "cooldown.json") } }));
     expect(await realRunJob({ PATH: "/usr/bin:/bin" })("codex", config, "say hi")).toEqual({ code: 0, answer: "the answer", said: "" });
     expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({ command: cli });
   });
 
   it.runIf(process.platform !== "win32")("returns the runner's reason, with the CLI's words, when a job fails", async () => {
     const dir = await scratchDir();
+    await mkdir(join(dir, "work"));
     const cli = join(dir, "codex");
     await writeFile(cli, '#!/bin/sh\ncat >/dev/null\necho "error: no such flag" >&2\nexit 2\n', { mode: 0o755 });
     const config = join(dir, "runner.json");
-    await writeFile(config, JSON.stringify({ command: cli, cwd: dir, home: dir, cooldown: { path: join(dir, "cooldown.json") } }));
+    await writeFile(config, JSON.stringify({ command: cli, cwd: join(dir, "work"), home: join(dir, "home"), cooldown: { path: join(dir, "cooldown.json") } }));
     const r = await realRunJob({ PATH: "/usr/bin:/bin" })("codex", config, "say hi");
     expect(r).toMatchObject({ code: 1, answer: "" });
     expect(r.said).toMatch(/codex said: error: no such flag$/);
