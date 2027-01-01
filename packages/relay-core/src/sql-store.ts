@@ -252,7 +252,8 @@ const SID_COLUMNS = [["queue", "sid"], ["idle", "sub"], ["idle", "target"], ["ro
  *   go (queued mail among them: whose it was is not recorded);
  * - a CI notice queued without its message row: it gets one, as the sweep expects;
  * - a cursor given out but not counted: a session's or room's next one is past every one in use, and
- *   mail queued at a cursor its session had acknowledged before gets a new one, so it is delivered.
+ *   a queue with mail at a cursor its session had acknowledged before gets new ones, in the same order,
+ *   so all of it is delivered.
  */
 export function repair(db: SqlDb, now: number): number {
   let changed = 0;
@@ -274,11 +275,15 @@ export function repair(db: SqlDb, now: number): number {
 
     run(`UPDATE sessions SET nextCursor = 1 + MAX(acked, delivered, (SELECT COALESCE(MAX(cur), 0) FROM queue q WHERE q.mesh = sessions.mesh AND q.sid = sessions.sid))
       WHERE nextCursor <= MAX(acked, delivered, (SELECT COALESCE(MAX(cur), 0) FROM queue q WHERE q.mesh = sessions.mesh AND q.sid = sessions.sid))`);
-    const missed = db.all("SELECT q.mesh AS mesh, q.sid AS sid, q.cur AS cur FROM queue q JOIN sessions s ON s.mesh = q.mesh AND s.sid = q.sid WHERE q.cur <= s.acked ORDER BY q.mesh, q.sid, q.cur");
+    // All of such a queue moves, not only what lies below: `cur` is the order the relay took the mail
+    // in (its clock can be set back), and a client drops mail older than what it has from that sender.
+    // Every new cursor is past all that were given out, so none is one the client already holds.
+    const missed = db.all(`SELECT s.mesh AS mesh, s.sid AS sid, s.nextCursor - MIN(q.cur) AS up FROM sessions s JOIN queue q ON q.mesh = s.mesh AND q.sid = s.sid
+      GROUP BY s.mesh, s.sid HAVING MIN(q.cur) <= s.acked`);
     for (const m of missed) {
       const at = [m["mesh"]!, m["sid"]!] as const;
-      run("UPDATE queue SET cur = (SELECT nextCursor FROM sessions WHERE mesh = ? AND sid = ?) WHERE mesh = ? AND sid = ? AND cur = ?", ...at, ...at, m["cur"]!);
-      run("UPDATE sessions SET nextCursor = nextCursor + 1 WHERE mesh = ? AND sid = ?", ...at);
+      run("UPDATE queue SET cur = cur + ? WHERE mesh = ? AND sid = ?", m["up"]!, ...at);
+      run("UPDATE sessions SET nextCursor = (SELECT MAX(cur) + 1 FROM queue WHERE mesh = ? AND sid = ?) WHERE mesh = ? AND sid = ?", ...at, ...at);
     }
     run(`UPDATE rooms SET nextCursor = (SELECT MAX(cur) + 1 FROM room_history h WHERE h.mesh = rooms.mesh AND h.room = rooms.room)
       WHERE EXISTS (SELECT 1 FROM room_history h WHERE h.mesh = rooms.mesh AND h.room = rooms.room AND h.cur >= rooms.nextCursor)`);
