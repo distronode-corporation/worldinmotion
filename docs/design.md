@@ -274,7 +274,7 @@ What each field of session.json is after a loss, and after a stop between the tw
 | `v`, `sid`, `resume` | the copy's, always the same | the same in both |
 | `name`, `asked`, `origin`, `address`, `formerly` | the copy's; the relay gives `name` and `address` again at `ready` | the older ones, as after a stop before both writes; `ready` corrects `name` and `address` |
 | `kind`, `cwd` | the copy's; the opener's own where it gives one | set again at the next open |
-| `rooms` | the copy's | the older list, as after a stop before both writes |
+| `rooms` | the copy's | the older list. A join is written before the relay is asked and a leave after its answer, so the list has every room the relay has this session in |
 | `leases`, `leaseUntil` | the copy's | the older ones, checked with the relay at `ready` |
 | `claims` | the copy's | that claim is not in `wim status` |
 | `ended` | the copy's: a new session | not ended here, as after a stop before both writes |

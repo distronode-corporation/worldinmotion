@@ -232,6 +232,68 @@ describe("a session whose key is known", () => {
     await comes(back, "BEFORE THE RENAME");
   }, 30_000);
 
+  /** The state files as a process leaves them that stops at once: no later write of `s` counts. */
+  const frozen = async (s: MeshSession): Promise<() => Promise<void>> => {
+    const files = [s.files.statePath, s.files.copyPath];
+    const text = await Promise.all(files.map((f) => fs.readFile(f, "utf8")));
+    return async () => {
+      await s.stop();
+      await Promise.all(files.map((f, i) => fs.writeFile(f, text[i]!)));
+    };
+  };
+  const inRoom = (w: Awaited<ReturnType<typeof world>>): string[] => (w.relay.relay(w.mesh) as unknown as { store: { roomsOf(sid: string): string[] } }).store.roomsOf(w.old.sid);
+
+  it.each(["the relay took the join, before the answer", "the relay took the leave, before the answer", "the leave was asked for, before the relay took it"])("gets the mail of a room after a stop when %s", async (when) => {
+    const w = await world("key");
+    const s = await ready(await w.open());
+    const leaves = when.includes("leave");
+    if (leaves) await s.joinRoom("#ops");
+    let left!: Promise<() => Promise<void>>;
+    const at = new Promise<void>((resolve) => {
+      const stop = (): undefined => (left ??= frozen(s), void left.then(() => resolve()), undefined);
+      if (when.endsWith("before the relay took it")) w.relay.toRelay = (frame) => (frame.startsWith('{"t":"room.leave"') ? stop() : frame);
+      else w.relay.toClient = (frame) => (frame.startsWith(leaves ? '{"t":"peer"' : '{"t":"room.joined"') ? stop() : frame);
+    });
+    const asked = (leaves ? s.leaveRoom("#ops") : s.joinRoom("#ops")).catch((e: unknown) => e);
+    await at;
+    await (await left)();
+    expect(await asked).toBeInstanceOf(Error);
+    w.relay.toClient = w.relay.toRelay = undefined;
+    const member = inRoom(w).includes("#ops");
+    expect(member).toBe(when !== "the relay took the leave, before the answer");
+    if (member) await w.peer.send("#ops", "WAITED IN THE ROOM");
+    const back = await ready(await w.open());
+    if (member) await comes(back, "WAITED IN THE ROOM");
+    // What the relay did is what a next join or leave finds.
+    await back.leaveRoom("#ops");
+    expect([back.state.rooms, inRoom(w)]).toEqual([[], []]);
+  }, 30_000);
+
+  it("is in no room that the relay refused, and asks for none that it could not write down", async () => {
+    const w = await world("key");
+    const s = await ready(await w.open());
+    await s.joinRoom("#ops");
+    const store = (w.relay.relay(w.mesh) as unknown as { limits: { roomsPerSession: number } }).limits;
+    const most = store.roomsPerSession;
+    store.roomsPerSession = 1;
+    await Promise.all(["#more", "#more"].map((room) => expect(s.joinRoom(room)).rejects.toThrow("could not join #more")));
+    // One that it is in already is no new one.
+    expect(await s.joinRoom("#ops")).toContain(s.address);
+    expect((await s.files.load())!.rooms).toEqual(["#ops"]);
+    store.roomsPerSession = most;
+    const rename = fsOps.rename;
+    vi.spyOn(fsOps, "rename").mockImplementation(async (from, to) => {
+      if (to === s.files.statePath) throw new Error("disk full");
+      return rename(from, to);
+    });
+    await expect(s.joinRoom("#more")).rejects.toThrow("disk full");
+    vi.restoreAllMocks();
+    expect([s.state.rooms, inRoom(w)]).toEqual([["#ops"], ["#ops"]]);
+    // Asked for at once, each is done after the one before.
+    await Promise.all([s.joinRoom("#more"), s.leaveRoom("#more"), s.joinRoom("#last"), s.leaveRoom("#ops")]);
+    expect([s.state.rooms, inRoom(w)]).toEqual([["#last"], ["#last"]]);
+  }, 30_000);
+
   it("goes by session.json while that is whole, also after a stop between its two files or a run of an older version", async () => {
     const w = await world("key");
     const s = await ready(await w.open());

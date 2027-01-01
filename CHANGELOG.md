@@ -169,6 +169,9 @@ body line with a bracket.
   of that file, `session.copy.json`, and goes on from it with its address, its rooms, its leases and what waits for it, and
   says so once; a damaged file is kept beside the new one. A file that a newer version wrote is left alone, and
   the command says so.
+- **Mail for a room is not lost when a session stops just as it joins.** The session writes the room down before it asks the
+  relay, and leaves it on its list until the relay confirms a leave. Before, the relay could have it in a room that it did not
+  list, and it dropped what came there.
 - **A held message approved in two terminals at once is delivered once.** That is for a session that no program runs. The second
   terminal waits for the first and then says that the message is not held. Before, both delivered it. An
   approval given again after one that stopped half way also no longer delivers twice when a stored message

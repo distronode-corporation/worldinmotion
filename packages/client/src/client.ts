@@ -4942,20 +4942,51 @@ export class MeshSession extends EventEmitter {
 
   // ---- rooms ----
 
-  async joinRoom(room: string): Promise<string[]> {
-    if (!isRoom(room)) throw new ClientError(`not a room: ${JSON.stringify(room)} (use #name)`, "bad_address");
-    const link = await this.ready();
-    const answer = (await link.request({ t: "room.join", room }, (f) => (f.t === "room.joined" && f.room === room) || errorFor("room.join")(f), this.answerMs)) as RelayFrame;
-    if (answer.t === "error") throw relayRefusal(`could not join ${room}`, answer);
-    await this.save({ rooms: [...new Set([...this.state.rooms, room])] });
-    return (answer as RoomJoinedFrame).members;
+  /** The last join or leave asked for. One at a time: the relay's refusal does not say which room it is for. */
+  private rooming: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Joins a room. It is written down before the relay is asked, and taken out again only when that refused
+   * it: mail for a room this session is in and does not list would be acknowledged and dropped, after a stop
+   * in between say. One it lists and is not in costs nothing. So it stays after no answer, too.
+   */
+  joinRoom(room: string): Promise<string[]> {
+    return this.inRooms(room, async () => {
+      const link = await this.ready();
+      const { rooms } = this.state;
+      const listed = rooms.includes(room);
+      if (!listed) {
+        // Not written, it is not asked for.
+        await this.save({ rooms: [...rooms, room] }).catch((error: unknown) => {
+          this.state = { ...this.state, rooms };
+          throw error;
+        });
+      }
+      const answer = (await link.request({ t: "room.join", room }, (f) => (f.t === "room.joined" && f.room === room) || errorFor("room.join")(f), this.answerMs)) as RelayFrame;
+      if (answer.t === "error") {
+        // `room_limit` is said of a room it is not in. Another refusal leaves one listed before as it was.
+        if (!listed || answer.code === "room_limit") await this.save({ rooms: this.state.rooms.filter((r) => r !== room) });
+        throw relayRefusal(`could not join ${room}`, answer);
+      }
+      return (answer as RoomJoinedFrame).members;
+    });
   }
 
-  async leaveRoom(room: string): Promise<void> {
+  /** Leaves a room: no longer listed once the relay says so, in this session's own peer row (see joinRoom). */
+  leaveRoom(room: string): Promise<void> {
+    return this.inRooms(room, async () => {
+      const link = await this.ready();
+      const answer = (await link.request({ t: "room.leave", room }, (f) => (f.t === "peer" && f.peer.sid === this.sid && !f.peer.rooms.includes(room)) || errorFor("room.leave")(f), this.answerMs)) as RelayFrame;
+      if (answer.t === "error") throw relayRefusal(`could not leave ${room}`, answer);
+      await this.save({ rooms: this.state.rooms.filter((r) => r !== room) });
+    });
+  }
+
+  private async inRooms<T>(room: string, change: () => Promise<T>): Promise<T> {
     if (!isRoom(room)) throw new ClientError(`not a room: ${JSON.stringify(room)} (use #name)`, "bad_address");
-    const link = await this.ready();
-    link.send({ t: "room.leave", room });
-    await this.save({ rooms: this.state.rooms.filter((r) => r !== room) });
+    const run = this.rooming.then(change);
+    this.rooming = run.catch(ignore);
+    return run;
   }
 
   /**
