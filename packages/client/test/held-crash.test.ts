@@ -261,6 +261,26 @@ describe("a stop between the spool and held/", () => {
     expect(await msgs(b)).toEqual([]);
   }, 30_000);
 
+  it.each(["once", "until it stopped"] as const)("when the mark fails %s and the agent reads the item, then a normal stop with no pass between: the next process does not deliver it again", async (how) => {
+    const { relay, mesh, devices, b, id, holder } = await heldTwo();
+    b.tick = () => Promise.resolve();
+    const full = vi.spyOn(HeldBox.prototype, "markDelivered");
+    const error = Object.assign(new Error("full"), { code: "ENOSPC" });
+    if (how === "once") full.mockRejectedValueOnce(error);
+    else full.mockRejectedValue(error);
+    await expect(b.decide(id, "approve")).rejects.toThrow("full");
+    expect((await b.inbox(false)).map((i) => i.id)).toContain(id);
+    // What says that it was delivered is on disk: the mark, or the item still in the spool.
+    const spooled = (await b.spool.onDisk()).map((i) => i.id).includes(id);
+    expect([spooled, await b.held.wasDelivered(id)]).toEqual(how === "once" ? [false, true] : [true, false]);
+    await b.stop();
+    full.mockRestore();
+    const next = await session(devices[1]!, mesh, relay, holder);
+    expect(await next.held.count()).toBe(0);
+    expect(await next.resumePeer("a@one")).toBe(0);
+    expect(await msgs(next)).toEqual([]);
+  }, 30_000);
+
   it("when the spool file is there and only its temporary file cannot be removed: it was delivered, once", async () => {
     const { b, id } = await heldTwo();
     const rm = fs.rm.bind(fs);

@@ -3355,9 +3355,7 @@ export class MeshSession extends EventEmitter {
       if (reads.length > 0) await this.noteShown(reads);
       // Notices are the client's own, and CI notices (no device) get no receipt. A direct item
       // whose `delivered` went may get a `read` after it, once its agent is shown it.
-      for (const item of await this.spool.sweep(this.readRelayed)) {
-        // Its file was the proof that it was delivered: kept until settleDelivered looked.
-        if (this.unsettled !== undefined) this.spooled.add(item.id);
+      for (const item of await this.spool.sweep(this.readRelayed, (id) => this.proven(id))) {
         if (item.kind === "notice" || item.device === "") continue;
         if (this.receipt(item.id, "delivered") && item.direct === true) remember(this.readable, item.id);
       }
@@ -3917,8 +3915,23 @@ export class MeshSession extends EventEmitter {
 
   /** The spool file that could not be read when settleDelivered last looked, if any. */
   private unsettled: string | undefined;
-  /** Ids known here to be delivered that may still be in held/, whatever is in the spool by now (settleDelivered). */
+  /** Ids known here to be delivered that may still be in held/ (settleDelivered). Never the only proof: see proven. */
   private readonly spooled = new Set<string>();
+
+  /**
+   * Before the sweep takes the item `id` from the spool. While settleDelivered has something left to do, that
+   * file may be all that says it was delivered: one still in held/ gets its mark first, or stays in the spool.
+   * So the proof is on disk at any time, also when this process stops before it looks again.
+   */
+  private async proven(id: string): Promise<boolean> {
+    if (!this.halfDone) return true;
+    try {
+      if ((await listDir(this.files.heldDir)).includes(`${id}.json`)) await this.held.markDelivered(id);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   /** Whether settleDelivered has something left to do. */
   private get halfDone(): boolean {

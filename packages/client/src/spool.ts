@@ -320,8 +320,9 @@ export class Spool {
    * one, so it stays readable through `inbox` until an agent reads it or the person dismisses it,
    * even when the cursor passed it for a later item that was pushed. A notice for the person (held
    * counts, a held receipt, a restart) is theirs, shown by the plugin, and goes like any item.
+   * `mayGo`: asked before an item leaves; one it says no to stays for the next pass.
    */
-  async sweep(alreadyRead: ReadonlySet<string> = new Set()): Promise<SpoolItem[]> {
+  async sweep(alreadyRead: ReadonlySet<string> = new Set(), mayGo: (id: string) => Promise<boolean> = () => Promise.resolve(true)): Promise<SpoolItem[]> {
     const upto = await this.cursor();
     const gone: SpoolItem[] = [];
     for (const name of await this.names()) {
@@ -329,6 +330,7 @@ export class Spool {
       const item = await this.read(join(this.dir, name));
       // One that cannot be read yet is neither boxed nor removed: the next pass deals with it.
       if (item === BUSY) continue;
+      if (item !== undefined && !(await mayGo(item.id))) continue;
       if (item !== undefined && keptInBox(item) && !alreadyRead.has(item.id) && !this.boxed.has(name)) {
         await writeJson(join(this.relayedDir, name), item, this.env);
         this.boxed.add(name);
