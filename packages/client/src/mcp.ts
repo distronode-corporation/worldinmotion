@@ -537,9 +537,10 @@ export class WimMcp {
    */
   private pushChannel(s: MeshSession, item: SpoolItem): Promise<void> {
     // One push of an id at a time: a redelivered frame and the startup pass over the unread spool
-    // can push the same item at once, and both would pass the check below. The second shares the first.
+    // can push the same item at once, and both would pass the check below. The second shares the first,
+    // and then marks its own copy (MeshSession.pushedBefore).
     const running = this.pushing.get(item.id);
-    if (running !== undefined) return running;
+    if (running !== undefined) return running.then(() => s.pushedBefore(item)).then(() => undefined);
     const run = this.pushOnce(s, item).finally(() => this.pushing.delete(item.id));
     this.pushing.set(item.id, run);
     return run;
@@ -549,13 +550,13 @@ export class WimMcp {
     // Pushed once only, across restarts (MeshSession.pushedBefore): resolving lets the copy be taken.
     // The record is written after the notification, not before: a crash between the two can push
     // a message twice, where recording first could lose it (taken, never pushed).
-    if (await s.pushedBefore(item.id)) return;
+    if (await s.pushedBefore(item)) return;
     await writeAtomic(s.files.presencePath, "busy-mesh", s.files.env);
     await this.server.notification({
       method: "notifications/claude/channel",
       params: { content: item.rendered, meta: { from: item.from, device: item.device, id: item.id, kind: item.kind } },
     } as never);
-    await s.markPushed(item.id);
+    await s.markPushed(item);
   }
 
   /**

@@ -57,6 +57,9 @@ body line with a bracket.
   second session, such as `codex-headless-2`, and said that nothing was new. Now it waits for the check
   to end. Of two `wim inbox` started at once for one session, the second says that the session is busy.
   Nor does `wim watch` start on a second session when another command takes the name first.
+- **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
+  long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
+  forgot that it had pushed the message, and pushed it again once the file was free.
 - **A night watch alert that no session takes is phoned on time when the computer's clock is set back.** The
   wait for the session went by that clock, so setting it back by an hour could delay the call by as much.
 - **A device that joins again after a refused join gets its answer.** `wim join` with a second invite

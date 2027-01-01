@@ -7,7 +7,7 @@
 // taken and sends the `delivered` receipts.
 
 import { join } from "node:path";
-import { listDir, readJson, readText, tryRemove, whileBusy, writeAtomic, writeJson, writeNew, type FsEnv } from "./fsx.ts";
+import { listDir, readJson, readText, tryRemove, whileBusy, writeAtomic, writeEmpty, writeJson, writeNew, type FsEnv } from "./fsx.ts";
 import { momentarilyBusy } from "./platform.ts";
 
 /** `watch` is local only, never a wire kind: a night watch alert this session's own client checked (SPEC section 6a). */
@@ -117,12 +117,15 @@ export class Spool {
 
   readonly dir: string;
   readonly relayedDir: string;
+  /** One empty file for each item here whose channel push went out, named as the item's. */
+  private readonly pushedDir: string;
   private readonly env: FsEnv;
 
   constructor(dir: string, env: FsEnv, last: number) {
     this.dir = dir;
     // Beside the spool, not in it: the plugin lists only the spool directory.
     this.relayedDir = join(dir, "..", "relayed");
+    this.pushedDir = join(dir, "..", "pushed");
     this.env = env;
     this.last = last;
   }
@@ -134,7 +137,12 @@ export class Spool {
   /** Opens a spool, numbering after the highest of `last`, any item on disk and the cursor. */
   static async open(dir: string, env: FsEnv, last: number): Promise<Spool> {
     const spool = new Spool(dir, env, last);
-    const onDisk = (await spool.names()).map((n) => Number(NAME.exec(n)![1]));
+    // The marks are listed first: one is written only while its item is here, so a mark with no item
+    // was left when the item went (a crash between the two, a mark too busy to go).
+    const marks = await listDir(spool.pushedDir);
+    const names = await spool.names();
+    for (const name of marks) if (!names.includes(name)) await tryRemove(join(spool.pushedDir, name), env);
+    const onDisk = names.map((n) => Number(NAME.exec(n)![1]));
     spool.last = Math.max(last, await spool.cursor(), ...onDisk);
     return spool;
   }
@@ -254,6 +262,18 @@ export class Spool {
   }
 
   /**
+   * Records that the item `cursor` was pushed, for as long as it is here: one whose file is busy can
+   * stay unread for longer than any time kept for its id (#479).
+   */
+  markPushed(cursor: number): Promise<void> {
+    return writeEmpty(join(this.pushedDir, itemName(cursor)), this.env);
+  }
+
+  async wasPushed(cursor: number): Promise<boolean> {
+    return (await listDir(this.pushedDir)).includes(itemName(cursor));
+  }
+
+  /**
    * Deletes taken items and returns them, so the caller can send their receipts. A relayed item,
    * or a quiet notice for the agent, is kept in the relayed box instead: nothing starts a turn for
    * one, so it stays readable through `inbox` until an agent reads it or the person dismisses it,
@@ -274,6 +294,8 @@ export class Spool {
       }
       // One that cannot be deleted yet stays for the next pass, which sends its receipt then.
       if (!(await tryRemove(join(this.dir, name), this.env))) continue;
+      // Its push mark goes after it, never before. One that cannot go now goes at the next open.
+      await tryRemove(join(this.pushedDir, name), this.env).catch(() => false);
       if (item !== undefined) gone.push(item);
     }
     return gone;

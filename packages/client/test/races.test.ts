@@ -163,6 +163,28 @@ describe("busy files on Windows", () => {
     expect(await spool.cursor()).toBe(3);
   });
 
+  it("keeps a push mark as long as its item, and a mark that cannot go never costs the item its receipt", async () => {
+    const dir = join(await scratch("marks"), "spool");
+    const spool = await Spool.open(dir, win, 0);
+    for (const n of [1, 2, 3]) {
+      await spool.write(item(n));
+      await spool.markPushed(n);
+    }
+    const marks = async (): Promise<string[]> => (await fs.readdir(join(dir, "..", "pushed"))).sort();
+    await spool.take(1);
+    expect((await spool.sweep()).map((i) => i.id)).toEqual(["01"]);
+    expect(await marks()).toEqual(["000000000002.json", "000000000003.json"]);
+    fsOps.rm = async (path) => (path.includes("pushed") ? Promise.reject(Object.assign(new Error("io"), { code: "EIO" })) : real.rm(path));
+    await spool.take(2);
+    expect((await spool.sweep()).map((i) => i.id)).toEqual(["02"]);
+    expect(await marks()).toEqual(["000000000002.json", "000000000003.json"]);
+    fsOps.rm = real.rm;
+    // The next open removes the mark whose item is gone, and no other.
+    const again = await Spool.open(dir, win, 0);
+    expect(await marks()).toEqual(["000000000003.json"]);
+    expect([await again.wasPushed(2), await again.wasPushed(3)]).toEqual([false, true]);
+  });
+
   it("a sweep skips an item it cannot delete yet, sends its receipt on a later pass, and boxes a relayed one once", async () => {
     const spool = await Spool.open(join(await scratch("sw"), "spool"), win, 0);
     await spool.write(item(1, true));

@@ -119,6 +119,8 @@ $WIM_HOME/
       spool/                   inbound items for the agent (see below)
       spool/cursor             last item name the agent has taken
       relayed/                 relayed items, beside the spool: shown to the person, never a turn
+      pushed/                  one empty file for each spool item pushed as a channel notification, so
+                               one that stays unread is not pushed again; removed with the item
       presence                 "busy", "busy-mesh" or "idle", written by the plugin; or written by
                                `wim hook`: "busy" at a turn start (never over "busy-mesh"),
                                "busy-mesh" before a wake, and "idle <n>" (a new turn mark) at

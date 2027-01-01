@@ -2965,21 +2965,33 @@ export class MeshSession extends EventEmitter {
    * or an earlier one (markPushed). A frame whose delivery failed after its push is not
    * acknowledged, so the relay delivers it again; and an item pushed but not yet taken is still
    * unread after a restart. Either would otherwise be pushed, and start a turn, a second time.
+   * An item known only by its id (such a copy, or one an earlier version pushed) gets a mark of its
+   * own here, which lasts as long as it is in the spool.
    */
-  pushedBefore(id: string): Promise<boolean> {
-    return this.seen.has(id, `push ${this.sid}`, this.now());
+  async pushedBefore(item: Pick<SpoolItem, "id" | "cursor">): Promise<boolean> {
+    if (await this.spool.wasPushed(item.cursor)) return true;
+    if (!(await this.seen.has(item.id, `push ${this.sid}`, this.now()))) return false;
+    await this.recordPush(item.id, () => this.spool.markPushed(item.cursor));
+    return true;
   }
 
   /**
-   * Records, durably in the device's seen.json, that the item `id` was pushed, keyed by the session
-   * id, which owns the spool and stays the same when a restart takes the session back under another
-   * name. Kept as long as a message id is (dedupe retention), and dropped with the other expired
-   * entries after that, so the record stays bounded. Never rejects: the push has happened, and failing the delivery for
+   * Records, durably, that an item was pushed: in the device's seen.json by its id, for a copy the
+   * relay brings again, and beside the spool (Spool.markPushed) for as long as the item is unread.
+   * The first is keyed by the session id, which owns the spool and stays the same when a restart
+   * takes the session back under another name. It is kept as long as a message id is (dedupe
+   * retention), and dropped with the other expired entries after that, so it stays bounded.
+   * Never rejects: the push has happened, and failing the delivery for
    * a record that could not be written would only make the relay bring the frame again, to be
    * pushed again. It is logged instead.
    */
-  async markPushed(id: string): Promise<void> {
-    await this.seen.add(id, `push ${this.sid}`, dedupeExpiry(this.now()), this.now()).catch((error: unknown) =>
+  async markPushed(item: Pick<SpoolItem, "id" | "cursor">): Promise<void> {
+    await this.recordPush(item.id, () => this.seen.add(item.id, `push ${this.sid}`, dedupeExpiry(this.now()), this.now()));
+    await this.recordPush(item.id, () => this.spool.markPushed(item.cursor));
+  }
+
+  private async recordPush(id: string, write: () => Promise<void>): Promise<void> {
+    await write().catch((error: unknown) =>
       this.log(`wim: the push of ${id} was not recorded (${(error as Error).message}); a copy the relay brings again may be pushed again`),
     );
   }
