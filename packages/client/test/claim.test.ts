@@ -60,8 +60,8 @@ async function agent(server: WimMcp, person: Person): Promise<Client> {
 }
 
 /** An MCP server around a session of `d`, with a client to call its tools. */
-async function mcp(d: TestDevice, mesh: string, relay: RelayHarness, extra: Parameters<typeof sessionOpts>[3] = {}, person: Person = agrees) {
-  const server = new WimMcp({ session: sessionOpts(d, mesh, relay, { kind: "claude-code", ...extra }), channel: false, internalTools: true, version: "t" });
+async function mcp(d: TestDevice, mesh: string, relay: RelayHarness, extra: Parameters<typeof sessionOpts>[3] = {}, person: Person = agrees, channel = false) {
+  const server = new WimMcp({ session: sessionOpts(d, mesh, relay, { kind: "claude-code", ...extra }), channel, internalTools: true, version: "t" });
   const client = await agent(server, person);
   let token: string | undefined;
   const call = async (name: string, args: Record<string, unknown> = {}): Promise<Text> => {
@@ -369,6 +369,25 @@ describe("the rename tool", () => {
     // After that, another process can take it, with all it had.
     const next = await live(devices[0]!, mesh, relay, { name: "release", kind: "claude-code", take: true });
     expect(next.sid).toBe(role.sid);
+  });
+
+  it("with take, when what waits for the session taken cannot be read once this server has it, says why and goes on with that session", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const role = await openSession(devices[0]!, mesh, relay, { name: "release", kind: "claude-code" });
+    await role.stop();
+    const { server, call, first } = await mcp(devices[0]!, mesh, relay, { name: "tab" }, agrees, true);
+    const readFile = fsOps.readFile;
+    const fault = vi.spyOn(fsOps, "readFile").mockImplementation((path) => (path === join(role.files.spoolDir, "cursor") && server.current !== first ? Promise.reject(Object.assign(new Error("no luck"), { code: "EIO" })) : readFile(path)));
+    const failed = await call("rename", { name: "release", take: true });
+    fault.mockRestore();
+    expect([failed.isError, textOf(failed)]).toEqual([true, expect.stringContaining("no luck")]);
+    expect(server.current!.sid).toBe(role.sid);
+    expect([await role.files.holds(), await first.files.holds()]).toEqual([true, false]);
+    // It is not stopped: the next call is answered from it.
+    await server.current!.ready(3000);
+    const renamed = await call("rename", { name: "after" });
+    expect([renamed.isError, textOf(renamed)]).toEqual([undefined, "This session is now after@one."]);
   });
 
   it.each([true, false])("with take, the session taken over is derived as the one given up was (%s)", async (informed) => {
