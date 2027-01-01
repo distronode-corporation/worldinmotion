@@ -141,6 +141,30 @@ describe("a stop between the spool and held/", () => {
     expect(await msgs(again)).toEqual(["1", "2"]);
   }, 30_000);
 
+  it.each(["the next pass", "an approve"] as const)("with the item in the spool unreadable as the next process starts: not delivered again, and settled by %s once it can be read", async (by) => {
+    const { relay, mesh, devices, b, id, holder } = await heldTwo();
+    await b.stop();
+    const files = new MeshFiles(devices[1]!.home.meshDir(mesh), FS);
+    const mark = vi.spyOn(HeldBox.prototype, "markDelivered").mockRejectedValueOnce(crash());
+    await expect(decideHeld(files, id, "approve", FS, Date.now)).rejects.toThrow(/stopped here/);
+    mark.mockRestore();
+    const read = fsOps.readFile;
+    let broken = true;
+    vi.spyOn(fsOps, "readFile").mockImplementation(async (path) => {
+      const text = await read(path);
+      if (broken && path.startsWith(b.files.spoolDir) && text.includes(id)) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      return text;
+    });
+    // No pass runs by itself in the second case.
+    const again = await session(devices[1]!, mesh, relay, { ...holder, ...(by === "an approve" ? { tickMs: 60_000 } : {}) });
+    await expect(again.decide(id, "approve")).rejects.toThrow(`${id} stays held`);
+    expect((await again.held.list()).map((h) => h.id)).toEqual([id]);
+    broken = false;
+    if (by === "an approve") await again.decide(id, "approve");
+    await until(async () => (await again.held.list()).length === 0, 5000, "the item out of held/");
+    expect(await msgs(again)).toEqual(["1", "2"]);
+  }, 30_000);
+
   it.each(["markDelivered", "settle"] as const)("at the command line, when an approve that stopped before %s is given again: delivered once", async (step) => {
     const { relay, mesh, devices, b, id, holder } = await heldTwo();
     await b.stop();

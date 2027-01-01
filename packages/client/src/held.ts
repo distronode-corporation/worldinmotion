@@ -120,6 +120,16 @@ export class HeldBox {
     return (await readText(join(this.dir, `${id}.delivered`))) !== undefined;
   }
 
+  /**
+   * The ids that were delivered already, by their marks and by what is in the spool. `unreadable`: a spool
+   * file that cannot be read now. Any id that is not listed may be in it: what is not known to be
+   * undelivered stays held, or the agent gets it twice.
+   */
+  async deliveredIn(spool: { onDiskNow(): Promise<{ items: readonly { id: string }[]; unreadable?: string }> }): Promise<{ ids: ReadonlySet<string>; unreadable?: string }> {
+    const [{ items, ...rest }, marks] = await Promise.all([spool.onDiskNow(), this.deliveredMarks()]);
+    return { ids: new Set([...items.map((i) => i.id), ...marks]), ...rest };
+  }
+
   /** Takes a delivered item out of held/: its entry first, then its mark. */
   async settle(id: string): Promise<void> {
     await this.remove(id);
@@ -164,6 +174,9 @@ export class HeldBox {
     return (await takeMarks(this.dir, ["approve", "refuse", "resume"], this.env)).map(({ id, mark }) => ({ id, verdict: mark as Mark }));
   }
 }
+
+/** Why an item is not delivered while the spool file `unreadable` may be that item (HeldBox.deliveredIn). */
+export const staysHeld = (id: string, unreadable: string): string => `${id} stays held: whether it was delivered already is not known, as ${unreadable} cannot be read now. Try again`;
 
 /**
  * Mark files in `dir`: empty files named exactly `<ULID>.<mark>`, removed as they are read. A

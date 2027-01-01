@@ -77,7 +77,7 @@ import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsI
 import { SetupError } from "./errors.ts";
 import { ensureDir, FailedReads, fsOps, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, readUndamaged, removeFile, tryRemove, tryTake, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
-import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
+import { HeldBox, useDecision, preview, staysHeld, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
 import { directOf, frameEntry, History, isAssignment, KEEP_MS, releasedFrame, type HistoryEntry } from "./history.ts";
 import type { Device } from "./home.ts";
@@ -3877,6 +3877,11 @@ export class MeshSession extends EventEmitter {
     // Written to the spool before it leaves held/, so a process that stops in between loses
     // nothing: the next one finds it delivered (its mark, or the spool) and only takes it out of
     // held/ (settleDelivered), and one that cannot be delivered (a full disk) simply stays held.
+    if (this.unsettled !== undefined) {
+      await this.settleDelivered();
+      if ((await this.held.get(id)) === undefined) return;
+      if (this.unsettled !== undefined) throw new ClientError(staysHeld(id, this.unsettled), "busy");
+    }
     if (!(await this.held.wasDelivered(id))) await this.release(item, item.fileInfo, () => this.held.markDelivered(id), by);
     await this.decided(item);
     await this.held.settle(id);
@@ -3885,17 +3890,22 @@ export class MeshSession extends EventEmitter {
   /**
    * Finishes what an earlier process of this session left half done: an item that is in the spool
    * (or marked delivered) and still in held/ is taken out of held/, never delivered again, and a
-   * delivered mark whose entry is gone is cleared.
+   * delivered mark whose entry is gone is cleared. While a spool file cannot be read, the items it may
+   * be stay held, undelivered (decideItem), and a later pass looks again.
    */
   private async settleDelivered(): Promise<void> {
-    const unread = new Set((await this.spool.unread()).map((i) => i.id));
+    const { ids, unreadable } = await this.held.deliveredIn(this.spool);
+    this.unsettled = unreadable;
     for (const item of await this.held.list()) {
-      if (!unread.has(item.id) && !(await this.held.wasDelivered(item.id))) continue;
+      if (!ids.has(item.id)) continue;
       await this.decided(item);
       await this.held.settle(item.id);
     }
     for (const id of await this.held.deliveredMarks()) await this.held.settle(id);
   }
+
+  /** The spool file that could not be read when settleDelivered last looked, if any. */
+  private unsettled: string | undefined;
 
   /**
    * A held item was decided: its id is recorded as seen, so a copy the relay brings again (its
@@ -4079,6 +4089,7 @@ export class MeshSession extends EventEmitter {
     this.releaseQueued = true;
     void this.onQueue(async () => {
       this.releaseQueued = false;
+      if (this.unsettled !== undefined) await this.settleDelivered();
       await this.releaseDue();
       await this.reviewHeld();
     }).catch((e: unknown) => this.log(`wim: housekeeping: ${(e as Error).message}`));

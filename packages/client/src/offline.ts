@@ -12,7 +12,7 @@ import { covers, type Decision } from "./decisions.ts";
 import { SetupError } from "./errors.ts";
 import { expiredFeedLines } from "./feeds.ts";
 import { listFiles, withLock, writeAtomic, type FsEnv } from "./fsx.ts";
-import { HeldBox, type HeldItem, type Verdict } from "./held.ts";
+import { HeldBox, staysHeld, type HeldItem, type Verdict } from "./held.ts";
 import { directOf, History, isAssignment, releasedFrame } from "./history.ts";
 import { heldFeedLimits, type MeshConfig, type MeshFiles } from "./mesh.ts";
 import { readBreakerFile, savePauses } from "./pauses.ts";
@@ -104,11 +104,10 @@ class OfflineSession {
     this.opened ??= this.files.load().then((state) => Spool.open(this.files.spoolDir, this.env, state?.spool ?? 0));
     const spool = await this.opened;
     // Only taking it out is left to do then, as when the session next runs (MeshSession.settleDelivered).
-    this.delivered ??= Promise.all([spool.onDiskNow(), this.box.deliveredMarks()]).then(([{ items, ...rest }, marks]) => ({ ids: new Set([...items.map((i) => i.id), ...marks]), ...rest }));
+    this.delivered ??= this.box.deliveredIn(spool);
     const { ids, unreadable } = await this.delivered;
     if (ids.has(item.id)) return this.box.settle(item.id);
-    // It may be this very item: delivering it then would be a second time.
-    if (unreadable !== undefined) throw new SetupError(`${item.id} stays held: whether it was delivered already is not known, as ${unreadable} cannot be read now. Try again`);
+    if (unreadable !== undefined) throw new SetupError(staysHeld(item.id, unreadable));
     // A CI notice was framed when it arrived, and only ever informs (SPEC section 18).
     const framed = item.ci === undefined ? releasedFrame(this.config, item.device, item.entry, true) : { rendered: item.rendered, relayed: true as const, informs: true as const };
     // In the spool before it leaves held/, as in a live session: if this stops in between, the
