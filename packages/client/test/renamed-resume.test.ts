@@ -274,6 +274,81 @@ describe("a reloaded panel takes back the session it renamed", () => {
       expect(told.rendered).toContain("this session's address is proj@one, a new session");
     });
 
+    it("none of two that the relay forgot, with nothing unread", async () => {
+      const relay = new RelayHarness();
+      const { mesh, devices } = await makeMesh(relay, ["one"]);
+      const work = await scratch("proj");
+      for (const s of await twoRenamed(devices[0]!, mesh, relay, work)) {
+        // As for a session the relay forgot after a day: it lists it no more.
+        const again = await openSession(devices[0]!, mesh, relay, { name: s.state.name, kind: "codex", take: true });
+        await again.stop({ ended: true });
+        await edit(s, (state) => delete state["ended"]);
+      }
+      const fresh = await live(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work });
+      await fresh.stop();
+      expect(await left(fresh)).toEqual([]);
+    });
+
+    it.each(["ended", "came back"])("not one that %s while it was looked at", async (how) => {
+      const relay = new RelayHarness();
+      const { mesh, devices } = await makeMesh(relay, ["one"]);
+      const work = await scratch("proj");
+      const old = await openSession(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work, env: { ...FS, pid: LIVE_PID } });
+      open.push(old);
+      await old.rename("review");
+      const fresh = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work }));
+      open.push(fresh);
+      if (how === "came back") await old.stop();
+      const elsewhere = SessionFiles.prototype.isLiveElsewhere;
+      let looks = 0;
+      vi.spyOn(SessionFiles.prototype, "isLiveElsewhere").mockImplementation(async function (this: SessionFiles) {
+        if (this.sid !== old.sid) return elsewhere.call(this);
+        looks++;
+        // Its process writes its last state, then lets go of the lock.
+        if (how === "ended" && looks === 1) await old.stop({ ended: true });
+        const now = await elsewhere.call(this);
+        // Another panel takes it once it was seen to be free.
+        if (how === "came back" && looks === 1) await fs.writeFile(this.liveLock, String(LIVE_PID));
+        return now;
+      });
+      fresh.start();
+      await fresh.ready(5000);
+      await fresh.stop();
+      expect(looks).toBeGreaterThan(0);
+      expect(await left(fresh)).toEqual([]);
+    });
+
+    it("and connects and stops though a read of them never ends", async () => {
+      const relay = new RelayHarness();
+      const { mesh, devices } = await makeMesh(relay, ["one"]);
+      const work = await scratch("proj");
+      const old = await openSession(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work, env: { ...FS, pid: LIVE_PID } });
+      await old.rename("review");
+      const logs: string[] = [];
+      const fresh = await MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work, log: (l) => void logs.push(l) }));
+      open.push(fresh);
+      await old.stop();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const load = SessionFiles.prototype.load;
+      vi.spyOn(SessionFiles.prototype, "load").mockImplementation(async function (this: SessionFiles) {
+        if (this.sid === old.sid) await held;
+        return load.call(this);
+      });
+      try {
+        fresh.start();
+        await fresh.ready(10_000);
+        expect(logs.filter((l) => l.startsWith("wim: renamed sessions"))).toEqual(["wim: renamed sessions not looked for: it took too long"]);
+        await fresh.stop();
+      } finally {
+        release();
+      }
+      // What the read gives in the end is not used any more, and says nothing.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(await left(fresh)).toEqual([]);
+      expect(logs.filter((l) => l.startsWith("wim: renamed sessions"))).toHaveLength(1);
+    }, 20_000);
+
     it("but not one that is live, or that nobody can write to any more and that holds nothing", async () => {
       const relay = new RelayHarness();
       const { mesh, devices } = await makeMesh(relay, ["one"]);

@@ -409,15 +409,8 @@ export type Stranded = { address: string; unread: number };
 /** Whether `s` is a session of this kind and directory that did not end and was renamed from the name `o` asks for. */
 const renamedFrom = (s: SessionState | undefined, o: SessionOptions): s is SessionState => s?.origin === o.name && s.cwd === o.cwd && s.kind === o.kind && s.ended !== true;
 
-/** That session, for strandedLine. */
-async function strandedOf(files: SessionFiles, saved: SessionState, o: SessionOptions): Promise<Stranded> {
-  const spool = await Spool.open(files.spoolDir, o.env, saved.spool);
-  const unread = (await spool.unread()).filter((i) => i.kind !== "notice").length;
-  return { address: saved.address ?? `${saved.name}@${o.device.name}`, unread };
-}
-
-/** What the same-project rule found: a session to take back (`renamedFrom` when it was renamed from the name asked for), or ones it left. */
-type ProjectFind = { state: SessionState; renamedFrom?: string; stranded?: undefined } | { state?: undefined; renamedFrom?: undefined; stranded: Stranded[] };
+/** The session the same-project rule takes back; `renamedFrom` when it was renamed from the name asked for. */
+type ProjectFind = { state: SessionState; renamedFrom?: string };
 
 /**
  * The notice that names the offline sessions from this working directory that were renamed from the
@@ -532,6 +525,8 @@ const CAUGHT_UP_MS = 2000;
 const caughtUp = (link: Link): Promise<boolean> => link.caughtUp(CAUGHT_UP_MS);
 /** How long a stop that asks whether the session may end waits for a housekeeping pass: less than `wim mcp` gets to close. */
 const PASS_WAIT_MS = 2000;
+/** How long the first `ready` waits for the look for renamed sessions: a notice is not worth a late start. */
+const RENAMED_WAIT_MS = 1000;
 /** How long a stop waits for the person's notifications: a little more than their command may run. */
 const NOTIFY_WAIT_MS = 16_000;
 /** Whether `work`, which never fails, is over within `ms`. */
@@ -868,7 +863,7 @@ export class MeshSession extends EventEmitter {
   resumedFrom: string | undefined;
   /** Offline sessions renamed from the name asked for that the same-project rule left alone, told once (strandedLine). */
   private stranded: Stranded[] = [];
-  /** Whether the first `ready` looks for such sessions (lookForRenamed), and whether this one was taken back by its name. */
+  /** Whether the first `ready` looks for them (lookForRenamed), and whether this one was taken back by its name. */
   private looksForRenamed = false;
   private resumedByName = false;
   /** Whether the claim notice is written or under way (claimNotice): once, retried at the next `ready` if it failed. */
@@ -986,9 +981,8 @@ export class MeshSession extends EventEmitter {
       // A renamed session taken back counts its leases in resumedLine, so it gets no inherited-leases line.
       session.projectTaken = project?.state !== undefined && project.renamedFrom === undefined;
       session.resumedFrom = project?.renamedFrom;
-      session.stranded = project?.stranded ?? [];
       // A key or a claim says which session it is, and so does the one renamed session there was.
-      session.looksForRenamed = o.cwd !== undefined && o.sessionKey === undefined && claimed === undefined && (project === undefined || session.projectTaken);
+      session.looksForRenamed = o.cwd !== undefined && o.sessionKey === undefined && claimed === undefined && session.resumedFrom === undefined;
       session.resumedByName = session.projectTaken;
       await session.load();
       await session.migrateReplay();
@@ -1035,7 +1029,7 @@ export class MeshSession extends EventEmitter {
    * directory, not ended, whose first name before a rename (`origin`) is the one asked for, if it
    * is the only one. Any session of this kind whose name or `asked` is that name was the first
    * pass's to take. With two or more, which one this process was is not known: none is taken, and
-   * the agent is told of each (strandedLine). A live session is never a candidate: its lock is not
+   * the first `ready` tells the agent of each (lookForRenamed). A live session is never a candidate: its lock is not
    * free.
    *
    * The scan runs under one lock per mesh: the locks it takes to count candidates look live to a
@@ -1072,10 +1066,7 @@ export class MeshSession extends EventEmitter {
           // The locks taken to count the offline ones are given back, whatever ended the scan.
           if (!kept) for (const f of offline) await f.files.release();
         }
-        if (offline.length === 0) return undefined;
-        const stranded: Stranded[] = [];
-        for (const { files, saved } of offline) stranded.push(await strandedOf(files, saved, o));
-        return { stranded };
+        return undefined;
       },
       o.env,
     );
@@ -1471,7 +1462,7 @@ export class MeshSession extends EventEmitter {
     // The relay gave another name (another session on this device holds the one asked for): the
     // agent must learn its own address, or it gives peers one that does not reach it (issue #36).
     // The stranded sessions first: that notice names this session's address too.
-    await this.lookForRenamed(ready.peers).catch((e: unknown) => this.log(`wim: renamed sessions not looked for: ${(e as Error).message}`));
+    await this.lookForRenamed(ready.peers);
     if (this.stranded.length > 0) this.strandedNotice();
     if (address !== was) this.noticeLater(this.address, ready.name === asked ? reclaimedLine(was, address) : renamedLine(was, address));
     if ((this.takenOver || this.resumedFrom !== undefined) && !this.claimTold) this.claimNotice(link);
@@ -1533,24 +1524,38 @@ export class MeshSession extends EventEmitter {
     }
   }
 
-  /**
-   * The renamed sessions this one may have been, when the same-project rule took none of them: one a
-   * process still held as this one started (the panel's old one, as it shut down) and let go of since,
-   * or any, when the session of the name asked for was offline too and was taken back. Looked for once,
-   * at the first `ready`. Only one that mail can wait for: the relay lists it, or some is unread here.
-   */
+  /** Looks once for the renamed sessions this one may have been (renamedLeft). One that takes too long or fails is left out, with a line in the log. */
   private async lookForRenamed(peers: readonly Peer[]): Promise<void> {
     if (!this.looksForRenamed) return;
     this.looksForRenamed = false;
+    // What comes later only lands here, where nobody looks any more.
+    let found: Stranded[] | Error | undefined;
+    await overWithin(this.renamedLeft(peers).then((left) => void (found = left), (e: unknown) => void (found = e as Error)), RENAMED_WAIT_MS);
+    const got = found as Stranded[] | Error | undefined;
+    if (Array.isArray(got)) this.stranded = got;
+    else this.log(`wim: renamed sessions not looked for: ${got?.message ?? "it took too long"}`);
+  }
+
+  /**
+   * The renamed sessions this one may have been, when the same-project rule took none of them: two or
+   * more that match (renamedHere), one a process still held as this one started (the panel's old one,
+   * as it shut down) and let go of since, or any, when the session of the name asked for was offline
+   * too and was taken back. Only one that mail can wait for: the relay lists it, or some is unread here.
+   */
+  private async renamedLeft(peers: readonly Peer[]): Promise<Stranded[]> {
     const left: Stranded[] = [];
     for (const sid of (await listSessions(this.o.mesh)).reverse()) {
       const files = new SessionFiles(this.o.mesh, sid, this.o.env);
+      const live = async (): Promise<boolean> => (await files.holds()) || (await files.isLiveElsewhere());
+      if (sid === this.sid || !renamedFrom(await files.load(), this.o) || (await live())) continue;
+      // Read again once its lock is free: a process that stopped meanwhile wrote its last state before it let go.
       const saved = await files.load();
-      if (sid === this.sid || !renamedFrom(saved, this.o) || (await files.holds()) || (await files.isLiveElsewhere())) continue;
-      const found = await strandedOf(files, saved, this.o);
-      if (found.unread > 0 || peers.some((p) => p.sid === sid)) left.push(found);
+      if (!renamedFrom(saved, this.o)) continue;
+      const unread = (await (await Spool.open(files.spoolDir, this.o.env, saved.spool)).unread()).filter((i) => i.kind !== "notice").length;
+      // Another panel may have taken it back by now.
+      if ((unread > 0 || peers.some((p) => p.sid === sid)) && !(await live())) left.push({ address: saved.address ?? `${saved.name}@${this.device.name}`, unread });
     }
-    this.stranded = left;
+    return left;
   }
 
   /**
