@@ -8,7 +8,7 @@
 // or CI), a native dialog (--ask-gui) or the OS keyring (--keyring); none of those three is taken
 // from a command an agent runs unless the person says so (--allow-agent-passphrase).
 
-import { b64u, encodeKeys, prekeySchema, randomBytes, rosterRef, sanitizeForDisplay, type Prekey, type Roster, type RosterRef } from "@worldinmotion/protocol";
+import { b64u, encodeKeys, prekeyDeleteAt, prekeySchema, randomBytes, rosterRef, sanitizeForDisplay, type DeviceKeys, type Prekey, type Roster, type RosterRef } from "@worldinmotion/protocol";
 import { spawn as nodeSpawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import { AgentError, AgentLog, AgentServer, answers, Signer, type Desk, type Per
 import { agentDir, agentEndpoint, agentLogPath, endpointFiles, readAgentSettings, retireEndpoint, startLockPath, writeAgentSettings } from "./agentpath.ts";
 import type { CliIO } from "./cli.ts";
 import { SetupError } from "./errors.ts";
-import { ensureDir, readJson, readText, withLock, writeAtomic, writeJson } from "./fsx.ts";
+import { ensureDir, readText, readUndamaged, withLock, writeAtomic, writeJson } from "./fsx.ts";
 import type { Home } from "./home.ts";
 import { agentEnv, cannotConfirm, notAPerson, personOnly, requirePerson } from "./secretout.ts";
 import { askGui, chooseGui, CONFIRM_SECONDS, confirmGui, passphraseGui, autostartStatus, disableAutostart, enableAutostart, GUI_AGAIN, GUI_ASK, KEYRING_WARNING, keyringAccount, keyringClear, keyringKind, keyringRead, keyringStore, NO_KEYRING, PERMIT_PASSPHRASE_TITLE, SETTING_TITLE, type AutostartOptions, type Programs } from "./autostart.ts";
@@ -572,85 +572,131 @@ async function unlock(ctx: AgentCtx): Promise<number> {
   return launch(ctx, passphrase);
 }
 
-/** Each mesh's `prekeys.json`, rewritten entry by entry under its lock. */
-async function eachPrekeyFile(home: Home, rewrite: (entry: Record<string, unknown>) => Record<string, unknown> | undefined): Promise<void> {
-  for (const mesh of await home.meshIds()) {
-    const path = join(home.meshDir(mesh), "prekeys.json");
-    await withLock(`${path}.lock`, async () => {
-      const raw = (await readJson(path).catch(() => undefined)) as { v?: unknown; keys?: unknown } | undefined;
-      if (raw?.v !== 1 || !Array.isArray(raw.keys)) return;
-      const keys = (raw.keys as unknown[]).flatMap((e) => {
-        // An entry that is not a prekey with its secret is dropped, as the prekey store would.
-        try {
-          const next = rewrite({ ...(e as Record<string, unknown>), prekey: prekeySchema.parse((e as Record<string, unknown>)["prekey"]) });
-          return next === undefined ? [] : [next];
-        } catch {
-          return [];
-        }
-      });
-      await writeJson(path, { v: 1, keys }, home.env);
-    }, home.env);
-  }
+/** One mesh's `prekeys.json`: its path and its entries. */
+type PrekeyFile = { path: string; keys: Array<Record<string, unknown> & { prekey: Prekey }> };
+
+/**
+ * Runs `then` with every mesh's prekeys, all read before anything is written and each held under its
+ * lock until `then` is done, so no session rotates one meanwhile. Rejects when one cannot be read. A
+ * damaged file, or one of another version, is left out: the prekey store finds nothing in it either.
+ */
+async function withPrekeyFiles<T>(home: Home, then: (files: PrekeyFile[]) => Promise<T>, meshes?: string[], files: PrekeyFile[] = []): Promise<T> {
+  const [mesh, ...rest] = meshes ?? (await home.meshIds());
+  if (mesh === undefined) return then(files);
+  const path = join(home.meshDir(mesh), "prekeys.json");
+  return withLock(`${path}.lock`, async () => {
+    const raw = (await readUndamaged(path)) as { v?: unknown; keys?: unknown } | undefined;
+    if (raw?.v !== 1 || !Array.isArray(raw.keys)) return withPrekeyFiles(home, then, rest, files);
+    // An entry that is not a prekey is dropped, as the prekey store would.
+    const keys = (raw.keys as unknown[]).flatMap((e) => {
+      const prekey = prekeySchema.safeParse((e as { prekey?: unknown } | null)?.prekey);
+      return prekey.success ? [{ ...(e as Record<string, unknown>), prekey: prekey.data }] : [];
+    });
+    return withPrekeyFiles(home, then, rest, [...files, { path, keys }]);
+  }, home.env);
+}
+
+const isClear = (e: PrekeyFile["keys"][number]): boolean => typeof e["secret"] === "string";
+
+/** Whether an encrypt ended before its last write: the key file is encrypted, and something it does after that is not done. */
+function encryptUnfinished(home: Home): Promise<boolean> {
+  return withPrekeyFiles(home, async (files) => (await readAgentSettings(home.root)).require_signer !== true || files.some((f) => f.keys.some(isClear)));
 }
 
 /**
- * Encrypts the key file under a passphrase, and seals every prekey secret this device holds. The
- * key file is replaced in one atomic rename, so the device keeps its identity whatever happens; a
- * prekey left in the clear by an interruption is sealed by the signer on its next rotation.
+ * Encrypts the key file under a passphrase, and seals every prekey secret this device holds. Every
+ * file is read first, so one that cannot be changes nothing. The key file is written first, in one
+ * atomic rename: it holds the key the prekeys are sealed with, so at no moment is one sealed with a
+ * key that is not on disk. What an interruption leaves in the clear still works (the signer seals it
+ * on its next rotation), and a second encrypt with the same passphrase finishes it.
  */
 export async function encryptDevice(home: Home, passphrase: string, kdf?: { N: number; r: number; p: number }): Promise<SealedKeyFile> {
   const file = await home.readKeyFile();
   if (file === undefined) throw new SetupError(`no device keys at ${home.devicePath}: run \`wim init\` first`);
-  if (!("plain" in file)) throw new SetupError(`${home.devicePath} is already encrypted`);
-  const { name, keys } = file.plain;
-  const data = randomBytes(32);
-  const sealed = await sealKeyFile({ name, keys, passphrase, data, ...(kdf === undefined ? {} : { kdf }) });
-  await writeAtomic(home.devicePath, `${JSON.stringify(sealed, null, 1)}\n`, home.env);
-  await writeAgentSettings(home.root, { require_signer: true }, home.env);
-  await eachPrekeyFile(home, (e) => {
-    if (typeof e["secret"] !== "string") return e;
-    return { prekey: e["prekey"], sealed: sealPrekeySecret(data, e["prekey"] as Prekey, b64u.decode(e["secret"])) };
+  if (!("plain" in file) && !(await encryptUnfinished(home))) throw new SetupError(`${home.devicePath} is already encrypted`);
+  return withPrekeyFiles(home, async (files) => {
+    let sealed: SealedKeyFile;
+    let data: Uint8Array;
+    let keys: DeviceKeys;
+    if ("plain" in file) {
+      keys = file.plain.keys;
+      data = randomBytes(32);
+      sealed = await sealKeyFile({ name: file.plain.name, keys, passphrase, data, ...(kdf === undefined ? {} : { kdf }) });
+      await writeAtomic(home.devicePath, `${JSON.stringify(sealed, null, 1)}\n`, home.env);
+    } else {
+      sealed = file.sealed;
+      ({ keys, data } = await unlocked(sealed, passphrase));
+    }
+    await writeAgentSettings(home.root, { require_signer: true }, home.env);
+    for (const f of files) {
+      const next = f.keys.map((e) => (isClear(e) ? { prekey: e.prekey, sealed: sealPrekeySecret(data, e.prekey, b64u.decode(e["secret"] as string)) } : e));
+      await writeJson(f.path, { v: 1, keys: next }, home.env);
+    }
+    keys.signSec.fill(0);
+    keys.boxSec.fill(0);
+    data.fill(0);
+    return sealed;
   });
-  keys.signSec.fill(0);
-  keys.boxSec.fill(0);
-  data.fill(0);
-  return sealed;
+}
+
+/** openKeyFile, with a wrong passphrase said as the other problems are. */
+async function unlocked(sealed: SealedKeyFile, passphrase: string): ReturnType<typeof openKeyFile> {
+  return openKeyFile(sealed, passphrase).catch((error: unknown) => {
+    throw error instanceof BadPassphrase ? new SetupError(error.message) : error;
+  });
 }
 
 /**
  * The way back: the key file in the clear again (version 1), with the same keys, and every sealed
- * prekey secret opened. Refused while a signer is running: stop it first.
+ * prekey secret opened. Refused while a signer is running: stop it first. Every file is read and every
+ * secret opened before anything is written, and the key file, which holds the key that opens them,
+ * goes last: until then a second decrypt finishes one that was interrupted.
+ *
+ * A secret that does not open, of a prekey that a message on its way may still be sealed to, is dropped
+ * only when `drop` says so, told how many there are; otherwise nothing is changed.
  */
-export async function decryptDevice(home: Home, passphrase: string): Promise<void> {
+export async function decryptDevice(home: Home, passphrase: string, o: { drop?: (n: number) => Promise<boolean>; now?: number } = {}): Promise<void> {
   const file = await home.readKeyFile();
   if (file === undefined) throw new SetupError(`no device keys at ${home.devicePath}: run \`wim init\` first`);
   if ("plain" in file) throw new SetupError(`${home.devicePath} is not encrypted`);
   const at = await agentEndpoint(home.root, home.env, false);
   if (at !== undefined && (await answers(at))) throw new SetupError("a signer is running: `wim signer stop` first");
-  let unlocked;
-  try {
-    unlocked = await openKeyFile(file.sealed, passphrase);
-  } catch (error) {
-    throw error instanceof BadPassphrase ? new SetupError(error.message) : error;
-  }
-  const { keys, data } = unlocked;
-  await eachPrekeyFile(home, (e) => {
-    if (typeof e["sealed"] !== "string") return e;
-    // A sealed secret that does not open is of no use to anyone: it is dropped.
-    const secret = openPrekeySecret(data, e["prekey"] as Prekey, e["sealed"]);
-    return secret === undefined ? undefined : { prekey: e["prekey"], secret: b64u.encode(secret) };
+  const { keys, data } = await unlocked(file.sealed, passphrase);
+  await withPrekeyFiles(home, async (files) => {
+    const next = files.map(({ path, keys: entries }) => ({
+      path,
+      keys: entries.flatMap((e) => {
+        if (typeof e["sealed"] !== "string") return [e];
+        const secret = openPrekeySecret(data, e.prekey, e["sealed"]);
+        return secret === undefined ? [] : [{ prekey: e.prekey, secret: b64u.encode(secret) }];
+      }),
+    }));
+    // Each mesh's prekeys still in their time of which no entry has the secret any more.
+    const now = o.now ?? Date.now();
+    const lost = files.reduce((n, f, i) => n + new Set(f.keys.filter((e) => prekeyDeleteAt(e.prekey) > now && !next[i]!.keys.some((k) => k.prekey.id === e.prekey.id)).map((e) => e.prekey.id)).size, 0);
+    if (lost > 0 && (await o.drop?.(lost)) !== true) {
+      throw new SetupError(`${unopened(lost)} and a message on its way may still need ${lost === 1 ? "it" : "them"}, so nothing was changed`);
+    }
+    for (const f of next) await writeJson(f.path, { v: 1, keys: f.keys }, home.env);
+    await writeAgentSettings(home.root, { require_signer: false }, home.env);
+    const encoded = JSON.parse(encodeKeys(keys)) as Record<string, unknown>;
+    await writeAtomic(home.devicePath, `${JSON.stringify({ ...encoded, name: file.sealed.name })}\n`, home.env);
   });
-  const encoded = JSON.parse(encodeKeys(keys)) as Record<string, unknown>;
-  await writeAtomic(home.devicePath, `${JSON.stringify({ ...encoded, name: file.sealed.name })}\n`, home.env);
-  await writeAgentSettings(home.root, { require_signer: false }, home.env);
   keys.signSec.fill(0);
   keys.boxSec.fill(0);
   data.fill(0);
 }
 
+const unopened = (n: number): string => `${n} prekey secret${n === 1 ? "" : "s"} of this device ${n === 1 ? "does" : "do"} not open with its key (damaged, or left from an earlier encrypt),`;
+
 async function encrypt(ctx: AgentCtx): Promise<number> {
   const file = await ctx.home.readKeyFile();
-  if (file !== undefined && !("plain" in file)) throw new SetupError(`${ctx.home.devicePath} is already encrypted`);
+  if (file !== undefined && !("plain" in file)) {
+    if (!(await encryptUnfinished(ctx.home))) throw new SetupError(`${ctx.home.devicePath} is already encrypted`);
+    await encryptDevice(ctx.home, await readPassphrase(ctx, PROMPT));
+    ctx.io.out("Finished an earlier `wim signer encrypt` that was interrupted: every prekey secret is encrypted now.");
+    return 0;
+  }
   const passphrase = await readPassphrase(ctx, "New passphrase for this device's keys: ");
   if (passphrase.length < MIN_PASSPHRASE) throw new SetupError(`use a passphrase of at least ${MIN_PASSPHRASE} characters`);
   if (ctx.flags.get("passphrase-stdin") !== true && (await readPassphrase(ctx, "Again: ")) !== passphrase) throw new SetupError("the two passphrases differ; nothing was changed");
@@ -664,7 +710,9 @@ async function encrypt(ctx: AgentCtx): Promise<number> {
 async function decrypt(ctx: AgentCtx): Promise<number> {
   await sealedFile(ctx);
   const passphrase = await readPassphrase(ctx, PROMPT);
-  await decryptDevice(ctx.home, passphrase);
+  const drop = async (n: number): Promise<boolean> =>
+    (await ctx.io.prompt(`${unopened(n)} so a message still on its way that needs such a secret can never be read. Type yes to decrypt all the same: `)).trim() === "yes";
+  await decryptDevice(ctx.home, passphrase, { drop, now: ctx.io.now() });
   ctx.io.out(`Decrypted ${ctx.home.devicePath}: the keys are in the clear again, and sessions read them without a signer.`);
   return 0;
 }

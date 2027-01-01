@@ -301,12 +301,17 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   `require_signer`. A session already running keeps the plaintext keys it read; once it reads a
   sealed prekey it cannot open, it acknowledges nothing more on that connection and says once that
   it needs a restart, and the relay delivers those messages again to the restarted session. The
-  key file is replaced by one atomic rename, so the identity survives an interruption; a prekey
-  left in the clear is sealed by the signer on the next schedule. A session that read sealed
+  prekey files are all read first, so one that cannot be read changes nothing. Then the key file is
+  replaced by one atomic rename, before any prekey is sealed: it holds the key they are sealed with, so
+  none is ever sealed with a key that is not on disk. After an interruption a second encrypt with the
+  same passphrase finishes it; until then a prekey left in the clear still works, and the signer seals
+  it on the next schedule. A session that read sealed
   prekeys before a `decrypt` and a new `encrypt` (a new data key) reads the file again when a box
   does not open, and opens it then.
-  `wim signer decrypt` (signer stopped) writes the same keys back in the clear, opens the sealed
-  prekeys and clears `require_signer`.
+  `wim signer decrypt` (signer stopped) reads every prekey file and opens every sealed prekey before it
+  writes one, and writes the key file last, so a second decrypt finishes one that was interrupted. A
+  secret that does not open, of a prekey still in its time, is dropped only after a yes: the command
+  says how many, and without an answer it changes nothing. It also clears `require_signer`.
 - `wim signer start` asks for the passphrase and starts `wim signer serve` detached from the
   terminal; the child reads the passphrase on stdin and prints `ready <pid> <endpoint>` or
   `error <why>`. Detached, it keeps running after the terminal or VS Code closes, and ends at log
@@ -406,8 +411,24 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   - Anything else, the frame's own (including the signer's `refused` or `bad_request` for it):
     the same backoff, and on its third failure the frame is let go with a log line, so one bad
     frame cannot stall the cursor for good.
-  - A parked message that fails when retried stays parked for the next retry (each ready and each
-    roster change); its failure is its own and never counts against another frame.
+  - A parked message that fails when retried stays parked for the next retry (each ready, each
+    roster change, and each housekeeping pass after a local fault). A failure of its own never counts
+    against another frame. A local fault ends the retry there, and a new message meets it too (not
+    acknowledged, delivered again): taken first, it would have the parked ones of its sender refused
+    for a `seq` that is not new.
+- **A file whose reads fail** is never taken as an empty one. In the spool, the list of unread items ends
+  before it, so nothing is taken past it, and it is neither deleted nor receipted; a parked one ends the
+  retry. Housekeeping looks again at each pass. After 10 minutes in which every read failed it is given
+  up, once, so it does not hold back later mail for ever. The time counts from the first failed read, on a
+  clock that setting the time does not move, and is kept in the process: a restart starts it again, and a
+  read that works ends it.
+  - The session's log (stderr of `wim mcp`, `wim watch`) then has one line that starts with "wim: gave up
+    on" and names the file. Nothing else tells the person.
+  - An unread item is moved to the relayed box. `inbox` returns it from there if it can be read later; it
+    starts no turn, and its sender gets no `delivered`.
+  - A parked message stays where it is. Once a later message of the same sender is taken, it is refused if
+    it can ever be read, for its `seq`. This is the one case left in which an acknowledged message is lost
+    to a failed read.
 
 ## The MCP server (`wim mcp`)
 

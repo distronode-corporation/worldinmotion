@@ -24,6 +24,7 @@ import { runHosted } from "../src/run.ts";
 import { listSessions, SessionFiles, SessionKeys } from "../src/session.ts";
 import { readSaid, readWork, say, sessionOpened, turnBegan, turnGoesOn, turnOver, WORK_FILE, type Work } from "../src/work.ts";
 import { Clock, FakeAgent, type Step } from "./acp-fake.ts";
+import { fsOps } from "../src/fsx.ts";
 import { cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -253,6 +254,28 @@ describe("wim board", () => {
       const t = term(device.root, relay, { isTTY: true, inputIsTTY: true });
       expect(await run(t, "board", ...argv), argv.join(" ")).toBe(1);
       expect(said(t)).toContain("usage: wim board");
+    }
+  });
+
+  it("does not write over settings it cannot read or does not know", async () => {
+    const { device, relay } = await place();
+    const path = join(device.root, BOARD_FILE);
+    const saved = JSON.stringify({ v: 1, lines: false, slots: { desktop: 4 } });
+    await fs.writeFile(path, saved);
+    const read = fsOps.readFile;
+    fsOps.readFile = (p) => (p === path ? Promise.reject(Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" })) : read(p));
+    try {
+      expect(await run(term(device.root, relay), "board", "on")).toBe(1);
+    } finally {
+      fsOps.readFile = read;
+    }
+    expect(await fs.readFile(path, "utf8")).toBe(saved);
+    for (const other of ['{"v":2,"slots":{"desktop":4}}', "{", "null"]) {
+      await fs.writeFile(path, other);
+      const t = term(device.root, relay);
+      expect(await run(t, "board", "on")).toBe(1);
+      expect(said(t)).toContain(path);
+      expect(await fs.readFile(path, "utf8")).toBe(other);
     }
   });
 

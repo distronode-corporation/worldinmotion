@@ -64,9 +64,16 @@ export class PrekeyStore {
     });
   }
 
-  /** Reads the file again: a sibling session may have rotated since. An unreadable file keeps what is held. */
-  async reload(): Promise<void> {
-    this.held = await this.read().catch(() => this.held);
+  /**
+   * Reads the file again: a sibling session may have rotated since. An unreadable file keeps what is
+   * held. With `required`, for a message to be opened, a read that failed rejects: whether the
+   * message's prekey is there is then unknown, not no. A damaged file has none, now and later.
+   */
+  async reload(required = false): Promise<void> {
+    this.held = await this.read().catch((error: unknown) => {
+      if (required && (error as NodeJS.ErrnoException).code !== undefined) throw error;
+      return this.held;
+    });
   }
 
   /** One of this device's prekeys with its secret, while it is kept (never past its deletion time). */

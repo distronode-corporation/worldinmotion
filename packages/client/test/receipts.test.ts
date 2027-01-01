@@ -34,6 +34,8 @@ describe("receipts in history", () => {
     await h.appendReceipt(a.id, { to: "b@two", status: "held", at: 10 });
     await h.appendReceipt(b.id, { to: "b@two", status: "delivered", at: 11 });
     await h.append(b);
+    // However short the page is.
+    expect(await h.query({ limit: 1, receipts: true })).toMatchObject([{ id: b.id, receipts: [{ status: "delivered" }] }]);
     await h.appendReceipt(b.id, { to: "b@two", status: "refused", at: 12 });
     const inbound: HistoryEntry = { dir: "in", peer: "b@two", device: "D", id: ulid(4), kind: "msg", at: 4, text: "in" };
     await h.append(inbound);
@@ -54,6 +56,17 @@ describe("receipts in history", () => {
     expect(await h.find(b.id)).toEqual(b);
     // The receipt lines never count as entries against a limit.
     expect((await h.query({ limit: 2, receipts: true })).map((e) => e.id)).toEqual([inbound.id, c.id]);
+  });
+
+  it("are looked for no further back than a minute before the oldest sent entry shown", async () => {
+    const h = new History(join(await scratch("rcpt-far"), "history.jsonl"), () => 0);
+    const [far, before, last] = [out(1), out(100_000), out(200_000)];
+    await h.appendReceipt(last.id, { to: "b@two", status: "held", at: 1 });
+    await h.append(far);
+    await h.appendReceipt(last.id, { to: "b@two", status: "delivered", at: 200_001 });
+    await h.append({ ...before, at: 199_000 });
+    await h.append(last);
+    expect((await h.query({ limit: 1, receipts: true })).map((e) => e.receipts!.map((r) => r.status))).toEqual([["delivered"]]);
   });
 
   it("finds which of some ids this session sent, in one pass, and none for none", async () => {

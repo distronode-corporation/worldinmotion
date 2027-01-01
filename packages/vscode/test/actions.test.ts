@@ -58,6 +58,20 @@ describe("pickTarget", () => {
 });
 
 describe("sendMessage", () => {
+  it("warns when nobody gets it, and says so of one of several", async () => {
+    const answers = [[{ to: "coder@buildbox", status: "full" }], [{ to: "a@x", status: "held" }, { to: "b@x", status: "ended" }]];
+    const { d } = deps(mesh(), async () => ({ results: answers.shift() }));
+    for (let i = 0; i < 2; i += 1) {
+      fake.state.quickPickAnswers.push(pick("coder@buildbox"));
+      fake.state.inputAnswers.push("hello");
+      await actions.sendMessage(d);
+    }
+    expect(fake.state.messages).toMatchObject([
+      { level: "warning", message: "worldinmotion: not sent. coder@buildbox: full" },
+      { level: "info", message: "worldinmotion: sent. a@x: held, b@x: ended" },
+    ]);
+  });
+
   it("sends a typed line to a picked target, and stops when either is not given", async () => {
     const { d, calls } = deps();
     fake.state.quickPickAnswers.push(pick("coder@buildbox"));
@@ -134,7 +148,7 @@ describe("sendSelection and askAboutSelection", () => {
       { to: "#ops", text: "Why does this fail?\n\nsrc/a.ts:1-1\none", kind: "task" },
       { to: "#ops", text: "src/a.ts:1-1\none", kind: "task" },
     ]);
-    expect(last()).toMatchObject({ message: "worldinmotion: sent. No recipients reported." });
+    expect(last()).toMatchObject({ level: "warning", message: "worldinmotion: not sent. No recipients reported." });
   });
 
   it("explains a send the secrets check refused, and other failures plainly", async () => {

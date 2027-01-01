@@ -62,6 +62,45 @@ body line with a bracket.
 
 ### Fixed
 
+- **VS Code: five repairs.** A second window shows and announces its own messages, not those of the first. A send that
+  every recipient refused is a warning, not "sent". A device that replaces a removed one under the same name
+  stays listed. The unread count no longer counts messages that are not kept. After a setting that cannot work,
+  the client is started again less and less often, not every second.
+- **`wim ci` watching GitHub no longer uses more memory with every run.**
+- **The A2A gateway keeps a canceled task canceled, and its time limit counts from the start.** A cancel during the
+  send to the mesh was undone when the send ended, and a send that hung held the task for ever.
+- **A restart of `wim bot` no longer resets what a cut-short call may have cost.** The cost of a call is written
+  down before it is made. After a crash the highest it could have cost stays charged to that day.
+- **`wim bot` keeps a result that arrives while the model answers,** and keeps `maxChars` also for the new message: a
+  longer one is declined.
+- **A CI notice is not lost when the provider's answer breaks off.** GitHub's or GitLab's keys count as fetched
+  only once they were read whole. Until then the notice is kept and checked again.
+- **`wim ci notify` no longer says more than it knows.** Its line in the job's log said "delivered now" for a notice
+  that was only handed over, and told a GitLab job that the session was offline, which the relay never says.
+- **`wim signer encrypt` and `decrypt` convert every mesh or change nothing.** A file that could not be read was
+  skipped, and after `decrypt` the messages it was needed for could never be read. A run that was cut short is
+  finished by running it again, and `decrypt` asks before it gives up a key that does not open.
+- **More files that cannot be read for a moment are no longer taken as empty.** wim could then forget other tasks
+  to answer, leases' names, running pauses or how to take a session back, or use up your approval of a held
+  message. `wim signer decrypt` stops instead of losing the keys of messages on their way.
+- **A very long branch or folder name with an emoji no longer hides the whole session card** from other devices.
+- **`wim test` passes in a temporary directory with a space in its name.**
+- **Ctrl-C ends `wim run` also when the agent ignores it.** Before, it could wait for ever.
+- **A dead connection is noticed within 90 seconds also after the computer's clock was set back.**
+- **The board keeps its settings when their file cannot be read.** `wim board on`, `wim board off` and `wim board slots`
+  now say so and change nothing. Before, they could write over the saved slot counts.
+- **VS Code shows a session's new name on its messages right after a rename,** and no longer misses messages when a
+  long history was rotated while the computer slept.
+- **`wim history` shows a receipt that came very fast also with a small `--limit`.**
+- **In Claude Code, "Give to Claude" keeps the message in the pane when Claude did not take it,** after a Stop for
+  one. Before, it was then marked as dealt with. And a message is not handed out a second time by `inbox`
+  after the plugin could not write how far it had got.
+- **An invite still works when another admin changes the mesh while it is being made.** Before, the new device
+  could be admitted and then never finish joining with that code.
+- **A message is no longer lost when this computer fails to read a file for a moment.** An unread message whose
+  file could not be read was passed over, deleted and reported as delivered, and one that waited for a new
+  roster, or was sealed to a key another session had just made, was dropped. They now wait and are tried again.
+  A file that cannot be read for 10 minutes on end no longer holds back what came after it, and the log names it.
 - **A reloaded Codex or Antigravity panel that gets another address is told which one it may have had.** Its
   first notice names the sessions of that folder that were renamed and are offline, with their unread
   messages, and how to take one back. Before, it said so only when there were two or more.

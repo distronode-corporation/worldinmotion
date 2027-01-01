@@ -345,7 +345,7 @@ describe("wim ci notify", () => {
     const relay = new RelayHarness();
     const t = term("/nonexistent-home", relay, { fetch: relayFetch }, { GITLAB_CI: "true", [GITLAB_TOKEN_VAR]: token(gitlabAudience(mesh, device)) });
     expect(await run(t, "ci", "notify", "--recipient", code, "--to", "deploys", "pipeline", "passed")).toBe(0);
-    expect(t.out).toEqual(["wim ci notify: sent to deploys, queued (it is offline now; kept up to 24 hours)."]);
+    expect(t.out).toEqual(["wim ci notify: sent to the relay for deploys. For a GitLab job the relay does not say whether it reached a session, waits for one or was dropped."]);
     expect(await run(t, "ci", "notify", "--recipient", code, "--to", "deploys", "--via", "gitlab", "--text", "again")).toBe(0);
     expect(t.out).toHaveLength(2);
   });

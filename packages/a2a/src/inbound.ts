@@ -328,11 +328,18 @@ export class InboundGateway {
     };
     if (!this.store.add(id, rec)) throw new A2AError(ErrorCode.internal, "Too many tasks in progress");
 
+    // The time counts from here, the send included, and a cancel ends the wait for the send too.
     const deadline = this.now() + this.timeoutMs;
+    rec.timer = setTimeout(
+      () => this.finish(rec, "TASK_STATE_FAILED", `No result from ${peer} before the deadline.`),
+      this.timeoutMs,
+    );
+    rec.timer.unref();
+    const ended = new Promise<undefined>((resolve) => rec.waiters.add(() => resolve(undefined)));
     this.inflight += 1;
-    let wimId: string;
+    let wimId: string | undefined;
     try {
-      wimId = (await this.opts.mesh.sendTask(peer, text, { deadline })).id;
+      wimId = (await Promise.race([this.opts.mesh.sendTask(peer, text, { deadline }), ended]))?.id;
     } catch (err) {
       this.log(`a2a: task ${id} to ${peer} not delivered: ${(err as Error).message}`);
       this.finish(rec, "TASK_STATE_FAILED", "The task could not be delivered to the mesh.");
@@ -340,15 +347,11 @@ export class InboundGateway {
     } finally {
       this.inflight -= 1;
     }
+    if (wimId === undefined) return { task: this.view(rec, p.configuration?.historyLength) };
     this.log(`a2a: task ${id} sent to ${peer} as ${wimId}`);
     this.setState(rec, "TASK_STATE_WORKING");
     rec.wimId = wimId;
     this.byWimId.set(wimId, id);
-    rec.timer = setTimeout(
-      () => this.finish(rec, "TASK_STATE_FAILED", `No result from ${peer} before the deadline.`),
-      this.timeoutMs,
-    );
-    rec.timer.unref();
     const early = this.early.get(wimId);
     if (early !== undefined) this.onResult(early);
     if (this.inflight === 0) this.early.clear();

@@ -898,13 +898,16 @@ async function moveCursor($: EngineInterface, spool: string, fresh: readonly str
     if (!claimed.has(name)) break
     last = name
   }
-  await update($, handed, list => list.filter(name => name > last))
   // What this pass handed over (its claims stand), for the pane's Recent list.
   const shown = seen.filter(item => claimed.has(item.name))
   if (shown.length > 0) await update($, recent, list => [...list, ...shown].slice(-RECENT_MAX))
-  if (last <= (await read($, cursor))) return
-  await update($, cursor, value => (last > value ? last : value))
-  await $.fs.write(`${spool}/${CURSOR_FILE}`, last)
+  // The file first: when it cannot be written, the claims stand and the next pass tries again. Were
+  // they let go, the client would hand the same items out again through its `inbox`.
+  if (last > (await read($, cursor))) {
+    await $.fs.write(`${spool}/${CURSOR_FILE}`, last)
+    await update($, cursor, value => (last > value ? last : value))
+  }
+  await update($, handed, list => list.filter(name => name > last))
 }
 
 /**
@@ -931,17 +934,24 @@ async function handOver($: EngineInterface, name: string): Promise<void> {
   const one = (await read($, relayed)).find(item => item.name === name)
   if (one === undefined) return
   await update($, relayed, list => list.map(item => (item.name === name ? { ...item, isShown: true } : item)))
-  if (await read($, busy)) {
-    const appended = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: one.text }] } })
-    if (appended.deny === undefined) await markRead($, [one.id])
-  } else {
-    // Dropped (a Stop stands): the button comes back for the person to press again.
-    void submitTurn($, one.text).then(
-      entered => (entered ? markRead($, [one.id]) : update($, relayed, list => list.map(item => (item.name === name ? { ...item, isShown: false } : item)))),
-      () => undefined,
-    )
+  const settle = async (isTaken: boolean) => {
+    if (isTaken) {
+      await markRead($, [one.id])
+      return dismissInClient($, one)
+    }
+    // Refused or dropped (a Stop stands): the button comes back for the person to press again.
+    await update($, relayed, list => list.map(item => (item.name === name ? { ...item, isShown: false } : item)))
   }
-  await dismissInClient($, one)
+  if (await read($, busy)) {
+    const isTaken = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: one.text }] } }).then(
+      row => row.deny === undefined,
+      () => false,
+    )
+    await settle(isTaken)
+  } else {
+    // Not waited for: the engine answers once the turn has started.
+    void submitTurn($, one.text).then(settle, () => settle(false)).catch(() => undefined)
+  }
 }
 
 /**

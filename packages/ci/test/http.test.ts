@@ -70,6 +70,24 @@ describe("HttpClient", () => {
     expect(server.seen.map((s) => s.headers["if-none-match"])).toEqual([undefined, 'W/"abc"']);
   });
 
+  it("forgets an answer that was not asked for again in an hour", async () => {
+    const { server, http, t } = await setup({ etag: true });
+    for (const p of ["/1", "/2"]) server.set(PATH + p, (req) => (req.headers["if-none-match"] === '"e"' ? { status: 304 } : { body: { p }, headers: { etag: '"e"' } }));
+    await http.getJson(`${URL_}/1`);
+    await http.getJson(`${URL_}/2`);
+    for (let i = 0; i < 3; i++) {
+      t.advance(30 * 60_000);
+      // Asked for all the time, and not changed: kept.
+      expect(await http.getJson(`${URL_}/2`)).toEqual({ p: "/2" });
+    }
+    await http.getJson(`${URL_}/1`);
+    expect(server.seen.map((s) => s.headers["if-none-match"])).toEqual([undefined, undefined, '"e"', '"e"', '"e"', undefined]);
+    expect((http as unknown as { cache: Map<string, unknown> }).cache.size).toBe(2);
+    t.advance(61 * 60_000);
+    await http.getJson(`${URL_}/2`);
+    expect((http as unknown as { cache: Map<string, unknown> }).cache.size).toBe(1);
+  });
+
   it("sends no If-None-Match without the etag option, and a stray 304 is an error", async () => {
     const { server, http } = await setup();
     server.set(PATH, { status: 304, headers: { etag: '"x"' } });

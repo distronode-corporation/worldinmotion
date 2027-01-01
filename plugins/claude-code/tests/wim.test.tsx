@@ -973,6 +973,22 @@ test('while idle, new items are submitted in order and the cursor moves', async 
   expect(w.submitted).toHaveLength(1)
 })
 
+test('a cursor that cannot be written is written later, with no new mail and nothing handed over twice', async ($, on) => {
+  const clock = mock.clock(on)
+  let isDenied = true
+  const w = world(on, { isWriteDenied: path => isDenied && path === `${SPOOL}/cursor` })
+  await $.session.start(START)
+  w.files.set(...item(1, 'once'))
+  await clock.advance(1000)
+  await clock.settle()
+  expect(w.files.has(`${SPOOL}/cursor`)).toBe(false)
+  isDenied = false
+  await clock.advance(250)
+  await clock.settle()
+  expect(w.files.get(`${SPOOL}/cursor`)).toBe('000000000001.json')
+  expect(w.submitted).toHaveLength(1)
+})
+
 test('while busy, items are appended, and the cursor moves', async ($, on) => {
   const clock = mock.clock(on)
   const w = world(on)
@@ -3008,12 +3024,39 @@ test("a relayed item the person hands over while a Stop stands gets its button b
   await clock.settle()
   expect(w.dropped).toHaveLength(1)
   expect(await ui.find({ key: 'deliver:000000000004.json' })).toBeDefined()
+  // Claude never got it, so the client is not told that the person is done with it.
+  const dismissed = () => w.files.has(`${DISMISS_DIR}/${ulidOf(4)}.dismiss`)
+  expect(dismissed()).toBe(false)
 
   isStopped = false
   await ui.press({ key: 'deliver:000000000004.json' })
   await clock.settle()
   expect(w.submitted).toHaveLength(1)
   expect(await ui.find({ key: 'deliver:000000000004.json' })).toBeUndefined()
+  expect(dismissed()).toBe(true)
+  await ui.unmount()
+})
+
+test('a relayed item that a running turn or the engine refuses gets its button back, and is not dismissed', async ($, on) => {
+  const clock = mock.clock(on)
+  let isFailing = true
+  const w = world(on, { failSubmit: () => isFailing })
+  on('session.append', { door: 'note' }, () => ({ deny: 'not as a row' }))
+  await $.session.start(START)
+  w.files.set(...item(4, 'pipeline 812 failed', { relayed: true, from: 'ci@build' }))
+  await clock.advance(250)
+  await clock.settle()
+  const ui = await mountOpen($, 'terminal')
+  const press = async () => {
+    await ui.press({ key: 'deliver:000000000004.json' })
+    await clock.settle()
+    expect(await ui.find({ key: 'deliver:000000000004.json' })).toBeDefined()
+    expect(w.files.has(`${DISMISS_DIR}/${ulidOf(4)}.dismiss`)).toBe(false)
+  }
+  await press()
+  isFailing = false
+  await $.turn.start({ text: 'work', turnId: 't1' })
+  await press()
   await ui.unmount()
 })
 

@@ -8,7 +8,7 @@
 
 import { isUlid, sanitizeForDisplay, type FileInfo } from "@worldinmotion/protocol";
 import { join } from "node:path";
-import { listDir, listFiles, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeEmpty, writeJson, type FsEnv } from "./fsx.ts";
+import { listDir, listFiles, readJson, readText, readUndamaged, removeFile, tryRemove, withLock, writeAtomic, writeEmpty, writeJson, type FsEnv } from "./fsx.ts";
 import type { Pause } from "./breaker.ts";
 import type { Decision } from "./decisions.ts";
 import type { HistoryEntry } from "./history.ts";
@@ -76,18 +76,19 @@ export class HeldBox {
     await writeJson(this.path(item.id), item, this.env);
   }
 
+  /** One held item; undefined when it is not held or its file is damaged. Rejects when it cannot be read now. */
   async get(id: string): Promise<HeldItem | undefined> {
     if (!isUlid(id)) return undefined;
-    const raw = (await readJson(this.path(id)).catch(() => undefined)) as HeldItem | undefined;
+    const raw = (await readUndamaged(this.path(id))) as HeldItem | undefined;
     return raw?.id === id ? raw : undefined;
   }
 
-  /** Held items, oldest first. */
+  /** Held items, oldest first. One that cannot be read now is left out; `count` has it. */
   async list(): Promise<HeldItem[]> {
     const out: HeldItem[] = [];
     for (const name of (await listDir(this.dir)).sort()) {
       const id = name.endsWith(".json") ? name.slice(0, -5) : "";
-      const item = await this.get(id);
+      const item = await this.get(id).catch(() => undefined);
       if (item !== undefined) out.push(item);
     }
     return out.sort((a, b) => a.at - b.at);
@@ -145,15 +146,15 @@ export class HeldBox {
 
   /**
    * Signed decisions left by other processes, consumed as they are read: what each file holds,
-   * unchecked (the session checks the signature). One that cannot be removed yet waits for the next pass.
+   * unchecked (the session checks the signature). One that cannot be read or removed yet waits for the next pass.
    */
   async takeDecisions(): Promise<unknown[]> {
     const out: unknown[] = [];
     for (const name of (await listFiles(this.dir)).sort()) {
       if (!/^[0-9A-Z]{26}\.decision$/.test(name)) continue;
       const path = join(this.dir, name);
-      const raw = await readJson(path).catch(() => undefined);
-      if (await tryRemove(path, this.env)) out.push(raw);
+      const read = await readUndamaged(path).then((raw) => ({ raw }), () => undefined);
+      if (read !== undefined && (await tryRemove(path, this.env))) out.push(read.raw);
     }
     return out;
   }

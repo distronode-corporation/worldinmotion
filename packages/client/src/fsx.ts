@@ -222,6 +222,49 @@ export async function readJson(path: string): Promise<unknown> {
   return parsed.value;
 }
 
+/**
+ * readJson where a damaged file counts as none. A read that failed rejects all the same (the system's
+ * error has a code): the file may be whole, so nothing is concluded from it, deleted or written over it.
+ */
+export async function readUndamaged(path: string): Promise<unknown> {
+  return readJson(path).catch((error: unknown) => {
+    if (code(error) !== undefined) throw error;
+    return undefined;
+  });
+}
+
+/** How long a file whose reads keep failing holds back what came after it. */
+const GIVE_UP_MS = 10 * 60_000;
+/** Failures further apart than this are not one fault: nobody looked in between. */
+const ONE_FAULT_MS = 60_000;
+
+/**
+ * The files whose reads fail now, by path, each since its first failed read (`performance.now()`,
+ * which setting the clock does not move). Kept in the process: a restart starts the time again.
+ */
+export class FailedReads {
+  private readonly since = new Map<string, { first: number; last: number; over: boolean }>();
+
+  /**
+   * Notes that a read of `path` failed: `waits` while what came after it is to wait for it, `gives_up`
+   * once, when its reads have failed for GIVE_UP_MS, and `given_up` from then on.
+   */
+  failed(path: string): "waits" | "gives_up" | "given_up" {
+    const now = performance.now();
+    const was = this.since.get(path);
+    if (was?.over === true) return "given_up";
+    const first = was !== undefined && now - was.last <= ONE_FAULT_MS ? was.first : now;
+    const over = now - first >= GIVE_UP_MS;
+    this.since.set(path, { first, last: now, over });
+    return over ? "gives_up" : "waits";
+  }
+
+  /** Notes that `path` was read, or is not there. */
+  worked(path: string): void {
+    this.since.delete(path);
+  }
+}
+
 export async function writeJson(path: string, value: unknown, env: FsEnv = realFsEnv): Promise<void> {
   await writeAtomic(path, `${JSON.stringify(value, null, 1)}\n`, env);
 }

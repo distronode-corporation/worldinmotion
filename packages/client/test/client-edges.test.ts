@@ -16,12 +16,13 @@ import {
 } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishRoster } from "../src/admin.ts";
 import { MeshSession, PARKED_MAX } from "../src/client.ts";
 import { fsOps } from "../src/fsx.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionKeys } from "../src/session.ts";
+import { SignerError } from "../src/signer.ts";
 import type { SpoolItem } from "../src/spool.ts";
 import { FS, makeMesh, newDevice, openSession, prekeysOf, RelayHarness, scratch, sessionOpts, sleep, until, type TestDevice, rosterSeqs, keysOf, breakerOf } from "./helpers.ts";
 
@@ -34,8 +35,14 @@ import { FS, makeMesh, newDevice, openSession, prekeysOf, RelayHarness, scratch,
 const MANY_DEVICES_MS = 60_000;
 
 const realRm = fsOps.rm;
+const realRead = fsOps.readFile;
+const realRename = fsOps.rename;
+const realNow = performance.now.bind(performance);
 const open: MeshSession[] = [];
+beforeEach(() => void vi.spyOn(performance, "now").mockImplementation(() => realNow() + ahead));
 afterEach(async () => {
+  ahead = 0;
+  Object.assign(fsOps, { readFile: realRead, rename: realRename });
   for (const s of open.splice(0)) await s.stop().catch(() => undefined);
 });
 
@@ -76,11 +83,11 @@ function rewriteOnce(relay: RelayHarness, match: (f: Record<string, unknown>) =>
   };
 }
 
-async function pair(trust = true) {
+async function pair(trust = true, more: Partial<Parameters<typeof openSession>[3]> = {}) {
   const relay = new RelayHarness();
   const { mesh, devices } = await makeMesh(relay, ["one", "two"], { trust });
   const a = await session(devices[0]!, mesh, relay, { name: "a", userHome: "/none" });
-  const b = await session(devices[1]!, mesh, relay, { name: "b" });
+  const b = await session(devices[1]!, mesh, relay, { name: "b", ...more });
   return { relay, mesh, devices, a, b };
 }
 
@@ -200,6 +207,205 @@ describe("rosters from the relay", () => {
     relay.inject(mesh, JSON.stringify({ t: "card", msg: seal(a, b) }));
     await until(() => relay.sentByClients.some((t) => t.startsWith('{"t":"cards.get"')));
     await until(async () => (await b.listPeers()).find((p) => p.address === "a@one")?.card?.cwd === "w");
+  });
+});
+
+/** Every read of a file whose path ends so fails as a bad disk does, until the function returned is called. */
+function unreadable(...ends: string[]): () => void {
+  fsOps.readFile = (p) => (ends.some((e) => p.endsWith(e)) ? Promise.reject(Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" })) : realRead(p));
+  return () => void (fsOps.readFile = realRead);
+}
+/** Written an hour ago, as is normal for mail that waits. */
+const hourOld = (path: string): Promise<void> => fs.utimes(path, Date.now() / 1000 - 3600, Date.now() / 1000 - 3600);
+const MINUTE = 60_000;
+/** Puts the clock that times failed reads forward. */
+let ahead = 0;
+const pass = async (ms: number, look: () => Promise<unknown>): Promise<void> => {
+  for (const end = ahead + ms; ahead < end; ) {
+    ahead = Math.min(end, ahead + MINUTE / 2);
+    await look();
+  }
+};
+
+describe("a file that cannot be read for now", () => {
+  it("in the spool holds back what came after it: nothing is taken past it", async () => {
+    const { a, b } = await pair();
+    const [first, second] = [seal(a, b), seal(a, b)];
+    await b.receive(first);
+    await b.receive(second);
+    const readable = unreadable("000000000001.json");
+    expect(await b.inbox(false)).toEqual([]);
+    expect(await b.holdsNothing()).toBe(false);
+    readable();
+    expect((await b.inbox(false)).map((i) => i.id)).toEqual([first.id, second.id]);
+    expect(await b.inbox(true)).toEqual([]);
+  });
+
+  it("passed by the cursor, stays: no receipt says it was delivered, and it is not deleted", async () => {
+    const { a, b } = await pair();
+    await b.receive(seal(a, b));
+    const readable = unreadable("000000000001.json");
+    await b.take(1);
+    expect(await fs.readdir(b.files.spoolDir)).toContain("000000000001.json");
+    readable();
+    await b.take(1);
+    await b.tick();
+    expect(await fs.readdir(b.files.spoolDir)).not.toContain("000000000001.json");
+  });
+
+  it("in the spool for 10 minutes is given up, once: it is set aside, the log names it, and it is read from there if it ever can be", async () => {
+    const logs: string[] = [];
+    const { a, b } = await pair(true, { log: (l) => void logs.push(l) });
+    const [first, second] = [seal(a, b), seal(a, b)];
+    await b.receive(first);
+    await b.receive(second);
+    const path = join(b.files.spoolDir, "000000000001.json");
+    await hourOld(path);
+    const aside = join(b.files.dir, "relayed", "000000000001.json");
+    const readable = unreadable("000000000001.json");
+    const look = (): Promise<unknown> => b.inbox(true);
+    await look();
+    await pass(9 * MINUTE, look);
+    expect(await b.inbox(true)).toEqual([]);
+    // Where it is set aside cannot be written: it stays, and that is tried again.
+    fsOps.rename = () => Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" }));
+    await pass(2 * MINUTE, look);
+    expect(await b.inbox(true)).toEqual([]);
+    fsOps.rename = realRename;
+    expect((await b.inbox(false)).map((i) => i.id)).toEqual([second.id]);
+    expect(await b.inbox(true)).toEqual([]);
+    expect(logs.filter((l) => l.includes("gave up"))).toEqual([expect.stringContaining(aside)]);
+    readable();
+    expect((await b.inbox(false)).map((i) => i.id)).toEqual([first.id]);
+    expect(await b.inbox(true)).toEqual([]);
+  });
+
+  it("in the spool for two seconds is not given up, however old the file, nor for two faults with a read or an hour between", async () => {
+    const { a, b } = await pair();
+    const sent = [seal(a, b), seal(a, b)];
+    for (const m of sent) await b.receive(m);
+    await hourOld(join(b.files.spoolDir, "000000000001.json"));
+    const fault = async (ms: number): Promise<void> => {
+      const readable = unreadable("000000000001.json");
+      expect(await b.inbox(true)).toEqual([]);
+      await pass(ms, () => b.inbox(true));
+      expect(await b.inbox(true)).toEqual([]);
+      readable();
+    };
+    await fault(2000);
+    // Nobody looks for an hour.
+    ahead += 60 * MINUTE;
+    await fault(9 * MINUTE);
+    expect(await b.inbox(true)).toHaveLength(2);
+    await fault(9 * MINUTE);
+    expect((await b.inbox(false)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+    expect(await fs.readdir(join(b.files.dir, "relayed")).catch(() => [])).toEqual([]);
+  });
+
+  it("in the spool, is looked at again by housekeeping, and set aside only when nothing before it waits", async () => {
+    const { a, b } = await pair();
+    const sent = [seal(a, b), seal(a, b), seal(a, b)];
+    for (const m of sent) await b.receive(m);
+    const readable = unreadable("000000000002.json");
+    await b.inbox(true);
+    await pass(11 * MINUTE, () => b.tick());
+    expect((await b.inbox(true)).map((i) => i.id)).toEqual([sent[0]!.id]);
+    readable();
+    await b.tick();
+    expect((await b.inbox(false)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+  });
+
+  const park = async (b: MeshSession, msg: SendFrame): Promise<string> => {
+    const path = join(b.files.behindDir, `${msg.id}.json`);
+    await fs.mkdir(b.files.behindDir, { recursive: true });
+    await fs.writeFile(path, JSON.stringify(msg));
+    return path;
+  };
+  const retry = (b: MeshSession): Promise<void> => (b as unknown as { retryParked(): Promise<void> }).retryParked();
+
+  it("parked, is kept with everything its sender sent after it, and all of it is delivered in order", async () => {
+    const { a, b } = await pair();
+    const sid = ulid();
+    const sent = [1, 2, 3].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
+    await park(b, sent[0]!);
+    await park(b, sent[1]!);
+    const readable = unreadable(`${sent[0]!.id}.json`);
+    await retry(b);
+    expect(await fs.readdir(b.files.behindDir)).toHaveLength(2);
+    // A new one is not taken either: the relay brings it again, as after any fault of this computer.
+    await expect(b.receive(sent[2]!)).rejects.toThrow("EIO");
+    readable();
+    expect(await b.receive(sent[2]!)).toBe("accepted");
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+    expect(await fs.readdir(b.files.behindDir)).toEqual([]);
+  });
+
+  it("parked, is tried again by housekeeping, also after a signer that did not answer", async () => {
+    const { a, b } = await pair();
+    const sid = ulid();
+    const sent = [1, 2].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
+    for (const m of sent) await park(b, m);
+    const inner = b as unknown as { openFresh(m: SendFrame): Promise<unknown> };
+    const real = inner.openFresh.bind(b);
+    inner.openFresh = (m) => (m.id === sent[0]!.id ? Promise.reject(new SignerError("timeout", "the signer did not answer")) : real(m));
+    await retry(b);
+    expect(await fs.readdir(b.files.behindDir)).toHaveLength(2);
+    inner.openFresh = real;
+    await b.tick();
+    await until(async () => (await unread(b)).length === 2);
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+  });
+
+  it("parked, is given up after 10 minutes, once: the log names it, and the mail after it comes", async () => {
+    const logs: string[] = [];
+    const { a, b } = await pair(true, { log: (l) => void logs.push(l) });
+    const sid = ulid();
+    const sent = [1, 2, 3].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
+    const path = await park(b, sent[0]!);
+    await hourOld(path);
+    await park(b, sent[1]!);
+    unreadable(`${sent[0]!.id}.json`);
+    await retry(b);
+    await pass(9 * MINUTE, () => retry(b));
+    expect(await unread(b)).toEqual([]);
+    await pass(2 * MINUTE, () => retry(b));
+    expect((await unread(b)).map((i) => i.id)).toEqual([sent[1]!.id]);
+    ahead += 60 * MINUTE;
+    await retry(b);
+    expect(await b.receive(sent[2]!)).toBe("accepted");
+    expect(await fs.readdir(b.files.behindDir)).toEqual([`${sent[0]!.id}.json`]);
+    expect(logs.filter((l) => l.includes("gave up"))).toEqual([expect.stringContaining(path)]);
+    // While it waited that was said once too, not at each retry.
+    expect(logs.filter((l) => l.includes("kept for the next retry"))).toHaveLength(1);
+  });
+
+  it("parked an hour ago, for two seconds, is not given up: nothing is lost", async () => {
+    const { a, b } = await pair();
+    const sid = ulid();
+    const sent = [1, 2].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
+    for (const m of sent) await hourOld(await park(b, m));
+    // As Node names an error it does not know, such as a stale handle of a network folder.
+    const readable = unreadable(`${sent[0]!.id}.json`);
+    const failing = fsOps.readFile;
+    fsOps.readFile = (p) => failing(p).catch((e: NodeJS.ErrnoException) => Promise.reject(e.code === "EIO" ? Object.assign(e, { code: "Unknown system error -116" }) : e));
+    await retry(b);
+    ahead += 2000;
+    await retry(b);
+    expect(await unread(b)).toEqual([]);
+    readable();
+    await retry(b);
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+  });
+
+  it("with this device's prekeys: a message sealed to one that is not read yet is not dropped", async () => {
+    const { a, b } = await pair();
+    const msg = seal(a, b);
+    // A sibling session made that prekey: this one has to read it from the file.
+    (b as unknown as { prekeys: { held: unknown[] } }).prekeys.held = [];
+    const readable = unreadable("prekeys.json");
+    await expect(b.receive(msg)).rejects.toThrow("EIO");
+    readable();
+    expect(await b.receive(msg)).toBe("accepted");
   });
 });
 

@@ -820,6 +820,27 @@ describe("wim run: stopping", () => {
     expect(await presence(dir)).toMatch(MARK);
   });
 
+  it("an agent that ignores the cancel and being stopped is killed by force, and the run ends", async () => {
+    const w = await world();
+    const dir = await opened(w);
+    const fake = new FakeAgent();
+    fake.exitOnEof = false;
+    fake.exitOnKill = false;
+    const r = start(w, fake);
+    const played = fake.play([...SETUP, ...prompt("idle"), { from: "test", wait: "abort" }, { from: "client", method: "session/cancel" }]);
+    await wakeAt(r, fake, dir, "idle");
+    await fake.reached("abort");
+    r.stop.abort();
+    fake.go("abort");
+    await played;
+    await r.clock.tick(CANCEL_MS);
+    await r.clock.tick(EXIT_MS);
+    await r.clock.tick(EXIT_MS);
+    expect(await r.done).toBe(0);
+    expect(fake.forced).toBe(1);
+    expect(await presence(dir)).toMatch(MARK);
+  });
+
   it("a cancelled turn that ends in time is not killed when the cancel timer fires later", async () => {
     const w = await world();
     const dir = await opened(w);

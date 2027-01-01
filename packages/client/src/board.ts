@@ -49,9 +49,16 @@ export function isLanguage(x: unknown): x is string {
 
 const isSlots = (n: unknown): boolean => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= SLOTS_MAX;
 
-/** The settings as saved; one that is missing or cannot be read is off. */
-export async function readBoardSettings(root: string): Promise<BoardSettings> {
-  const raw = (await readJson(join(root, BOARD_FILE)).catch(() => undefined)) as { v?: unknown; lines?: unknown; language?: unknown; slots?: unknown } | null | undefined;
+/**
+ * The settings as saved; one that is missing or cannot be read is off. For a change (`changing`) a
+ * file that is there and cannot be read is an error: written over, its settings would be gone.
+ */
+export async function readBoardSettings(root: string, changing = false): Promise<BoardSettings> {
+  const path = join(root, BOARD_FILE);
+  const raw = (await readJson(path).catch((error: unknown) => {
+    if (changing) throw new SetupError(`the board's settings cannot be read, so nothing was changed: ${(error as Error).message} (${path})`);
+  })) as { v?: unknown; lines?: unknown; language?: unknown; slots?: unknown } | null | undefined;
+  if (changing && raw !== undefined && raw?.v !== 1) throw new SetupError(`the board's settings are not in a form this version knows, so nothing was changed: ${path}. Delete the file to start over.`);
   if (raw?.v !== 1) return { lines: false, slots: {} };
   const slots = Object.fromEntries(Object.entries(raw.slots ?? {}).filter(([, n]) => isSlots(n))) as Record<string, number>;
   return { lines: raw.lines === true, ...(raw.lines === true && isLanguage(raw.language) ? { language: raw.language } : {}), slots };
@@ -331,7 +338,7 @@ const usage = (): SetupError => new SetupError(`usage: ${BOARD_USAGE}`);
 async function change(d: BoardDeps, to: (s: BoardSettings) => BoardSettings): Promise<void> {
   await d.usable();
   const path = join(d.root, BOARD_FILE);
-  await withLock(`${path}.lock`, async () => writeJson(path, { v: 1, ...to(await readBoardSettings(d.root)) }, d.fsEnv), d.fsEnv);
+  await withLock(`${path}.lock`, async () => writeJson(path, { v: 1, ...to(await readBoardSettings(d.root, true)) }, d.fsEnv), d.fsEnv);
 }
 
 /** What a person turning sharing on is told before saying yes. */

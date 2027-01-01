@@ -360,6 +360,18 @@ describe("SendMessage to a mesh peer", () => {
     });
   });
 
+  it("counts the time a send to the mesh takes, and ends a task whose send never ends", async () => {
+    const { mesh, rpc, submit } = await setup({ taskTimeoutMs: 40 });
+    let release!: () => void;
+    mesh.holdSends = new Promise((r) => (release = r));
+    const t = await submit("slow to send");
+    expect(t.status).toMatchObject({ state: "TASK_STATE_FAILED", message: { parts: [{ text: "No result from reviewer@laptop before the deadline." }] } });
+    release();
+    await until(() => (mesh.sent.length === 1 ? true : undefined));
+    mesh.result({ reply_to: mesh.sent[0]!.id, status: "done", text: "late", from: "reviewer@laptop" });
+    expect((await rpc("GetTask", { id: t.id })).body.result.status.state).toBe("TASK_STATE_FAILED");
+  });
+
   it("fails a task whose peer never answers before the deadline", async () => {
     const { rpc, mesh } = await setup({ taskTimeoutMs: 40 });
     const r = await rpc("SendMessage", { message: message("hello?", { worldinmotion: { to: "reviewer@laptop" } }) });
@@ -597,6 +609,20 @@ describe("task store", () => {
 });
 
 describe("CancelTask", () => {
+  it.each([undefined, new Error("not connected")])("keeps a task canceled whose send to the mesh ends later (%s)", async (error) => {
+    const { rpc, mesh, submit } = await setup();
+    let end!: () => void;
+    mesh.holdSends = new Promise((resolve, reject) => (end = () => (error === undefined ? resolve() : reject(error))));
+    const sending = submit("slow to send");
+    await until(() => (mesh.attempts === 1 ? true : undefined));
+    const { id } = (await rpc("ListTasks", {})).body.result.tasks[0];
+    expect((await rpc("CancelTask", { id })).body.result.status.state).toBe("TASK_STATE_CANCELED");
+    end();
+    expect((await sending).status.state).toBe("TASK_STATE_CANCELED");
+    mesh.result({ reply_to: "01WIMTASK00000000000000001", status: "done", text: "late", from: "reviewer@laptop" });
+    expect((await rpc("GetTask", { id })).body.result.status.state).toBe("TASK_STATE_CANCELED");
+  });
+
   it("cancels a working task once, and drops its later result", async () => {
     const { rpc, mesh, submit } = await setup();
     const t = await submit("x");
