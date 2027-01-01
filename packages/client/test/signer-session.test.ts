@@ -15,7 +15,7 @@ import { agentDir, agentEndpoint, endpointFiles, startLockPath, writeAgentSettin
 import { decryptDevice, encryptDevice } from "../src/agentcli.ts";
 import { promoteDevice } from "../src/admin.ts";
 import type { MeshSession } from "../src/client.ts";
-import { fsOps, withLock } from "../src/fsx.ts";
+import { fsOps, whileBusy, withLock } from "../src/fsx.ts";
 import { Home, type Device } from "../src/home.ts";
 import { localDeviceKeyring, NeedsSigner } from "../src/keyring.ts";
 import { MeshFiles } from "../src/mesh.ts";
@@ -364,13 +364,13 @@ describe("sessions through the signer", () => {
     // A retry started inside another frame's check does not hand that frame the parked one's failure.
     await expect(inner.retryParked()).resolves.toBeUndefined();
     // A listing that fails is logged, not left unhandled.
-    await fs.rename(a.files.behindDir, `${a.files.behindDir}.aside`);
+    await whileBusy(() => fs.rename(a.files.behindDir, `${a.files.behindDir}.aside`), process.platform);
     await fs.writeFile(a.files.behindDir, "not a directory");
     inner.retryParkedLater();
     await inner.inbound;
     expect(logs.some((l) => l.startsWith("wim: parked messages kept for the next retry: ENOTDIR"))).toBe(true);
     await fs.rm(a.files.behindDir);
-    await fs.rename(`${a.files.behindDir}.aside`, a.files.behindDir);
+    await whileBusy(() => fs.rename(`${a.files.behindDir}.aside`, a.files.behindDir), process.platform);
     // Unlocked (a new signer): the next connection's ready retries it.
     await server.close();
     await serve(one);

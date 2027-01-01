@@ -24,7 +24,7 @@ import { runHosted } from "../src/run.ts";
 import { listSessions, SessionFiles, SessionKeys } from "../src/session.ts";
 import { readSaid, readWork, say, sessionOpened, turnBegan, turnGoesOn, turnOver, WORK_FILE, type Work } from "../src/work.ts";
 import { Clock, FakeAgent, type Step } from "./acp-fake.ts";
-import { fsOps } from "../src/fsx.ts";
+import { fsOps, whileBusy } from "../src/fsx.ts";
 import { cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -358,11 +358,11 @@ describe("the board tool", () => {
     // Cut to the room the pane has; none of it is asked without the token, and a directory that cannot be read is an error.
     expect(((await board({ columns: 50 })).json as typeof seen).rows[1]!["words"]).toMatch(/^Agent says "Fixing .*…" \(under 1 min ago\)$/);
     expect((await call("_internal", { op: "board", args: {} })).error).toBe(true);
-    await fs.rename(mesh.sessionsDir, `${mesh.sessionsDir}.aside`);
+    await whileBusy(() => fs.rename(mesh.sessionsDir, `${mesh.sessionsDir}.aside`), process.platform);
     await fs.writeFile(mesh.sessionsDir, "");
     expect((await board()).error).toBe(true);
     await fs.rm(mesh.sessionsDir);
-    await fs.rename(`${mesh.sessionsDir}.aside`, mesh.sessionsDir);
+    await whileBusy(() => fs.rename(`${mesh.sessionsDir}.aside`, mesh.sessionsDir), process.platform);
   });
 
   it("a session opens although its status cannot be written", async () => {

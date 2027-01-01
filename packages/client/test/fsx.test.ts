@@ -6,7 +6,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { claimLock, durability, ensureDir, fsOps, listDir, lockHeld, readJson, readText, releaseLock, removeFile, tryRemove, tryTake, whileBusy, withLock, writeAtomic, writeEmpty, writeJson, writeNew } from "../src/fsx.ts";
-import { FS, POSIX, scratch } from "./helpers.ts";
+import { FS, POSIX, POSIX_VIEW, scratch } from "./helpers.ts";
 
 const realRename = fsOps.rename;
 const realKill = fsOps.kill;
@@ -216,7 +216,8 @@ describe("reads", () => {
     await fs.writeFile(p, "x");
     expect([await tryTake(p), await tryTake(p)]).toEqual([true, false]);
     await fs.mkdir(p);
-    await expect(tryTake(p)).rejects.toThrow();
+    // Windows says of a directory what it says of a file in use, and that is no error there (tryRemove).
+    await expect(tryTake(p, { platform: POSIX_VIEW, pid: 1 })).rejects.toThrow();
   });
 
   it("parses JSON strictly", async () => {
