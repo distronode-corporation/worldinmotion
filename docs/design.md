@@ -498,7 +498,7 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   (`formerly` in `session.json`, at most 16, each for as long as a message can still be fresh) and takes a
   message, or a CI notice, that names one and was sent before the address was given up. The same holds
   when a `ready` gives it another name. An address it asked for in a rename is one of them from before the
-  relay is asked until that refuses it: with no answer, the relay may have done it. The next `ready` says
+  relay is asked until that refuses it (a seventeenth, if need be): with no answer, the relay may have done it. The next `ready` says
   which name the session has. A 2.x relay then gives the old one back; mail it took for the other still arrives.
 - **A join, a leave, a rename or a question for the session's own row that is not answered in time** ends the
   connection at once. The relay's answers do not say which request they are for, so a late one would be taken

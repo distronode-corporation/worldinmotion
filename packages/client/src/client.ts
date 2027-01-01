@@ -1372,17 +1372,24 @@ export class MeshSession extends EventEmitter {
   /**
    * What to save along with the address `next`: the one it takes the place of, if this session had one,
    * beside those before it, one that was only asked for among them. Each is kept for as long as a message
-   * sent to it can still be fresh.
+   * sent to it can still be fresh; one that has a deadline keeps it, also when it was asked for again.
    */
   private giveUp(next: string): { formerly?: FormerAddress[] } {
     const { address: old, formerly } = this.state;
-    const asked = formerly?.some((f) => f.until === ASKED_FOR) === true;
-    if (!asked && (old === undefined || old === next)) return {};
+    // One without an address never had a `ready`, so it has asked for none either.
+    if (old === undefined || (old === next && formerly?.some((f) => f.until === ASKED_FOR) !== true)) return {};
     const now = this.now() + this.relayOffset;
     // A sender's clock may be ahead of the relay's by this much.
     const until = now + LIMITS.authSkewMs;
-    const before = (formerly ?? []).filter((f) => f.address !== old && f.address !== next && f.until > now - LIMITS.messageMaxAgeMs).map((f) => ({ ...f, until: Math.min(f.until, until) }));
-    return { formerly: [...before, ...(old === undefined || old === next ? [] : [{ address: old, until }])].slice(-FORMERLY_MAX) };
+    const kept = new Map<string, number>();
+    for (const f of [...(formerly ?? []), { address: old, until }]) {
+      if (f.address === next || f.until <= now - LIMITS.messageMaxAgeMs) continue;
+      const own = kept.get(f.address) ?? 0;
+      // The newest comes last.
+      kept.delete(f.address);
+      kept.set(f.address, Math.max(own, f.until === ASKED_FOR ? until : f.until));
+    }
+    return { formerly: [...kept].map(([address, till]) => ({ address, until: till })).slice(-FORMERLY_MAX) };
   }
 
   get roster(): Roster {
@@ -4928,12 +4935,20 @@ export class MeshSession extends EventEmitter {
       const link = await this.ready();
       const me = this.roster.devices.find((d) => d.id === this.device.id)!;
       const want = `${name}@${me.name}`;
-      // Written first, as a room is: without an answer, mail that the relay took for the new name is this session's too.
-      const formerly = this.state.formerly ?? [];
-      await this.save({ formerly: [...formerly.filter((f) => f.address !== want), { address: want, until: ASKED_FOR }].slice(-FORMERLY_MAX) });
+      // Written first, as a room is: without an answer, mail that the relay took for the new name is this session's
+      // too. One more than FORMERLY_MAX for now: giveUp leaves the oldest out once the outcome is known.
+      const isNew = want !== this.address;
+      const undo = (): Promise<void> => this.save({ formerly: this.state.formerly!.filter((f) => f.until !== ASKED_FOR) });
+      if (isNew) {
+        await this.save({ formerly: [...(this.state.formerly ?? []), { address: want, until: ASKED_FOR }] }).catch(async (error: unknown) => {
+          // Not asked for, then. One of the two files may have it all the same.
+          await undo().catch(ignore);
+          throw error;
+        });
+      }
       const answer = await this.askInTurn(link, { t: "rename", name }, (f) => f.t === "peer" && f.peer.sid === this.sid && f.peer.address === want);
       if (answer.t === "error") {
-        await this.save({ formerly });
+        if (isNew) await undo();
         throw relayRefusal("rename refused", answer);
       }
       await this.save({ name, address: want, ...this.renamedTo(name), ...this.giveUp(want) });

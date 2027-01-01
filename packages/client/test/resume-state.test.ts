@@ -437,6 +437,111 @@ describe("a session whose key is known", () => {
     expect([s.address, s.state.rooms]).toEqual(["writer@one", ["#ops"]]);
   }, 30_000);
 
+  const sixteen = () => Array.from({ length: 16 }, (_, i) => ({ address: `n${i}@one`, until: Date.now() + i }));
+  const deadline = (s: MeshSession, address: string) => Math.max(...s.state.formerly!.filter((f) => f.address === address).map((f) => f.until));
+
+  it("keeps the deadline of an address it gave up when the clock is set back before the next rename", async () => {
+    const w = await world("key");
+    let offset = 0;
+    const s = await hasty(w, { answerMs: 5000, now: () => Date.now() + offset });
+    const late = keepBack(w, (frame) => frame.startsWith('{"t":"deliver"'));
+    await w.peer.send("one-key@one", "BEFORE BOTH RENAMES");
+    await s.rename("writer");
+    const first = deadline(s, "one-key@one");
+    offset = -6 * 60_000;
+    await s.rename("author");
+    expect(deadline(s, "one-key@one")).toBe(first);
+    late();
+    await comes(s, "BEFORE BOTH RENAMES");
+  }, 30_000);
+
+  it.each(["refused", "not answered"] as const)("keeps the later deadline that an address has of its own when a rename to it is %s", async (how) => {
+    const w = await world("key");
+    const s = await hasty(w);
+    const own = { address: "writer@one", until: Date.now() + 4 * LIMITS.authSkewMs };
+    s.state = { ...s.state, formerly: [own, { address: "n@one", until: Date.now() }] };
+    w.relay.toRelay = (frame) => {
+      if (!frame.startsWith('{"t":"rename"')) return frame;
+      if (how === "refused") w.relay.inject(w.mesh, JSON.stringify({ t: "error", code: "name_taken", message: "taken", ref: "rename" }));
+      return undefined;
+    };
+    await expect(s.rename("writer")).rejects.toThrow(how === "refused" ? "rename refused" : "in time");
+    w.relay.toRelay = undefined;
+    await s.ready(5000);
+    expect([s.address, deadline(s, "writer@one"), s.state.formerly!.length]).toEqual(["one-key@one", own.until, 2]);
+  }, 30_000);
+
+  it.each(["done", "refused", "not answered"] as const)("writes nothing for a rename to the name it has, and says nothing of it (%s)", async (how) => {
+    const w = await world("key");
+    const s = await hasty(w);
+    const formerly = sixteen();
+    s.state = { ...s.state, formerly };
+    w.relay.toRelay = (frame) => {
+      if (how === "done" || !frame.startsWith('{"t":"rename"')) return frame;
+      if (how === "refused") w.relay.inject(w.mesh, JSON.stringify({ t: "error", code: "limited", message: "slow down", ref: "rename" }));
+      return undefined;
+    };
+    const renamed = s.rename("one-key");
+    if (how === "done") expect(await renamed).toBe("one-key@one");
+    else await expect(renamed).rejects.toThrow(how === "refused" ? "rename refused" : "in time");
+    w.relay.toRelay = undefined;
+    await s.ready(5000);
+    await s.settled();
+    expect([s.state.formerly, await notices(s)]).toEqual([formerly, []]);
+  }, 30_000);
+
+  it.each(["refused", "done", "stopped"] as const)("leaves out the oldest of 16 former addresses only once it is known that there is one more (%s)", async (how) => {
+    const w = await world("key");
+    const s = await hasty(w);
+    const formerly = sixteen();
+    s.state = { ...s.state, formerly };
+    let asked: string[] | undefined;
+    w.relay.toRelay = (frame) => {
+      if (!frame.startsWith('{"t":"rename"')) return frame;
+      asked = s.state.formerly!.map((f) => f.address);
+      if (how === "refused") w.relay.inject(w.mesh, JSON.stringify({ t: "error", code: "name_taken", message: "taken", ref: "rename" }));
+      return how === "done" ? frame : undefined;
+    };
+    const renamed = s.rename("writer").catch((e: unknown) => e);
+    await until(() => asked !== undefined);
+    expect(asked).toEqual([...formerly.map((f) => f.address), "writer@one"]);
+    const names = (x: MeshSession) => x.state.formerly!.map((f) => f.address);
+    const rest = formerly.slice(1).map((f) => f.address);
+    if (how !== "stopped") {
+      await renamed;
+      expect(names(s)).toEqual(how === "refused" ? formerly.map((f) => f.address) : [...rest, "one-key@one"]);
+      return;
+    }
+    // The next process reads all 17 from the disk, the one asked for with its mark, and settles it at its first `ready`.
+    await (await frozen(s))();
+    w.relay.toRelay = undefined;
+    expect((await w.old.files.load())!.formerly).toEqual([...formerly, { address: "writer@one", until: Number.MAX_SAFE_INTEGER }]);
+    const next = await ready(await w.open());
+    expect([next.sid, names(next)]).toEqual([s.sid, [...rest, "writer@one"]]);
+    expect(deadline(next, "writer@one")).toBeLessThan(Date.now() + 2 * LIMITS.authSkewMs);
+  }, 30_000);
+
+  it.each(["session.json", "session.copy.json"] as const)("takes back the name it was to ask for when %s cannot be written", async (file) => {
+    const w = await world("key");
+    const s = await hasty(w);
+    const before = sixteen().slice(0, 2);
+    s.state = { ...s.state, formerly: before };
+    const rename = fsOps.rename;
+    let failed = 0;
+    vi.spyOn(fsOps, "rename").mockImplementation(async (from, to) => {
+      if (to === join(s.files.dir, file) && failed++ === 0) throw new Error("disk full");
+      return rename(from, to);
+    });
+    const { sentByClients } = w.relay;
+    const from = sentByClients.length;
+    await expect(s.rename("writer")).rejects.toThrow("disk full");
+    vi.restoreAllMocks();
+    expect(sentByClients.slice(from).filter((f) => f.startsWith('{"t":"rename"'))).toEqual([]);
+    expect(s.state.formerly).toEqual(before);
+    for (const path of [s.files.statePath, s.files.copyPath]) expect((JSON.parse(await fs.readFile(path, "utf8")) as SessionState).formerly).toEqual(before);
+    expect(await s.rename("writer")).toBe("writer@one");
+  }, 30_000);
+
   it("keeps its name and its former ones when a rename is refused", async () => {
     const w = await world("key");
     const s = await hasty(w);
