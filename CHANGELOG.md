@@ -111,6 +111,8 @@ body line with a bracket.
   so older clients are helped too, and a relay you host needs the update.
 - **`wim agent serve` no longer loses a task that waited for it.** A task sent while the worker was offline
   could arrive before the worker listened, and was then acknowledged and never run.
+- **`wim agent serve` ends with an error once the relay refuses it for good,** for example when its device was
+  revoked. It went on running without a connection, so its service never showed it.
 
 ### Security
 

@@ -12,6 +12,7 @@ import { promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { CLOSE } from "@worldinmotion/protocol";
 import { DAILY_CAP, DailyLedger, NOT_ACCEPTED, runJob, TIMED_OUT } from "@worldinmotion/agent";
 import type { Inbound, MeshSession } from "../src/client.ts";
 import { MeshFiles, type Policy } from "../src/mesh.ts";
@@ -146,8 +147,8 @@ async function edit(cfg: string, change: (c: Record<string, Record<string, unkno
   await fs.writeFile(cfg, JSON.stringify(c));
 }
 
-/** `wim agent serve`, until stopped; returns its address and log. */
-async function serve(cfg: string): Promise<{ cfg: string; address: string; err: string[]; stop: () => Promise<number> }> {
+/** `wim agent serve`, until stopped (`done`: its exit code); returns its address and log. */
+async function serve(cfg: string): Promise<{ cfg: string; address: string; err: string[]; done: Promise<number>; stop: () => Promise<number> }> {
   const t = term(worker.root, relay, {}, { ANTHROPIC_API_KEY: "test-key-not-real", PATH: process.env["PATH"] });
   const done = run(t, "agent", "serve", cfg, "--as", "agents");
   await until(() => said(t).includes("worker running as") || t.err.some((l) => !l.startsWith("worker: ")), 15_000, "the worker to start");
@@ -157,6 +158,7 @@ async function serve(cfg: string): Promise<{ cfg: string; address: string; err: 
     cfg,
     address,
     err: t.err,
+    done,
     stop: async () => {
       t.stop.abort();
       return done;
@@ -323,6 +325,14 @@ describe("wim agent, its connection", () => {
       expect(await again.stop()).toBe(0);
     }
   }, 30_000);
+
+  it("ends with an error, for its service to see, once the relay refuses it for good", async () => {
+    const w = await serve(await init("refused", "stub-runner.mjs", []));
+    relay.dropAll(CLOSE.revoked);
+    expect(await Promise.race([w.done, sleep(5_000).then(() => "still running")])).toBe(1);
+    expect(w.err.at(-1)).toMatch(/^wim: .*revoked/);
+    await w.stop();
+  });
 });
 
 describe("wim agent, limits and the timeout kill", () => {
