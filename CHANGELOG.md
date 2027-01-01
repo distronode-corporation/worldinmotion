@@ -233,7 +233,8 @@ body line with a bracket.
   that expired. Its place in the mesh count comes back too, once, when the relay stops before that.
 - **A mesh that was never made takes no place on the Cloudflare relay.** When making one failed at the wrong
   moment, it stayed counted for good, and a relay with `WIM_MAX_MESHES` could end up refusing every new mesh.
-  Places that were lost this way before the update stay counted.
+  Places that were lost this way before the update stay counted. Deleting a mesh from before the relay
+  counted them takes no newer mesh's place out of the count either.
 
 ### Security
 
