@@ -383,7 +383,8 @@ describe("a session whose key is known", () => {
   describe.each(["this relay", "a 2.x relay"] as const)("whose rename was done at %s, without an answer", (which) => {
     it.each(["queued", "on its way", "taken", "none"] as const)("gets all mail, and has one true address (mail to the new name: %s)", async (mail) => {
       const w = await world("key");
-      const s = await hasty(w);
+      // Mail is only "taken" when its ack is at the relay before the connection is given up: time for that on a busy machine.
+      const s = await hasty(w, mail === "taken" ? { answerMs: 3000 } : {});
       if (which === "a 2.x relay") (w.relay.relay(w.mesh) as unknown as { mailToName: () => boolean }).mailToName = () => false;
       const late = keepBack(w, (frame) => (frame.startsWith('{"t":"peer"') && frame.includes(s.sid)) || frame.includes('"t":"deliver"') && mail !== "taken");
       w.relay.toRelay = (frame) => (frame.startsWith('{"t":"ack"') && mail === "on its way" ? undefined : frame);
@@ -400,6 +401,11 @@ describe("a session whose key is known", () => {
         await until(async () => (await w.peer.listPeers()).some((p) => p.address === "writer@one" && p.status === "offline"));
       }
       if (mail !== "none") await w.peer.send("writer@one", "TO THE NEW NAME");
+      if (mail === "taken") {
+        await comes(s, "TO THE NEW NAME");
+        await until(() => (w.relay.relay(w.mesh) as unknown as { store: { queueCount(sid: string): number } }).store.queueCount(s.sid) === 0);
+        expect(s.link?.isOpen).toBe(true);
+      }
       expect(((await renamed) as Error).message).toContain("in time");
       w.relay.toRelay = undefined;
       late();
