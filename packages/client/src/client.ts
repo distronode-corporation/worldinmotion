@@ -932,14 +932,23 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
-   * The session `saved` and no other, under its own name: opened, not started, or undefined while
-   * another process runs it. Not a claim: nobody takes a name over here.
+   * The session `sid` and no other, under its own name: opened, not started, or undefined while
+   * another process runs it, or when it ended or its state is gone. Not a claim: nobody takes a name
+   * over here.
    */
-  static async reopen(o: SessionOptions, saved: SessionState): Promise<MeshSession | undefined> {
-    const files = new SessionFiles(o.mesh, saved.sid, o.env);
+  static async reopen(o: SessionOptions, sid: string): Promise<MeshSession | undefined> {
+    const files = new SessionFiles(o.mesh, sid, o.env);
     if (!(await files.claim())) return undefined;
-    // Read again with the lock: a holder that stopped just before wrote its last state after `saved` was read.
-    const state = (await files.load().catch(ignore)) ?? saved;
+    // Read only with the lock: a holder that stopped just before wrote its last state after any
+    // earlier read. Going on from an older one would use a message number twice, and the receiver
+    // drops the second message as one it already has. So one that cannot be read is not opened.
+    let state: SessionState | undefined;
+    try {
+      state = await files.load();
+    } finally {
+      if (state === undefined || state.ended === true) await files.release();
+    }
+    if (state === undefined || state.ended === true) return undefined;
     const session = await MeshSession.opened({ ...o, name: state.name }, { ...state, asked: state.name });
     session.takenOver = false;
     return session;

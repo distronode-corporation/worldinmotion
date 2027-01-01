@@ -378,11 +378,18 @@ describe("a name that another terminal session of this device has at the relay",
     const w = await unused();
     const made = await older(w);
     const o = sessionOpts(w.one, w.mesh, w.relay, { name: "other", kind: "cli" });
-    expect(await MeshSession.reopen(o, made.state)).toBeUndefined();
+    expect(await MeshSession.reopen(o, made.sid)).toBeUndefined();
     await made.stop();
-    // Its file cannot be read: what was read before stands.
+    // Its file cannot be read, or the session is over: it is not opened, and not kept busy.
+    const state = (await made.files.load())!;
     await fs.writeFile(made.files.statePath, "{");
-    const back = (await MeshSession.reopen({ ...o, sessionKey: "k" }, made.state))!;
+    await expect(MeshSession.reopen(o, made.sid)).rejects.toThrow("not valid JSON");
+    await fs.rm(made.files.statePath);
+    expect(await MeshSession.reopen(o, made.sid)).toBeUndefined();
+    await made.files.save({ ...state, ended: true });
+    expect(await MeshSession.reopen(o, made.sid)).toBeUndefined();
+    await made.files.save(state);
+    const back = (await MeshSession.reopen({ ...o, sessionKey: "k" }, made.sid))!;
     expect([back.sid, back.state.name, back.takenOver]).toEqual([made.sid, NAME, false]);
     await back.stop();
   }, 30_000);
@@ -476,6 +483,41 @@ describe("a send while another command has the name", () => {
     const four = [NAME, `${NAME}-2`, `${NAME}-3`, `${NAME}-4`];
     expect(await state(w, CLI, SEND(1), SEND(2), SEND(3), SEND(4))).toEqual({ relay: four, here: four, keys: [...four, undefined] });
     await holder.stop();
+  }, 60_000);
+
+  it("counts on from the last message of a send that stopped just before it took the session over", async () => {
+    for (const key of [SEND(1), ASIDE]) {
+      const w = await unused();
+      const holder = await older(w);
+      if (key === ASIDE) {
+        await holder.stop();
+        await fs.rm(holder.files.dir, { recursive: true });
+        await new SessionKeys(w.files, FS, Date.now).forget(CLI, holder.sid);
+      }
+      await sends(w);
+      const { sid } = (await new SessionKeys(w.files, FS, Date.now).lookup(key))!;
+      // Another send has the session, sends one more, and stops after this one read its state and before it has the lock.
+      const claim = SessionFiles.prototype.claim;
+      let between = 0;
+      vi.spyOn(SessionFiles.prototype, "claim").mockImplementation(async function (this: SessionFiles) {
+        if (this.sid === sid && between++ === 0) {
+          const other = (await MeshSession.reopen({ ...sessionOpts(w.one, w.mesh, w.relay, { name: NAME, kind: "cli" }), env: OTHER }, sid))!;
+          other.start();
+          await other.ready(5000);
+          expect((await other.send("peer@two", "FROM THE OTHER")).results[0]!.status).toBe("routed");
+          await other.stop();
+        }
+        return claim.call(this);
+      });
+      const t = term(w.one.root, w.relay);
+      expect(await run(t, "send", "peer@two", "FROM THIS ONE", "--as", NAME), said(t)).toBe(0);
+      expect(between).toBeGreaterThan(1);
+      vi.restoreAllMocks();
+      const texts = async () => JSON.stringify(await w.peer.spool.unread());
+      await until(async () => (await texts()).includes("FROM THIS ONE"), 5000, `both messages (${key})`);
+      expect(await texts()).toContain("FROM THE OTHER");
+      expect(await state(w, key)).toMatchObject({ relay: [NAME, `${NAME}-2`], keys: [`${NAME}-2`] });
+    }
   }, 60_000);
 
   it("is stopped by no other command that hangs as it opens its session", async () => {

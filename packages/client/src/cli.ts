@@ -509,9 +509,12 @@ class Ctx {
           let i = n;
           do own = `${name.slice(0, 31 - `${++i}`.length)}-${i}`;
           while ((await savedAs(o.mesh, own, this.fsEnv)) !== undefined);
-          return MeshSession.open({ ...o, name: own, sessionKey });
+          // Without the key, so it is a new one for certain: the key could stand for another by now.
+          const s = await MeshSession.open({ ...o, name: own });
+          await keys.remember(sessionKey, s.sid, s.state.resume);
+          return s;
         }
-        const s = await MeshSession.reopen({ ...o, sessionKey }, saved);
+        const s = await MeshSession.reopen({ ...o, sessionKey }, known!.sid);
         if (s !== undefined) return s;
       }
     };
@@ -563,7 +566,7 @@ class Ctx {
     if (saved?.name !== name) await keys.forget(`cli:${name}`, aside.sid);
     if (saved !== undefined && saved.ended !== true && (await savedAs(mesh, name, this.fsEnv)) === undefined) {
       const heard = heardFrom(base.log!);
-      const s = await MeshSession.reopen({ ...base, log: heard.log, sessionKey: asideKey(name) }, saved);
+      const s = await MeshSession.reopen({ ...base, log: heard.log, sessionKey: asideKey(name) }, aside.sid);
       if (s === undefined) {
         // No other session may ask in its place.
         if (own) throw new NameBusy(name);
