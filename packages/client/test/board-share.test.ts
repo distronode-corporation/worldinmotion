@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BOARD_FILE, boardCommand, busyText, groups, otherRows, readBoardSettings, RELAY_AGAIN_MS, SHARE_FILE, sharesWork, shareTerms } from "../src/board.ts";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { runEvents } from "../src/events.ts";
-import { createMesh, decideJoin, issueInvite, joinMesh } from "../src/admin.ts";
+import { createMesh, decideJoin, issueInvite, joinMesh, revokeDevice } from "../src/admin.ts";
 import { MeshFiles, type Policy } from "../src/mesh.ts";
 import { beatDue, CARD_BEAT_MS, cardWork, sameWork, say, SILENT_COMMAND_MS, SILENT_MS, theirWork, turnBegan, WORK_FILE, type Shown, type Work } from "../src/work.ts";
 import { cardsSent, FS, knowsPrekey, makeMesh, newDevice, openSession, RELAY, RelayHarness, run, said, sleep, term, until, type TestDevice } from "./helpers.ts";
@@ -333,6 +333,42 @@ describe("sharing between real sessions", () => {
       await until(() => cards().length > had, 5000, "the card it owed");
       expect(cards().at(-1)).toEqual(trusted);
     }
+  });
+
+  it("goes out again when the list of devices changes, and an offline session keeps its last line with its time", async () => {
+    const w = await three();
+    let ahead = 0;
+    const now = (): number => Date.now() + ahead;
+    w.relay.now = now;
+    await w.trust(w.one, w.third, "deliver");
+    const near = await w.open(w.two, "near", { now });
+    const far = await w.open(w.third, "far", { now });
+    const web = await w.open(w.one, "web", { now, sharesWork: async () => true });
+    await cardsSent(near, far, web);
+    await until(() => [w.two, w.third].every((d) => knowsPrekey(web, d.device.id)), 5000, "their prekeys");
+    await write(web, working());
+    const said = now();
+    await say(web.files, "Building the installer", false, said, FS);
+    const boxes = (): string[] => Object.keys((JSON.parse(w.relay.sentByClients.findLast((t) => t.startsWith('{"t":"card.set"') && t.includes('"session":"web"'))!) as { msg: { boxes: object } }).msg.boxes).sort();
+    const ids = (...d: TestDevice[]): string[] => d.map((x) => x.device.id).sort();
+    ahead += 61_000;
+    await until(() => boxes().length === 3, 5000, "the card for both");
+
+    // Nothing else changed: a device that is out of the mesh gets no box in the next card.
+    await revokeDevice(web, "three", now);
+    await until(() => web.roster.revoked.includes(w.third.device.id), 5000, "the new list");
+    ahead += 61_000;
+    await until(() => boxes().length === 2, 5000, "the card without it");
+    expect(boxes()).toEqual(ids(w.one, w.two));
+
+    const row = () => near.knownPeers().find((p) => p.address === "web@one");
+    await until(() => row()?.work?.said !== undefined, 5000, "its line");
+    await web.stop();
+    await until(() => row()?.status === "offline", 5000, "offline");
+    ahead += 5 * 3_600_000;
+    expect(row()!.work).toMatchObject({ state: "offline", said: { text: "Building the installer" }, needs_person: false });
+    expect(Math.abs(row()!.work!.said!.at - said)).toBeLessThan(2000);
+    expect(otherRows(near.knownPeers(), [], now()).map((r) => r.address)).toContain("web@one");
   });
 
   it("follows share_cards on a connected session that shares nothing", async () => {

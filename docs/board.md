@@ -36,7 +36,7 @@ life.
 | Idle | the turn ended, and nothing is known to be due |
 | Stopped | the last turn ended in an error, at a usage limit, with a refusal, or because you interrupted it |
 | No news | a turn runs, but nothing was heard for 10 minutes, or for 30 while a command runs |
-| Offline | the session is not running; it stays on the list for a day |
+| Offline | the session is not running; it stays on the list for a day, and one of another device that shares with you keeps its last line for as long as the relay lists it |
 | Standby | another device's session that connects for a moment at a regular interval |
 | Unknown | this agent does not report enough to say |
 

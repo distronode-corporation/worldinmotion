@@ -3382,12 +3382,12 @@ test('a line counts for 5 minutes, and each long turn has its own one reminder',
 test('a prompt open while the module reloaded is over with the next sign of work, and a known one is not', () => {
   const before = new WorkTracker()
   before.turnStarted(true, 10)
-  before.callStarted('c1', 'Bash', 11)
+  before.callStarted('c1', 'Bash', 11, true)
   before.promptOpened('c1', 'Bash', 12)
   const file = before.pending(12, true)!
   const read = (t: WorkTracker) => JSON.parse(t.pending(100, true)!) as Record<string, unknown>
   const signs: Record<string, (t: WorkTracker) => boolean> = {
-    'a tool call': t => t.callStarted('c2', 'Read', 30),
+    'a tool call': t => t.callStarted('c2', 'Read', 30, true),
     'a model step': t => t.stepped(30),
     'a prompt and its answer': t => {
       t.promptOpened('c3', 'WebFetch', 25)
@@ -3403,8 +3403,16 @@ test('a prompt open while the module reloaded is over with the next sign of work
     expect(sign(t), name).toBe(true)
     expect(read(t), name).toEqual({ v: 1, state: 'working', doing: name === 'a tool call' ? 'read' : 'think', since: 10, seen: 30, turn: 10, person: 10, beats: true })
   }
+  // A helper agent works beside an open prompt: that says nothing about its answer.
+  const beside = new WorkTracker()
+  beside.resume(file, true, 20)
+  for (const sign of [(w: WorkTracker) => w.beat(25, false), (w: WorkTracker) => w.callStarted('h1', 'Read', 26, false), (w: WorkTracker) => w.callEnded('h1', 27, false)]) {
+    expect(sign(beside)).toBe(false)
+    expect(read(beside)).toMatchObject({ state: 'needs_you', why: 'permission', doing: 'command', since: 12 })
+  }
+  expect(beside.stepped(30)).toBe(true)
   // One this module saw opened stays until its own answer.
-  for (const sign of [signs['a tool call']!, signs['a model step']!, (t: WorkTracker) => t.callEnded('c2', 31)]) {
+  for (const sign of [signs['a tool call']!, signs['a model step']!, (t: WorkTracker) => t.callEnded('c2', 31, true)]) {
     expect(sign(before)).toBe(false)
     expect(read(before)).toMatchObject({ state: 'needs_you', why: 'permission', doing: 'command', since: 12 })
   }
@@ -3435,10 +3443,10 @@ test('the tracker goes on from a file it wrote, and from nothing else', () => {
   const t = new WorkTracker()
   expect(t.promptOpened('early', 'Bash', 1)).toBe(false)
   t.turnStarted(true, 10)
-  t.callStarted('c1', 'Bash', 10)
-  t.callStarted('a', 'mcp__x__y', 11)
+  t.callStarted('c1', 'Bash', 10, true)
+  t.callStarted('a', 'mcp__x__y', 11, true)
   expect(JSON.parse(t.pending(11, true)!)).toMatchObject({ state: 'working', doing: 'command' })
-  t.callEnded('c1', 11)
+  t.callEnded('c1', 11, true)
   expect(t.promptOpened('a', 'mcp__x__y', 12)).toBe(true)
   expect(t.promptOpened('b', 'WebFetch', 13)).toBe(false)
   expect(t.promptClosed('zzz', 14)).toBe(false)

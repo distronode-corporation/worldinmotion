@@ -1376,7 +1376,7 @@ export const register: Register = on => {
       const key = id ?? ''
       // A question or a plan is put to the person by the call itself.
       const isQuestion = e.agentId === undefined && Object.hasOwn(ASKING, e.tool)
-      await board($, now => (isQuestion ? work.promptOpened(key, e.tool, now) : work.callStarted(key, e.tool, now))).catch(() => undefined)
+      await board($, now => (isQuestion ? work.promptOpened(key, e.tool, now) : work.callStarted(key, e.tool, now, e.agentId === undefined))).catch(() => undefined)
       try {
         const ran = await next(e)
         const line = e.agentId === undefined && ran.deny === undefined ? await lineReminder($).catch(() => undefined) : undefined
@@ -1384,7 +1384,7 @@ export const register: Register = on => {
       } finally {
         // Over, and perhaps without having run: refused here, or stopped (tellDecided).
         void tellDecided($, id)
-        await board($, now => (isQuestion ? work.promptClosed(key, now) : work.callEnded(key, now))).catch(() => undefined)
+        await board($, now => (isQuestion ? work.promptClosed(key, now) : work.callEnded(key, now, e.agentId === undefined))).catch(() => undefined)
       }
     }
     const name = e.tool.slice(TOOL_PREFIX.length)
@@ -1434,7 +1434,7 @@ export const register: Register = on => {
   // list restarts at each request's start.
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) await update($, late, () => [])
-    await board($, now => (e.agentId === undefined ? work.stepped(now) : work.beat(now))).catch(() => undefined)
+    await board($, now => (e.agentId === undefined ? work.stepped(now) : work.beat(now, false))).catch(() => undefined)
     return yield* next(e)
   })
 

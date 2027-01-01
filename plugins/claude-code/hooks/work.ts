@@ -110,11 +110,12 @@ export class WorkTracker {
   }
 
   /**
-   * A sign of life in a running turn. It also ends a `needs_you` with no prompt known here: one that
-   * was open while the module reloaded, whose answer nothing here would hear.
+   * A sign of life in a running turn. One of the main conversation (`isMain`) also ends a `needs_you`
+   * with no prompt known here: one that was open while the module reloaded, whose answer nothing here
+   * would hear. A helper agent works on beside an open prompt, so its sign says nothing about that.
    */
-  beat(now: number): boolean {
-    if (this.file?.state === 'needs_you' && this.prompts.size === 0) {
+  beat(now: number, isMain: boolean): boolean {
+    if (isMain && this.file?.state === 'needs_you' && this.prompts.size === 0) {
       this.file = this.worksAgain(this.file, now)
       return true
     }
@@ -133,22 +134,22 @@ export class WorkTracker {
   /** A request to the model: whatever the last answer was due to wait for, the turn goes on. */
   stepped(now: number): boolean {
     this.due = undefined
-    return this.beat(now)
+    return this.beat(now, true)
   }
 
-  callStarted(id: string, tool: string, now: number): boolean {
+  callStarted(id: string, tool: string, now: number, isMain: boolean): boolean {
     this.calls.set(id, doingOf(tool))
-    return this.nowDoing(now)
+    return this.nowDoing(now, isMain)
   }
 
-  callEnded(id: string, now: number): boolean {
+  callEnded(id: string, now: number, isMain: boolean): boolean {
     this.calls.delete(id)
-    return this.nowDoing(now)
+    return this.nowDoing(now, isMain)
   }
 
   /** The activity is a running command first (it may be silent for longest), else the call started last. */
-  private nowDoing(now: number): boolean {
-    const isChange = this.beat(now)
+  private nowDoing(now: number, isMain: boolean): boolean {
+    const isChange = this.beat(now, isMain)
     if (this.file?.state === 'working') this.file = { ...this.file, doing: this.current() }
     return isChange
   }
@@ -162,7 +163,7 @@ export class WorkTracker {
     if (this.file === undefined) return false
     const prompt = { why: Object.hasOwn(ASKING, tool) ? ASKING[tool]! : ('permission' as const), doing: doingOf(tool) }
     this.prompts.set(key, prompt)
-    if (this.file.state === 'needs_you') return this.beat(now)
+    if (this.file.state === 'needs_you') return this.beat(now, false)
     this.file = { ...this.file, state: 'needs_you', ...prompt, since: now, seen: now }
     return true
   }

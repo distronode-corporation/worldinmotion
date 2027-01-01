@@ -8,8 +8,10 @@
 import { deviceOf, oneLine, stamp } from "./display.ts";
 import type { BoardState, SessionRow, Work } from "./protocol.ts";
 
-/** An offline session is listed this long, as in `wim board` (OFFLINE_SHOWN_MS in packages/client/src/board.ts; a test holds the two equal). */
+/** An offline session of this computer is listed this long, as in `wim board` (OFFLINE_SHOWN_MS in packages/client/src/board.ts; a test holds the two equal). */
 export const OFFLINE_SHOWN_MS = 24 * 3_600_000;
+/** And one of another device that says nothing about itself (STALE_PEER_MS in packages/client/src/render.ts). */
+const STALE_MS = 3_600_000;
 
 export type BoardSession = SessionRow & { work: Work };
 
@@ -101,9 +103,15 @@ const ORDER: readonly BoardState[] = ["working", "waiting", "idle", "standby", "
 /** How many sessions need the person. None of them is offline, so none is one that `boardRows` leaves out. */
 export const needing = (sessions: Iterable<SessionRow>): number => [...sessions].filter((s) => s.work?.needs_person === true).length;
 
-/** The rows that have a `work`, but for those offline for over a day, in the client's order: what needs the person first, longest first. */
+/** Whether `wim board` lists the session no more. One of another device keeps its last words for as long as the relay lists it. */
+function isOver(s: BoardSession, now: number): boolean {
+  const gone = now - (s.work.since ?? now);
+  return s.work.state === "offline" && (s.local ? gone > OFFLINE_SHOWN_MS : s.card === undefined && gone > STALE_MS);
+}
+
+/** The rows that have a `work`, but for those long offline (isOver), in the client's order: what needs the person first, longest first. */
 export function boardRows(sessions: Iterable<SessionRow>, now: number): BoardSession[] {
-  const rows = [...sessions].filter((s): s is BoardSession => s.work !== undefined && !(s.work.state === "offline" && now - (s.work.since ?? now) > OFFLINE_SHOWN_MS));
+  const rows = [...sessions].filter((s): s is BoardSession => s.work !== undefined).filter((s) => !isOver(s, now));
   const rank = (r: BoardSession): number => (r.work.needs_person ? -1 : ORDER.indexOf(r.work.state === "stopped" ? "idle" : r.work.state));
   return rows.sort((a, b) => rank(a) - rank(b) || (a.work.needs_person ? (a.work.since ?? 0) - (b.work.since ?? 0) : 0) || (a.address < b.address ? -1 : 1));
 }

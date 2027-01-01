@@ -5,9 +5,9 @@
 // The Board group of the Mesh view, its number in the status bar, and its words against the client's.
 
 import { describe, expect, it } from "vitest";
-import { OFFLINE_SHOWN_MS as CLIENT_SHOWN_MS } from "../../client/src/board.ts";
+import { OFFLINE_SHOWN_MS as CLIENT_SHOWN_MS, otherRows } from "../../client/src/board.ts";
 import { byNeed, stateText as clientState, STATE_LABEL, wordsText as clientWords, WORK_DOINGS, WORK_WHYS, type Shown } from "../../client/src/work.ts";
-import { boardRows, needing, OFFLINE_SHOWN_MS, STATE, stateText, wordsText } from "../src/board.ts";
+import { boardDevices, boardRows, needing, OFFLINE_SHOWN_MS, STATE, stateText, wordsText, type BoardSession } from "../src/board.ts";
 import { BOARD_STATES, parseLine, sessionRow, type Work } from "../src/protocol.ts";
 import { statusText } from "../src/status.ts";
 import { Store } from "../src/state.ts";
@@ -87,6 +87,23 @@ describe("the Board group", () => {
     expect(statusText(store)).toMatchObject({ text: expect.stringContaining("$(bell-dot) 2"), tooltip: expect.stringContaining("Board: 2 need you") });
   });
 
+  it("keeps another device's offline session with its last line for as long as the relay lists it, as wim board does", () => {
+    const store = mesh();
+    const nodes = new Nodes();
+    const v = new MeshView(store, nodes, () => NOW);
+    const long = NOW - 5 * OFFLINE_SHOWN_MS;
+    const gone = work({ state: "offline", since: long, said: { text: "Building the installer", at: long } });
+    store.apply({ type: "peer", at: NOW, session: session("build@server", { status: "offline", since: long, card: { title: "Building the installer" }, work: gone }) });
+    // One that never said anything about itself, and a session of this computer: not that long.
+    store.apply({ type: "peer", at: NOW, session: session("once@server", { status: "offline", since: NOW - 2 * 3_600_000, work: work({ state: "offline", since: NOW - 2 * 3_600_000 }) }) });
+    store.apply({ type: "peer", at: NOW, session: session("old@laptop", { local: true, status: "offline", since: long, card: { cwd: "app" }, work: gone }) });
+    const rows = boardRows(store.sessions.values(), NOW);
+    expect(rows.map((r) => r.address)).toEqual(["build@server"]);
+    expect(wordsText(rows[0]!.work, NOW)).toBe('Agent says "Building the installer" (5 days ago)');
+    // The client keeps the same ones of another device.
+    expect(otherRows([...store.sessions.values()].filter((s) => !s.local && s.work !== undefined).map((s) => ({ ...s, sid: s.address })) as never, [], NOW).map((r) => r.address)).toEqual(["build@server"]);
+  });
+
   it("leaves out a session offline for over a day, as wim board does, also when that comes with nothing but time", () => {
     expect(OFFLINE_SHOWN_MS).toBe(CLIENT_SHOWN_MS);
     const store = mesh();
@@ -94,8 +111,8 @@ describe("the Board group", () => {
     let now = NOW;
     const v = new MeshView(store, nodes, () => now);
     const { since: _since, ...undated } = work({ state: "offline" });
-    store.apply({ type: "peer", at: NOW, session: session("old@laptop", { status: "offline", work: work({ state: "offline", since: NOW - OFFLINE_SHOWN_MS }) }) });
-    store.apply({ type: "peer", at: NOW, session: session("undated@laptop", { status: "offline", work: undated }) });
+    store.apply({ type: "peer", at: NOW, session: session("old@laptop", { local: true, status: "offline", work: work({ state: "offline", since: NOW - OFFLINE_SHOWN_MS }) }) });
+    store.apply({ type: "peer", at: NOW, session: session("undated@laptop", { local: true, status: "offline", work: undated }) });
     store.apply({ type: "peer", at: NOW, session: session("waits@laptop", { work: work({ state: "needs_you", why: "question", since: NOW - 3 * OFFLINE_SHOWN_MS, needs_person: true }) }) });
     const listed = () => v.getChildren(nodes.board()).map((n) => (n as { address: string }).address);
     v.getChildren();
@@ -171,6 +188,11 @@ describe("the Board group", () => {
     expect(v.getParent(nodes.boardDevice("buildbox"))).toBe(nodes.board());
     store.apply({ type: "board", at: NOW, board: { share: false, slots: { buildbox: 5 } } });
     expect(item(v, nodes.boardDevice("buildbox")).description).toBe("1 of 5 busy, 2 need you");
+  });
+
+  it("lists the devices by name, whichever session came first", () => {
+    const rows = ["a@server", "a@attic", "a@laptop", "a@desk"].map((x) => session(x, { work: work() })) as BoardSession[];
+    for (const list of [rows, [...rows].reverse()]) expect(boardDevices(list, "laptop", {}).map((d) => d.device)).toEqual(["laptop", "attic", "desk", "server"]);
   });
 
   it("offers sharing where another device could see it, and says why it cannot be turned on", () => {
