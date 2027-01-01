@@ -180,6 +180,11 @@ export type SessionOptions = {
   /** A stable key (a Claude Code session id, `WIM_SESSION_KEY`) that takes back an earlier session. */
   sessionKey?: string;
   /**
+   * With `sessionKey`: while another live process runs the key's session under `name`, opening
+   * fails (`key_live`) instead of making a new session.
+   */
+  keyOnly?: boolean;
+  /**
    * Takes over the offline session on this device that holds `name`, from any directory
    * (`--take`, `WIM_TAKE=1`): refused while a live process holds the name (MeshSession.claimState).
    */
@@ -939,6 +944,8 @@ export class MeshSession extends EventEmitter {
       // check that no other live process runs it.
       if (saved?.ended !== true && (await kf.claim())) {
         state = { ...(saved ?? { ...newSessionState(o.name, o.kind), sid: known.sid }), resume: known.resume, kind: o.kind };
+      } else if (o.keyOnly === true && saved?.ended !== true && saved?.name === o.name) {
+        throw new ClientError(`another live process runs the session ${o.name}`, "key_live");
       }
     }
     const project = state === undefined ? await MeshSession.sameProject(o) : undefined;

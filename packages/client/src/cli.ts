@@ -22,7 +22,7 @@ import { Invites, PendingJoins, sameCode } from "./joins.ts";
 import { alertsIO, botIO, ciIO } from "./adapters.ts";
 import { ciTrustLines, relayTrustLines } from "./ciwarn.ts";
 import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type Standby, type WatchEnd } from "./client.ts";
-import { readJson, readText, tryRemove, whileBusy, writeAtomic, type FsEnv } from "./fsx.ts";
+import { readJson, readText, tryRemove, whileBusy, withLock, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
 import { History, renderForPerson } from "./history.ts";
 import { decider, decisionCode, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, requestCiChange, requestDecision, requestPinning, type CiChangeRequest, type DecideRequest, type SignedRules, type Decision } from "./decisions.ts";
@@ -444,32 +444,39 @@ class Ctx {
   /**
    * A session for one command. CLI sessions keep their queue under `cli:<name>`, so the next
    * command with that name (or one taking over an earlier one's name) reads what arrived. Only
-   * `wim watch` publishes a card and takes handed-over sends.
+   * `wim watch` publishes a card and takes handed-over sends. With `own`, a name another live
+   * command holds is refused (NameBusy): what waits there is in that session, not in a throwaway one.
    */
-  async session(name: string, opts: { keyed?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean; polled?: (() => void) | undefined } = {}): Promise<MeshSession> {
+  async session(name: string, opts: { keyed?: boolean; own?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean; polled?: (() => void) | undefined } = {}): Promise<MeshSession> {
     const base = await this.sessionOptions(name, "cli", false, opts.mesh);
     // `agent`: an agent reads this session (the Codex panel's), so it is not the person's own.
     if (opts.agent === true) delete base.asks;
-    // While another live command holds this name (a `wim watch`), a short command takes a
-    // throwaway session instead of a `cli-N` that would linger: it ends for good when done.
-    const ephemeral = opts.keyed !== false && (await busyHolder(base.mesh, name, this.fsEnv)) !== undefined;
-    const keyed = opts.keyed !== false && !ephemeral;
-    if (keyed) await adoptByName(base.mesh, name, this.fsEnv, this.io.now);
     let last: string | undefined;
     const o: SessionOptions = {
       ...base,
       ...(opts.card === true ? {} : { cwd: undefined }),
       ...(opts.handover === true ? { handover: true } : {}),
-      // A throwaway session is not the one that checks in: `polled` is not called then.
-      ...(opts.poll === undefined || ephemeral ? {} : { poll: opts.poll, turnEnded: opts.turnEnded === true, ...(opts.polled === undefined ? {} : { polled: opts.polled }) }),
       log: (line) => {
         if (/^wim: (connection|not reconnecting|connecting)/.test(line)) last = line.slice(5);
         base.log!(line);
       },
     };
     if (opts.card !== true) delete o.cwd;
-    const s = await MeshSession.open({ ...o, ...(keyed ? { sessionKey: `cli:${name}` } : {}) });
-    if (ephemeral) this.ephemeral.add(s);
+    const poll = opts.poll === undefined ? {} : { poll: opts.poll, turnEnded: opts.turnEnded === true, ...(opts.polled === undefined ? {} : { polled: opts.polled }) };
+    const kept =
+      opts.keyed === false
+        ? undefined
+        : await whenFree(base.mesh, name, this.fsEnv, async () => {
+            await adoptByName(base.mesh, name, this.fsEnv, this.io.now);
+            return MeshSession.open({ ...o, ...poll, sessionKey: `cli:${name}`, keyOnly: true });
+          });
+    const keyed = kept !== undefined;
+    if (!keyed && opts.own === true) throw new NameBusy(name);
+    // While another live command holds this name (a `wim watch`), a short command takes a
+    // throwaway session instead of a `cli-N` that would linger: it ends for good when done. It is
+    // not the one that checks in: `polled` is not called then.
+    const s = kept ?? (await MeshSession.open(o));
+    if (!keyed && opts.keyed !== false) this.ephemeral.add(s);
     s.start();
     try {
       await s.ready(this.io.connectMs ?? 15_000);
@@ -543,17 +550,35 @@ async function liveHolder(mesh: MeshFiles, name: string, env: FsEnv, watch = fal
 const CHECK_WAIT_MS = 5000;
 
 /**
- * `liveHolder`, once a check of the panel waker (`wim codex panel-wake`) that holds the name is
- * over: it lasts about a second and comes while a turn runs too, whose own `wim inbox` and
- * `wim send` need the name.
+ * Opens the CLI session `name` with `open`, or gives undefined while another live process holds it.
+ * A check of the panel waker (`wim codex panel-wake`) is waited out: it lasts about a second and
+ * comes while a turn runs too, whose own `wim inbox` and `wim send` need the name.
+ *
+ * The look and the open are one step under a lock: between them another command could take the
+ * session, or make one of this name too, and this one would get a second session, `<name>-2`, while
+ * the mail waits in the first (issue #486). An earlier version takes no such lock, so an open that
+ * finds the session taken after all (`key_live`) looks again.
  */
-async function busyHolder(mesh: MeshFiles, name: string, env: FsEnv): Promise<SessionFiles | undefined> {
+async function whenFree(mesh: MeshFiles, name: string, env: FsEnv, open: () => Promise<MeshSession>): Promise<MeshSession | undefined> {
   const until = Date.now() + CHECK_WAIT_MS;
   for (;;) {
-    const holder = await liveHolder(mesh, name, env);
-    if (holder === undefined || Date.now() > until) return holder;
-    // Not a check, or one that ended since the look above: looking again tells which.
-    if (!(await checkingIn(holder, env))) return liveHolder(mesh, name, env);
+    const got = await withLock(
+      mesh.openLock,
+      async () => {
+        const holder = await liveHolder(mesh, name, env);
+        if (holder === undefined) {
+          return open().catch((error: unknown) => {
+            if (error instanceof ClientError && error.code === "key_live") return "again" as const;
+            throw error;
+          });
+        }
+        // Not a check, or one that ended since the look above: looking again tells which.
+        return (await checkingIn(holder, env)) || (await liveHolder(mesh, name, env)) === undefined ? ("again" as const) : undefined;
+      },
+      env,
+    );
+    if (got !== "again") return got;
+    if (Date.now() > until) return undefined;
     await new Promise((r) => setTimeout(r, 50));
   }
 }
@@ -581,6 +606,13 @@ function liveWatcher(mesh: MeshFiles, name: string, env: FsEnv): Promise<Session
 
 /** Said when another command, not a watch, holds the name. */
 const busyName = (name: string): string => `${name} is busy with another wim command on this device (a \`wim send --wait\`, say): try again when it ends, or use --as <name>`;
+
+/** Another live command on this device holds the session this one needs for itself. */
+class NameBusy extends SetupError {
+  constructor(name: string) {
+    super(busyName(name));
+  }
+}
 
 /** Edit distance, for suggesting an address that exists. */
 function distance(a: string, b: string): number {
@@ -780,7 +812,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
           name: () => nameFor(ctx, codexName(rest[0], args.flags.get("mode"))),
           mesh: async () => (await ctx.mesh()).files,
           drain: async (name, poll, turnEnded, polled) => {
-            const s = await ctx.session(name, { agent: true, ...(poll === undefined ? {} : { poll, turnEnded: turnEnded === true, polled }) });
+            const s = await ctx.session(name, { agent: true, own: true, ...(poll === undefined ? {} : { poll, turnEnded: turnEnded === true, polled }) });
             try {
               await s.listPeers();
               await s.settled();
@@ -2328,11 +2360,14 @@ async function inbox(ctx: Ctx): Promise<number> {
     ctx.io.out(`A \`wim watch\` is reading as ${name} on this device: its output shows what arrives.`);
     return 0;
   }
-  if ((await busyHolder(files, name, ctx.fsEnv)) !== undefined) {
+  const s = await ctx.session(name, { own: true }).catch((error: unknown) => {
+    if (error instanceof NameBusy) return undefined;
+    throw error;
+  });
+  if (s === undefined) {
     ctx.io.out(`${busyName(name)}.`);
     return 3;
   }
-  const s = await ctx.session(name);
   try {
     // A round trip makes the relay hand over its queue first; then let it be processed.
     await s.listPeers();

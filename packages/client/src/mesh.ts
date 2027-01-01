@@ -248,6 +248,10 @@ export class MeshFiles {
   get renamedLock(): string {
     return join(this.dir, "renamed.lock");
   }
+  /** Held while a command looks for the CLI session of its name and opens it (cli.ts whenFree). */
+  get openLock(): string {
+    return join(this.dir, "open.lock");
+  }
   sessionDir(sid: string): string {
     return join(this.sessionsDir, sid);
   }

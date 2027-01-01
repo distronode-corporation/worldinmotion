@@ -171,6 +171,7 @@ $WIM_HOME/
       handover                 the same pid while that process takes handed-over sends (`wim watch`)
       control/                 sends handed to that watch by one-off `wim send`s, and its answers
     roster.lock                admin signing lock (H1)
+    open.lock                  held while a command looks for the CLI session of its name and opens it
   agents/<name>/         0700  a CLI worker made by `wim agent install --cli` (its service is
                                `wim-agent-<name>` under systemd, `dev.worldinmotion.agent.<name>`
                                under launchd); written by the install; uninstall removes the
@@ -753,7 +754,9 @@ took the send but did not report back. While it waits it holds the
 CLI session's name like any running command: only a session whose `handover` file names the
 process holding `live.lock` counts as a `wim watch`, so a second `wim send` meanwhile sends on a
 throwaway session of its own instead of handing over, and `wim watch` and `wim inbox` say the name
-is busy (try again, or `--as` another name). `wim history` and the
+is busy (try again, or `--as` another name). A command looks for a live holder of its name and opens
+the session in one step, under `meshes/<mesh>/open.lock`, so two that start together never make two
+sessions of one name. `wim history` and the
 `history` tool show, for each recipient of a sent item, its furthest known state: the newest
 receipt, else the relay's status when it was sent (recorded with the item as `sent`, a list of `{
 to, status }`; items written by a client that predates `sent` have none and list their receipts alone).
