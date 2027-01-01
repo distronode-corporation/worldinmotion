@@ -9,6 +9,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import type { MeshSession } from "../src/client.ts";
+import { fsOps } from "../src/fsx.ts";
 import { HeldBox } from "../src/held.ts";
 import { MeshFiles, type BreakerLimits } from "../src/mesh.ts";
 import { decideHeld } from "../src/offline.ts";
@@ -134,5 +135,32 @@ describe("a stop between the spool and held/", () => {
     const again = await session(devices[1]!, mesh, relay, holder);
     expect(await again.held.list()).toEqual([]);
     expect(await msgs(again)).toEqual(["1", "2"]);
+  }, 30_000);
+
+  it.each(["markDelivered", "settle"] as const)("at the command line, when an approve that stopped before %s is given again: delivered once", async (step) => {
+    const { relay, mesh, devices, b, id, holder } = await heldTwo();
+    await b.stop();
+    const files = new MeshFiles(devices[1]!.home.meshDir(mesh), FS);
+    const box = HeldBox.prototype as unknown as Record<string, (id: string) => Promise<void>>;
+    const real = box[step]!;
+    box[step] = () => Promise.reject(crash());
+    try {
+      await expect(decideHeld(files, id, "approve", FS, Date.now)).rejects.toThrow(/stopped here/);
+    } finally {
+      box[step] = real;
+    }
+    const held = new HeldBox(b.files.heldDir, FS);
+    // While the held item cannot be read, nothing is decided, and it is still there.
+    const read = fsOps.readFile;
+    fsOps.readFile = async (path) => (path.endsWith(`${id}.json`) ? Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" })) : read(path));
+    try {
+      expect(await decideHeld(files, id, "approve", FS, Date.now)).toBe(0);
+      await expect(held.get(id)).rejects.toThrow("EIO");
+    } finally {
+      fsOps.readFile = read;
+    }
+    expect(await decideHeld(files, id, "approve", FS, Date.now)).toBe(1);
+    expect([await held.list(), await held.deliveredMarks()]).toEqual([[], []]);
+    expect(await msgs(await session(devices[1]!, mesh, relay, holder))).toEqual(["1", "2"]);
   }, 30_000);
 });

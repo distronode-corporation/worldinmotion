@@ -50,6 +50,7 @@ export const fsOps = {
   lstat: (path: string): Promise<BigIntStats> => fs.lstat(path, { bigint: true }),
   readFile: (path: string): Promise<string> => fs.readFile(path, "utf8"),
   rm: (path: string): Promise<void> => fs.rm(path, { force: true }),
+  unlink: (path: string): Promise<void> => fs.unlink(path),
   kill: (pid: number, signal: 0): void => void process.kill(pid, signal),
   readlink: (path: string): Promise<string> => fs.readlink(path),
   utimes: (path: string, at: Date): Promise<void> => fs.utimes(path, at, at),
@@ -311,6 +312,20 @@ export async function tryRemove(path: string, env: FsEnv = realFsEnv): Promise<b
 }
 
 /**
+ * Removes a file that two processes may each remove to claim what it asks for: true for the one that
+ * did. False when it was gone already, or is busy (tryRemove): then another has it, or may have.
+ */
+export async function tryTake(path: string, env: FsEnv = realFsEnv): Promise<boolean> {
+  try {
+    await fsOps.unlink(path);
+    return true;
+  } catch (error) {
+    if (code(error) === "ENOENT" || momentarilyBusy(code(error), env.platform)) return false;
+    throw error;
+  }
+}
+
+/**
  * Removes a lock this process holds, and only while it still does: a lock that names another
  * process (one that took it over, or a holder in another pid namespace with the same pid) is left
  * alone. It must go now, so a busy moment is waited out.
@@ -531,17 +546,27 @@ async function create(path: string, env: FsEnv): Promise<boolean> {
   }
 }
 
+/** `withLock` waited as long as it may for the lock at `path`: another holder kept it. */
+export class LockTimeout extends Error {
+  readonly path: string;
+
+  constructor(path: string) {
+    super(`${path} is held by another process`);
+    this.path = path;
+  }
+}
+
 /**
  * Runs `fn` while holding `lockPath`. The lock file holds the holder's pid, so a lock left by a
  * process that died is taken over instead of blocking forever. Waits up to `timeoutMs`.
  */
 export async function withLock<T>(lockPath: string, fn: () => Promise<T>, env: FsEnv = realFsEnv, timeoutMs = 10_000): Promise<T> {
   await ensureDir(dirname(lockPath));
-  const started = Date.now();
+  const started = performance.now();
   while (!(await create(lockPath, env))) {
     // Another holder in this same process waits like any other: the lock is not reentrant.
     if ((await contend(lockPath, env, false)) === "retry") continue;
-    if (Date.now() - started > timeoutMs) throw new Error(`${lockPath} is held by another process`);
+    if (performance.now() - started > timeoutMs) throw new LockTimeout(lockPath);
     await fsOps.sleep(15);
   }
   try {

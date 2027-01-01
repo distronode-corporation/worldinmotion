@@ -196,6 +196,10 @@ export class MeshFiles {
   get keysDir(): string {
     return join(this.dir, "claude");
   }
+  /** Held while a session key's mapping is written or removed (SessionKeys). */
+  get keysLock(): string {
+    return join(this.dir, "claude.lock");
+  }
   get seenPath(): string {
     return join(this.dir, "seen.json");
   }
@@ -247,6 +251,18 @@ export class MeshFiles {
   /** Serializes the same-project rule's scan for a renamed session (MeshSession.renamedHere). */
   get renamedLock(): string {
     return join(this.dir, "renamed.lock");
+  }
+  /**
+   * Held while a command looks for the CLI session `name` and opens it (cli.ts whenFree). A name is
+   * lower case letters, digits and hyphens (isName), so behind the prefix it is a safe file name on
+   * every platform, and no two names share one.
+   */
+  openLock(name: string): string {
+    return join(this.dir, `open-${name}.lock`);
+  }
+  /** Held while a send beside another command of `name` gets its session (cli.ts beside). */
+  sendLock(name: string): string {
+    return join(this.dir, `send-${name}.lock`);
   }
   sessionDir(sid: string): string {
     return join(this.sessionsDir, sid);

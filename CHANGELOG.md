@@ -91,7 +91,7 @@ body line with a bracket.
   finished by running it again, and `decrypt` asks before it gives up a key that does not open.
 - **More files that cannot be read for a moment are no longer taken as empty.** wim could then forget other tasks
   to answer, leases' names, running pauses or how to take a session back, or use up your approval of a held
-  message.
+  message. Nor does it forget how to take a session back that another process is using just then.
 - **A very long branch or folder name with an emoji no longer hides the whole session card** from other devices.
 - **`wim test` passes in a temporary directory with a space in its name.**
 - **Ctrl-C ends `wim run` also when the agent ignores it.** Before, it could wait for ever.
@@ -119,8 +119,45 @@ body line with a bracket.
   The fix is in the relay, so a relay you host needs the update.
 - **The `/wim` pane counts a message that is held while it is open.** Before, one that came after the pane listed
   the queue did not show until Refresh.
+- **`wim inbox` no longer misses waiting mail when the Codex waker looks at the same moment.** It opened a
+  second session, such as `codex-headless-2`, and said that nothing was new. Now it waits for the check
+  to end. Of two `wim inbox` started at once for one session, the second says that the session is busy.
+  Nor does `wim watch` start on a second session when another command takes the name first. A session that
+  got another name than you asked for, such as `codex-headless-2`, now stays offline under that name for a
+  day, so a message a peer sent to it is not lost.
+- **An answer to a `wim send` or `wim wait-idle` that ran beside another command of the same name is no longer
+  lost.** Such a command runs as `<name>-2`, and that session was ended when it was done, with what peers
+  had just sent to it. Now it stays offline, and the next such command uses it again. The command prints its
+  address and how to read what comes for it: `wim inbox --as <name>-2`.
+  `wim inbox --as <name>` names that session when messages for it are on this device already.
+- **A session taken back no longer loses its next message.** When another process sent one more message from
+  that session and stopped just as it was taken back (by its key, its folder or `--take`), the next message
+  had a number that was used already, and the receiver dropped it. A session whose state file cannot be read
+  is not opened at all now.
+- **The `ask` tool no longer loses a result that comes just before its timeout.** When the history line took
+  long to write, the tool answered `pending`, and the result was not in the inbox either.
+- **Headless Codex (`wim codex panel-wake --mode headless`) tells the sender also when the look at its mail
+  failed.** A message the turn left unread got no automatic answer when the inbox could not be read as the
+  turn ended. The next check looks again now.
+- **A held message approved again at the command line after a crash is delivered once.** The first
+  `wim held approve` could stop after it delivered the message and before it took it out of the held ones.
+- **`wim send` no longer says that a running `wim watch` did not take a message that it sent.** When the watch
+  took it at the very end of the wait, both sides thought that they had removed the request, and trying again
+  sent the message twice. The command now says that the outcome is unknown.
+- **`wim send --wait`, `--wait-idle` and `wim wait-idle` end at their timeout when the clock is set back.** So does the
+  wait for a running `wim watch` to take a send. `wim wait-idle` also ends when its watch lapsed.
+- **`wim inbox` exits `1` and says why when its output cannot be written**, a full disk say. Before, it exited `0`.
+- **`wim approvals use`, `accept` and `wim ping` no longer end a session of yours under `WIM_TAKE=1`.** They took over
+  the offline session of the name and ended it with what waited in it.
+- **Night watch places no further call when every alert closed just before it.** It did not look again after the
+  last seconds of the wait. A look that fails no longer ends a call either: the calls go on.
+- **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
+  long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
+  forgot that it had pushed the message, and pushed it again once the file was free.
 - **A night watch alert that no session takes is phoned on time when the computer's clock is set back.** The
   wait for the session went by that clock, so setting it back by an hour could delay the call by as much.
+  How long the phone rings, how long the call waits for a key press and the gap before the next call
+  no longer depend on that clock either.
 - **A device that joins again after a refused join gets its answer.** `wim join` with a second invite
   now finishes as soon as an admin admits the device. Before, it could wait until that invite expired
   and then fail, although the device was in the mesh. So could a device that was admitted already and

@@ -103,6 +103,47 @@ describe("session opening", () => {
     await s.stop();
   });
 
+  it("never removes the mapping of another key that it could not read, or that was written again meanwhile", async () => {
+    const files = new MeshFiles(await scratch("keys"), FS);
+    let now = Date.now();
+    const keys = new SessionKeys(files, FS, () => now);
+    const [one, two] = ["01J0000000000000000000000A", "01J0000000000000000000000B"];
+    await keys.remember("one", one, "r");
+    const [file] = await fs.readdir(files.keysDir);
+    const path = join(files.keysDir, file!);
+    const read = fsOps.readFile;
+    try {
+      fsOps.readFile = (p) => (p === path ? Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" })) : read(p));
+      expect(await keys.lookup("two")).toBeUndefined();
+      await expect(keys.lookup("one")).rejects.toThrow("EIO");
+      fsOps.readFile = read;
+      expect((await keys.lookup("one"))?.sid).toBe(one);
+      // Expired when the scan reads it, and refreshed by another process before the scan removes it.
+      now += 8 * 24 * 3_600_000;
+      let once = false;
+      fsOps.readFile = async (p) => {
+        const text = await read(p);
+        if (p === path && !once) {
+          once = true;
+          await new SessionKeys(files, FS, () => now).remember("one", two, "r");
+        }
+        return text;
+      };
+      expect(await keys.lookup("two")).toBeUndefined();
+      expect((await keys.lookup("one"))?.sid).toBe(two);
+      // The same for one that is taken away from a session it no longer names.
+      await keys.forget("one", one);
+      expect((await keys.lookup("one"))?.sid).toBe(two);
+    } finally {
+      fsOps.readFile = read;
+    }
+    // Damaged and expired ones go.
+    now += 8 * 24 * 3_600_000;
+    for (const [name, text] of [["bad.json", "{"], ["null.json", "null"]] as const) await fs.writeFile(join(files.keysDir, name), text);
+    expect(await keys.lookup("one")).toBeUndefined();
+    expect(await fs.readdir(files.keysDir)).toEqual([]);
+  });
+
   it("dials with the mesh's certificate pin", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);
@@ -507,6 +548,31 @@ describe("receiving edge cases", () => {
     await until(async () => !(await fs.readdir(b.files.behindDir)).includes("bad.json"));
     expect(await fs.readdir(b.files.behindDir)).toEqual([`${stillAhead.id}.json`]);
     void mesh;
+  });
+
+  it("gives a result to the ask that waits at once, however long its history line takes, or else to the inbox", async () => {
+    const { a, b } = await pair();
+    const append = a.history.append.bind(a.history);
+    let release!: () => void;
+    let gate = new Promise<void>((resolve) => (release = resolve));
+    a.history.append = async (e) => {
+      if (e.kind === "result") await gate;
+      return append(e);
+    };
+    let sent = 0;
+    b.on("message", (task: { id: string }) => void b.reply(task.id, "done", `answer ${++sent}`));
+    expect((await a.ask(b.address, "question", 1000)).result?.text).toBe("answer 1");
+    release();
+    // One that comes as its wait ends is in the inbox instead.
+    const late = await a.ask(b.address, "question", 0);
+    expect(late.pending).toBe(true);
+    await until(async () => (await a.spool.unread()).some((i) => i.kind === "result"), 3000, "the late result");
+    // A history that cannot be written keeps nobody waiting.
+    gate = Promise.reject(new Error("disk full"));
+    gate.catch(() => undefined);
+    expect((await a.ask(b.address, "question", 3000)).result?.text).toBe("answer 3");
+    await a.settled();
+    expect((await a.spool.unread()).filter((i) => i.kind === "result")).toHaveLength(1);
   });
 
   it("notes a file it could not fetch, and refuses a tampered or missing blob", { timeout: 20_000 }, async () => {

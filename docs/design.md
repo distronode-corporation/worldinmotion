@@ -119,6 +119,8 @@ $WIM_HOME/
       spool/                   inbound items for the agent (see below)
       spool/cursor             last item name the agent has taken
       relayed/                 relayed items, beside the spool: shown to the person, never a turn
+      pushed/                  one empty file for each spool item pushed as a channel notification, so
+                               one that stays unread is not pushed again; removed with the item
       presence                 "busy", "busy-mesh" or "idle", written by the plugin; or written by
                                `wim hook`: "busy" at a turn start (never over "busy-mesh"),
                                "busy-mesh" before a wake, and "idle <n>" (a new turn mark) at
@@ -171,6 +173,9 @@ $WIM_HOME/
       handover                 the same pid while that process takes handed-over sends (`wim watch`)
       control/                 sends handed to that watch by one-off `wim send`s, and its answers
     roster.lock                admin signing lock (H1)
+    claude.lock                held while a mapping in claude/ is written or removed
+    open-<name>.lock           held while a command looks for the CLI session <name> and opens it
+    send-<name>.lock           held while a send beside another command of <name> gets its session
   agents/<name>/         0700  a CLI worker made by `wim agent install --cli` (its service is
                                `wim-agent-<name>` under systemd, `dev.worldinmotion.agent.<name>`
                                under launchd); written by the install; uninstall removes the
@@ -232,6 +237,11 @@ valid `WIM_NAME`, whatever its name is by then. It lets a housekeeping pass unde
 to 2 seconds), takes in no more messages, writes the ones it has, looks, and only then says goodbye.
 When any of that is in doubt it goes offline as any other session does.
 
+Every way to take a session back (its session key, the two rules above, a claim) goes by the state read once the session's lock is held,
+never by the read that found it: its last holder can have sent one more message since, and a message
+number used twice makes the receiver drop the second message. A state file that cannot be read opens
+nothing; only for a known key does a missing one start the session again.
+
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside
 `--as <name>`, `WIM_TAKE=1` beside `WIM_NAME` (for `wim mcp`, too), or the MCP `rename` tool's
 `take` parameter, which the person confirms first. Without it, `rename` to a name an offline
@@ -273,8 +283,8 @@ is distronode-2@laptop, not distronode@laptop: another session on this device ho
 peers distronode-2@laptop; messages sent to distronode@laptop do not reach this session." `/wim
 status` shows the current address. A terminal command (`wim inbox`, `wim send`, `wim watch`) never takes a `name-N`
 that way when the name belongs to a session of another kind on this device (a Claude Code tab,
-say): it ends the registration at once and refuses, naming that session, since the name's
-messages go to it. `wim mcp` takes its session offline (`bye { ended: false }`, not `ended: true`) when stdin closes,
+say): it refuses, naming that session, since the name's messages go to it. The session it made
+stays offline under the name it got, as [History](#history) says for a name another terminal session has. `wim mcp` takes its session offline (`bye { ended: false }`, not `ended: true`) when stdin closes,
 on SIGINT, SIGTERM or SIGHUP, and when its parent process goes away (checked every 5 seconds). A
 closed Claude Code tab can be resumed (`claude --continue`, `claude --resume`), so its session is
 kept like any offline one:
@@ -803,9 +813,28 @@ receipt yet". Exit codes: 0 when every recipient was routed or queued and no rec
 accepted (`unknown`, say) or a receipt says `refused` or `expired`; 3 when a running `wim watch`
 took the send but did not report back. While it waits it holds the
 CLI session's name like any running command: only a session whose `handover` file names the
-process holding `live.lock` counts as a `wim watch`, so a second `wim send` meanwhile sends on a
-throwaway session of its own instead of handing over, and `wim watch` and `wim inbox` say the name
-is busy (try again, or `--as` another name). `wim history` and the
+process holding `live.lock` counts as a `wim watch`, so a second `wim send` or `wim
+wait-idle` meanwhile runs in a session of its own, `name-N`, instead of handing over. A peer may
+answer that one at any time, so it is never ended: it stays offline under its key `send:<name>:1`, and
+the next such command uses it again without reading what waits there. That key never expires, and it is
+given under a lock of its own (`send-<name>.lock`): a send that cannot have it in 5 seconds fails and sends nothing. Several at once take
+`send:<name>:2` and so on, so none waits for another, and no more sessions stay than ever ran at
+once. The command says on stderr which address it had and how many messages wait there; `wim inbox
+--as name-N` reads them, and `wim inbox` under the name itself does not: it says on stderr how many wait there, from this
+device's files alone (what the relay still keeps for that offline session is not counted). `wim peers` only looks, and
+ends its session when done. Meanwhile `wim watch` and `wim inbox` say the name
+is busy (try again, or `--as` another name). A command looks for a live holder of its name and opens
+the session in one step, under `meshes/<mesh>/open-<name>.lock`, so two that start together never make two
+sessions of one name. It waits at most 5 seconds in all, for that lock and for a check of
+`wim codex panel-wake`. A client before 3.0 takes no such lock, so `wim inbox`, `wim watch` and the
+waker also compare the name the relay gave. A terminal command's session belongs to the name it is
+given: `asked` is that name then, so no later open takes it for another one. What waits for it is for
+the address it had, where the person was told to look. So one they asked `name` for that got `name-N` stays
+offline under that name, since a peer may have written to it: the relay drops it after a day with
+nothing queued. It is never taken for the name asked for, and the next try only asks with it whether
+the name is still taken (`wim send` goes on in it, beside a terminal session), so there is one at most. While another command reads that one, the answer is
+"busy", and nothing connects. The command says that the name is busy, or that
+the files of the session that has it are not in this state directory. `wim history` and the
 `history` tool show, for each recipient of a sent item, its furthest known state: the newest
 receipt, else the relay's status when it was sent (recorded with the item as `sent`, a list of `{
 to, status }`; items written by a client that predates `sent` have none and list their receipts alone).

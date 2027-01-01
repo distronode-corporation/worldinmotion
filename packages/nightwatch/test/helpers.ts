@@ -36,6 +36,11 @@ export class Clock {
     }
     return Promise.resolve();
   };
+  /** Lets `ms` more pass, on both clocks: a sleep that returns late. */
+  late(ms: number): void {
+    this.t += ms;
+    this.slept += ms;
+  }
   /** Makes the n-th sleep from now (1 = the next) reject as Ctrl-C would. */
   interruptAt(n: number): void {
     const target = this.sleeps + n;

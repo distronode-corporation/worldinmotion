@@ -353,7 +353,7 @@ async function perform(action: string, config: Config, flags: NightWatchFlags, d
     log("dry run: no call placed, no provider request made");
     return 0;
   }
-  const result = await escalate({ to, from: phone.from, smsFrom, message, summary, call }, { provider, now: deps.now, sleep: deps.sleep, log, ...(deps.signal === undefined ? {} : { signal: deps.signal }) });
+  const result = await escalate({ to, from: phone.from, smsFrom, message, summary, call }, { provider, steady: deps.steady, sleep: deps.sleep, log, ...(deps.signal === undefined ? {} : { signal: deps.signal }) });
   return result.acknowledged ? 0 : 1;
 }
 
@@ -498,6 +498,7 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
       stateDir,
       state,
       now: deps.now,
+      steady: deps.steady,
       sleep: deps.sleep,
       log,
       fetch: deps.fetch,

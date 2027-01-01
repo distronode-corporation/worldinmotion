@@ -75,7 +75,7 @@ import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciL
 import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
 import { SetupError } from "./errors.ts";
-import { ensureDir, FailedReads, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, readUndamaged, removeFile, tryRemove, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
+import { ensureDir, FailedReads, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, readUndamaged, removeFile, tryRemove, tryTake, withLock, writeAtomic, writeId, writeJson, type FsEnv } from "./fsx.ts";
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
@@ -197,6 +197,17 @@ export type SessionOptions = {
   kind: string;
   /** A stable key (a Claude Code session id, `WIM_SESSION_KEY`) that takes back an earlier session. */
   sessionKey?: string;
+  /**
+   * With `sessionKey`: while another live process runs the key's session under `name`, opening
+   * fails (`key_live`) instead of making a new session.
+   */
+  keyOnly?: boolean;
+  /**
+   * The session belongs to the name the relay gives it, not to the one it asked for: no later open
+   * takes it for that one again (sameProject). Its mail is for the address it had, where the person was
+   * told to look for it. For terminal commands, which are found by name.
+   */
+  ownName?: boolean;
   /**
    * Takes over the offline session on this device that holds `name`, from any directory
    * (`--take`, `WIM_TAKE=1`): refused while a live process holds the name (MeshSession.claimState).
@@ -669,8 +680,8 @@ export function armRefusedWhy(code: string): string {
  * What ended a watch, emitted as `watch` once its notice is in the spool (`wim wait-idle` reads
  * it): the watched session's idle notice came (`why` when the relay said a reason this version
  * knows), the relay refused the arm (`code`; `of` is unset when which arm is not known), or the
- * watch lapsed. `until` is when the watch the idle notice closed would have lapsed, so a wait can
- * tell its own arm from an older one of the session. `quiet`: the notice may not start a turn.
+ * watch lapsed. `until` is when the watch the idle notice closed would have lapsed, or the one that
+ * did lapsed, so a wait can tell its own arm from an older one of the session. `quiet`: the notice may not start a turn.
  * `item` is the spooled notice.
  */
 export type WatchEnd = { of?: string; end: "idle" | "refused" | "lapsed"; quiet: boolean; why?: IdleWhy; code?: string; until?: number; item: SpoolItem };
@@ -973,6 +984,41 @@ export class MeshSession extends EventEmitter {
     return state === undefined ? undefined : MeshSession.opened(o, state);
   }
 
+  /**
+   * The session `sid` and no other, under its own name: opened, not started, or undefined while
+   * another process runs it, or when it ended or its state is gone. Not a claim: nobody takes a name
+   * over here.
+   */
+  static async reopen(o: SessionOptions, sid: string): Promise<MeshSession | undefined> {
+    const state = await MeshSession.hold(new SessionFiles(o.mesh, sid, o.env), (s) => s.ended !== true);
+    if (state === undefined) return undefined;
+    const session = await MeshSession.opened({ ...o, name: state.name }, { ...state, asked: state.name });
+    session.takenOver = false;
+    return session;
+  }
+
+  /**
+   * Takes the lock of an earlier session and then reads its state: undefined, and the lock given
+   * back, when another process runs it or the state is not one that `fits`. Every way to take a
+   * session back goes by what this gives, never by an earlier read: a holder that stopped just before
+   * wrote its last state after that. Going on from an older one would use a message number twice, and
+   * the receiver drops the second message as one it already has. So a state that cannot be read is an
+   * error, and the lock is given back. `gone` is the state to go on from when there is no state file.
+   */
+  private static async hold(files: SessionFiles, fits: (s: SessionState) => boolean, gone?: SessionState): Promise<SessionState | undefined> {
+    if (!(await files.claim())) return undefined;
+    let state: SessionState | undefined;
+    try {
+      const read = (await files.load()) ?? gone;
+      // One that is there and is no session state this version knows is not gone.
+      if (read === gone && gone !== undefined && (await writeId(files.statePath)) !== undefined) throw new Error(`${files.statePath}: not a session state this version can read`);
+      if (read !== undefined && fits(read)) state = read;
+    } finally {
+      if (state === undefined) await files.release();
+    }
+    return state;
+  }
+
   /** `open` once a claim, if any, has found its session (`claimed`, its lock already taken). */
   private static async opened(o: SessionOptions, claimed: SessionState | undefined): Promise<MeshSession> {
     const now = o.now ?? Date.now;
@@ -984,8 +1030,11 @@ export class MeshSession extends EventEmitter {
       const saved = await kf.load();
       // An ended session is only a tombstone at the relay; and taking the liveness lock is the
       // check that no other live process runs it.
-      if (saved?.ended !== true && (await kf.claim())) {
-        state = { ...(saved ?? { ...newSessionState(o.name, o.kind), sid: known.sid }), resume: known.resume, kind: o.kind };
+      const held = saved?.ended === true ? undefined : await MeshSession.hold(kf, (s) => s.ended !== true, { ...newSessionState(o.name, o.kind), sid: known.sid });
+      if (held !== undefined) {
+        state = { ...held, resume: known.resume, kind: o.kind };
+      } else if (o.keyOnly === true && saved?.ended !== true && saved?.name === o.name) {
+        throw new ClientError(`another live process runs the session ${o.name}`, "key_live");
       }
     }
     const project = state === undefined ? await MeshSession.sameProject(o) : undefined;
@@ -1044,16 +1093,19 @@ export class MeshSession extends EventEmitter {
    */
   private static async sameProject(o: SessionOptions): Promise<ProjectFind | undefined> {
     if (o.cwd === undefined) return undefined;
+    const fits = (s: SessionState): boolean => (s.asked ?? s.name) === o.name && s.cwd === o.cwd && s.kind === o.kind && s.ended !== true;
     const found: Array<{ files: SessionFiles; saved: SessionState }> = [];
     for (const sid of (await listSessions(o.mesh)).reverse()) {
       const files = new SessionFiles(o.mesh, sid, o.env);
       const saved = await files.load();
-      if ((saved?.asked ?? saved?.name) !== o.name || saved!.cwd !== o.cwd || saved!.kind !== o.kind || saved!.ended === true) continue;
-      found.push({ files, saved: saved! });
+      if (saved !== undefined && fits(saved)) found.push({ files, saved });
     }
     // Stable: newest first within each group.
     found.sort((a, b) => Number(b.saved.name === o.name) - Number(a.saved.name === o.name));
-    for (const { files, saved } of found) if (await files.claim()) return { state: { ...saved, name: o.name } };
+    for (const { files } of found) {
+      const state = await MeshSession.hold(files, fits);
+      if (state !== undefined) return { state: { ...state, name: o.name } };
+    }
     // A keyed client proves which session it had by its key; a key with no mapping is a new one.
     return o.sessionKey === undefined ? MeshSession.renamedHere(o) : undefined;
   }
@@ -1072,7 +1124,7 @@ export class MeshSession extends EventEmitter {
    * concurrent scan, so two panels reloading at once would each see one of a pair as the only one.
    */
   private static async renamedHere(o: SessionOptions): Promise<ProjectFind | undefined> {
-    const matches = (s: SessionState | undefined): s is SessionState => renamedFrom(s, o);
+    const matches = (s: SessionState): boolean => renamedFrom(s, o);
     return withLock(
       o.mesh.renamedLock,
       async () => {
@@ -1081,18 +1133,11 @@ export class MeshSession extends EventEmitter {
         try {
           for (const sid of (await listSessions(o.mesh)).reverse()) {
             const files = new SessionFiles(o.mesh, sid, o.env);
-            if (!matches(await files.load())) continue;
+            const before = await files.load();
             // One this process runs reads as its own lock, which a claim would take: it is live.
-            if ((await files.holds()) || !(await files.claim())) continue;
-            // Read again with the lock: a holder that stopped just before the claim wrote its last
-            // state (a later cursor, or `ended`) after the read above. Not yet in `offline`, so a
-            // read that fails gives this lock back itself.
-            const saved = await files.load().catch(async (e: unknown) => {
-              await files.release();
-              throw e;
-            });
-            if (matches(saved)) offline.push({ files, saved });
-            else await files.release();
+            if (before === undefined || !matches(before) || (await files.holds())) continue;
+            const saved = await MeshSession.hold(files, matches);
+            if (saved !== undefined) offline.push({ files, saved });
           }
           if (offline.length === 1) {
             kept = true;
@@ -1120,12 +1165,14 @@ export class MeshSession extends EventEmitter {
     const mine = await MeshSession.findClaim(o);
     if (mine === undefined) return undefined;
     const address = `${o.name}@${o.device.name}`;
-    if (!(await mine.files.claim())) throw nameLive(address);
+    // One that stopped just now and is another's or over by its last state had a live holder too.
+    const saved = await MeshSession.hold(mine.files, (s) => s.name === o.name && s.kind === o.kind && s.ended !== true);
+    if (saved === undefined) throw nameLive(address);
     // The name asked for is now this one, so the same-project rule never hands it back as another.
     // The claim is recorded for the person (`wim status`), the records of the last 24 hours kept.
     const at = (o.now ?? Date.now)();
-    const claims = (mine.saved.claims ?? []).filter((c) => at - c.at < CLAIM_SHOWN_MS);
-    return { ...mine.saved, asked: o.name, claims: [...claims, { at, address, ...(o.cwd === undefined ? {} : { cwd: o.cwd }) }] };
+    const claims = (saved.claims ?? []).filter((c) => at - c.at < CLAIM_SHOWN_MS);
+    return { ...saved, asked: o.name, claims: [...claims, { at, address, ...(o.cwd === undefined ? {} : { cwd: o.cwd }) }] };
   }
 
   /**
@@ -1185,6 +1232,11 @@ export class MeshSession extends EventEmitter {
    */
   async doneWithRun(): Promise<boolean> {
     return this.made && this.link?.isOpen === true && !this.leftWithRelay() && (await this.nothingWaits());
+  }
+
+  /** Whether this process made this session: it took none over, by key, name or claim. */
+  get isNew(): boolean {
+    return this.made;
   }
 
   /** Whether the relay sent something on this connection that is not acked: an end would delete it there. */
@@ -1545,7 +1597,9 @@ export class MeshSession extends EventEmitter {
     const was = this.state.address ?? `${this.state.name}@${this.device.name}`;
     // The name asked for is kept beside the one assigned, so a `name-N` is taken back as `name`.
     const asked = this.state.asked ?? this.state.name;
-    await this.save({ name: ready.name, asked, address, ...this.giveUp(address), cursor: Math.max(this.state.cursor, ready.cursor) });
+    // With `ownName`, from the first name it is given on. One an earlier version named otherwise stays as it is.
+    const own = this.o.ownName === true && (this.state.address === undefined || asked === this.state.name);
+    await this.save({ name: ready.name, asked: own ? ready.name : asked, address, ...this.giveUp(address), cursor: Math.max(this.state.cursor, ready.cursor) });
     // The relay gave another name (another session on this device holds the one asked for): the
     // agent must learn its own address, or it gives peers one that does not reach it (issue #36).
     // The stranded sessions first: that notice names this session's address too.
@@ -2675,11 +2729,14 @@ export class MeshSession extends EventEmitter {
     this.countsChanged = true;
     const waiter = p.kind === "result" && !unsolicited ? this.askWaiters.get(p.reply_to) : undefined;
     if (waiter !== undefined && p.kind === "result") {
-      // The asker is waiting in a tool call: hand it over there instead of waking the agent again.
-      await this.history.append(this.stored(entry));
+      // The asker is waiting in a tool call: hand it over there instead of waking the agent again. At
+      // once, with nothing awaited since the look: a wait that ended meanwhile would answer
+      // `pending`, and the result would be in no inbox either.
       // Framed as a release frames it: relayed or derived text only informs, and says so.
       waiter(p, from, releasedFrame(this.config, p.from.device, entry, this.assigns(p.from.device, "client")));
       this.receipt(p.id, "delivered");
+      // The asker has it: a history that cannot be written is no reason to take it as new again.
+      await this.history.append(this.stored(entry)).catch((e: unknown) => this.log(`wim: history: ${(e as Error).message}`));
       return;
     }
     await this.release(held, p.kind === "file" ? p.file : undefined);
@@ -2876,6 +2933,11 @@ export class MeshSession extends EventEmitter {
     return unread.some((i) => i.cursor >= cursor) || (await this.spool.cursor()) >= cursor;
   }
 
+  /** The pass over the unread items at the start stopped before a busy file: housekeeping finishes it (pushKept), with no new message. */
+  pushLater(): void {
+    this.cutShort = Math.max(1, this.cutShort);
+  }
+
   /**
    * Pushes what a busy spool file kept back (deliverNow), once it can be read, and a check-in whose
    * delivery failed after it was saved, in each pass until it is pushed: no other message has to
@@ -3029,7 +3091,7 @@ export class MeshSession extends EventEmitter {
     for (const w of await this.watches.lapse()) {
       this.armsInFlight.delete(w.of);
       this.unsentArms.delete(w.of);
-      await this.watchNotice(w.of, `no idle notice came for ${w.of} within 12 hours of the arm, so the watch lapsed and no notice will come for it. Arm it again if this session still needs to know.`, undefined, true, { of: w.of, end: "lapsed" });
+      await this.watchNotice(w.of, `no idle notice came for ${w.of} within 12 hours of the arm, so the watch lapsed and no notice will come for it. Arm it again if this session still needs to know.`, undefined, true, { of: w.of, end: "lapsed", until: w.until });
     }
   }
 
@@ -3131,21 +3193,33 @@ export class MeshSession extends EventEmitter {
    * or an earlier one (markPushed). A frame whose delivery failed after its push is not
    * acknowledged, so the relay delivers it again; and an item pushed but not yet taken is still
    * unread after a restart. Either would otherwise be pushed, and start a turn, a second time.
+   * An item known only by its id (such a copy, or one an earlier version pushed) gets a mark of its
+   * own here, which lasts as long as it is in the spool.
    */
-  pushedBefore(id: string): Promise<boolean> {
-    return this.seen.has(id, `push ${this.sid}`, this.now());
+  async pushedBefore(item: Pick<SpoolItem, "id" | "cursor">): Promise<boolean> {
+    if (await this.spool.wasPushed(item.cursor)) return true;
+    if (!(await this.seen.has(item.id, `push ${this.sid}`, this.now()))) return false;
+    await this.recordPush(item.id, () => this.spool.markPushed(item.cursor));
+    return true;
   }
 
   /**
-   * Records, durably in the device's seen.json, that the item `id` was pushed, keyed by the session
-   * id, which owns the spool and stays the same when a restart takes the session back under another
-   * name. Kept as long as a message id is (dedupe retention), and dropped with the other expired
-   * entries after that, so the record stays bounded. Never rejects: the push has happened, and failing the delivery for
+   * Records, durably, that an item was pushed: in the device's seen.json by its id, for a copy the
+   * relay brings again, and beside the spool (Spool.markPushed) for as long as the item is unread.
+   * The first is keyed by the session id, which owns the spool and stays the same when a restart
+   * takes the session back under another name. It is kept as long as a message id is (dedupe
+   * retention), and dropped with the other expired entries after that, so it stays bounded.
+   * Never rejects: the push has happened, and failing the delivery for
    * a record that could not be written would only make the relay bring the frame again, to be
    * pushed again. It is logged instead.
    */
-  async markPushed(id: string): Promise<void> {
-    await this.seen.add(id, `push ${this.sid}`, dedupeExpiry(this.now()), this.now()).catch((error: unknown) =>
+  async markPushed(item: Pick<SpoolItem, "id" | "cursor">): Promise<void> {
+    await this.recordPush(item.id, () => this.seen.add(item.id, `push ${this.sid}`, dedupeExpiry(this.now()), this.now()));
+    await this.recordPush(item.id, () => this.spool.markPushed(item.cursor));
+  }
+
+  private async recordPush(id: string, write: () => Promise<void>): Promise<void> {
+    await write().catch((error: unknown) =>
       this.log(`wim: the push of ${id} was not recorded (${(error as Error).message}); a copy the relay brings again may be pushed again`),
     );
   }
@@ -3228,8 +3302,9 @@ export class MeshSession extends EventEmitter {
         const read = req === null ? { body: undefined } : await readUndamaged(path).then((body) => ({ body }), () => undefined);
         // Nor one that cannot be read yet.
         if (read === undefined) continue;
-        // Taking a request is removing it: one that cannot be removed yet is left for the next pass.
-        if (!(await tryRemove(path, this.o.env))) continue;
+        // Taking a request is removing it: one that cannot be removed yet is left for the next pass,
+        // and one the command withdrew just now is not sent.
+        if (!(await tryTake(path, this.o.env))) continue;
         if (m !== null && this.signed) this.log(`wim: ${unsignedRefusal(`resume of ${sanitizeForDisplay(m[1]!)}`)}`);
         else if (m !== null) void this.onQueue(() => this.resumeNow(m[1]!, "file")).catch((e: unknown) => this.log(`wim: housekeeping: ${(e as Error).message}`));
         if (req !== null && this.o.handover === true) await this.handOverSend(req[1]!, read.body);
@@ -4544,7 +4619,8 @@ export class MeshSession extends EventEmitter {
       const sent = await this.send(to, task, { kind: "task", id });
       if (!sent.results.some((r) => accepted(r.status))) return { task_id: id, results: sent.results, pending: true };
       let timer: NodeJS.Timeout | undefined;
-      const timeout = new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), timeoutMs)));
+      // The waiter goes with the timeout itself: a result from here on is for the inbox.
+      const timeout = new Promise<undefined>((r) => (timer = setTimeout(() => (this.askWaiters.delete(id), r(undefined)), timeoutMs)));
       const result = await Promise.race([got, timeout]);
       clearTimeout(timer);
       // Text that only informs starts the derived window, as reading it from the inbox does.
