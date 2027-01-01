@@ -627,6 +627,7 @@ describe("repair", () => {
 
   it("changes nothing in a whole database, and nothing the second time", () => {
     const { db, s } = place();
+    expect(repair(db, 9)).toBe(0);
     s.putSession({ ...session("A"), acked: 2, delivered: 4, nextCursor: 6 });
     for (const cur of [3, 4, 5]) s.enqueue(item("A", cur));
     s.putRoom({ room: "#r", created: 0, nextCursor: 2 });
@@ -663,6 +664,9 @@ describe("repair", () => {
     expect(all.map((i) => i.id)).toEqual(queue.map((q) => q.id));
     expect(all[0]!.cur).toBeGreaterThan(after.acked);
     expect(after.nextCursor).toBeGreaterThan(all.at(-1)!.cur);
+    // No cursor the writer holds is given to mail it has not had.
+    expect(all.filter((i) => i.cur <= held.cursor && !held.taken.includes(i.id))).toEqual([]);
+    expect(after.nextCursor).toBeGreaterThan(held.cursor);
     // The writer comes back with its cursor, as in `auth`.
     const seqs = { ...held.seqs };
     const got: string[] = [];
@@ -679,7 +683,24 @@ describe("repair", () => {
   it("has such queues with mail below the acknowledged cursor, and with a clock that was set back", () => {
     const reused = left.filter((c) => c.queue.length > 1 && c.queue[0]!.cur <= c.session.acked);
     expect(reused.length).toBeGreaterThan(0);
+    // After two stops: new mail at a cursor the writer holds, which the relay does not know it holds.
+    const unknown = left.filter((c) => c.queue.some((q) => q.cur > c.session.acked && q.cur <= Math.min(c.held.cursor, c.session.delivered) && !c.held.taken.includes(q.id)));
+    expect(unknown.length).toBeGreaterThan(0);
     expect(reused.some((c) => c.queue.some((q, i) => i > 0 && q.queuedAt < c.queue[i - 1]!.queuedAt))).toBe(true);
+  });
+
+  it("moves mail that was delivered and not acknowledged the first time only: a whole relay leaves such mail at every stop", () => {
+    const { db, s } = place();
+    s.putSession({ ...session("A"), delivered: 1, nextCursor: 3 });
+    for (const cur of [1, 2]) s.enqueue(item("A", cur));
+    repair(db, 9);
+    expect(s.queue("A", 0).map((i) => [i.id, i.cur])).toEqual([["A1", 3], ["A2", 4]]);
+    s.putSession({ ...s.getSession("A")!, delivered: 4 });
+    expect(repair(db, 9)).toBe(0);
+    // Mail below what was acknowledged is no part of a whole database, and is moved at any start.
+    s.putSession({ ...s.getSession("A")!, acked: 3 });
+    repair(db, 9);
+    expect(s.queue("A", 3).map((i) => [i.id, i.cur])).toEqual([["A1", 5], ["A2", 6]]);
   });
 
   it("gives a queue with mail below the acknowledged cursor new ones, in the same order", () => {

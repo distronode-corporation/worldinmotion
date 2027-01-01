@@ -250,6 +250,32 @@ describe("a database a relay of before stopped on in the middle of an event", ()
     expect(await writer.c.nextOf("deliver")).toMatchObject({ cursor: 2, msg: { seq: 2 } });
   });
 
+  /** `writer` got a message at cursor 1, which it holds, and the relay has no record that it was acknowledged. */
+  const unacknowledged = async (mark: string) =>
+    after(
+      (mesh, sid) => [["UPDATE sessions SET acked = 0, delivered = 1 WHERE mesh = ? AND sid = ?", mesh, sid], [mark]],
+      async ({ writer, send, root }) => {
+        writer.c.ws.close();
+        await root.c.nextOf("peer");
+        send("writer@laptop", 1);
+        await root.c.nextOf("sent");
+      },
+    );
+
+  it("delivers new mail at a cursor the client holds and the relay did not know of, on the first start with this version", async () => {
+    const w = await unacknowledged("DELETE FROM wim_meta WHERE k = 'repaired'");
+    const writer = await w.back(1);
+    expect(await writer.c.nextOf("deliver")).toMatchObject({ cursor: 2, msg: { seq: 1 } });
+  });
+
+  it("does not send mail a client holds again after any later start", async () => {
+    const w = await unacknowledged("SELECT 1");
+    expect(w.lines.join()).not.toContain("repaired");
+    const writer = await w.back(1);
+    w.send("writer@laptop", 2);
+    expect(await writer.c.nextOf("deliver")).toMatchObject({ cursor: 2, msg: { seq: 2 } });
+  });
+
   it("delivers a message that lies at a cursor its session had acknowledged before", async () => {
     const w = await after(
       // The next message took cursor 1 again, after the one before it was acknowledged there.
