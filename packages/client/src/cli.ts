@@ -955,7 +955,8 @@ export async function main(argv: readonly string[], env: Record<string, string |
           },
           devices: async (files) => (await RosterBook.open(files)).current.devices.filter((x) => !isRecoveryName(x.name)),
           others: async () => {
-            const s = await ctx.session(nameFor(ctx, "cli"), { keyed: false, connectMs: Math.min(io.connectMs ?? BOARD_CONNECT_MS, BOARD_CONNECT_MS) });
+            // A name of its own, as `wim ping` has: a watch runs for long, and what comes for `cli` is for `wim inbox`.
+            const s = await ctx.session("board", { keyed: false, connectMs: Math.min(io.connectMs ?? BOARD_CONNECT_MS, BOARD_CONNECT_MS) });
             // An agent that runs this sees the cards of trusted devices only, as in its own peer list.
             const forPane = agentEnv(env) === undefined;
             const stop = (): Promise<void> => s.stop({ ended: true });

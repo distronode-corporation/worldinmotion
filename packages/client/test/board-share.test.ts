@@ -845,6 +845,31 @@ describe("wim board with other devices", () => {
     expect(stops.mock.calls.filter(([o]) => o?.ended === true)).toHaveLength(1);
   });
 
+  it("--watch has a name of its own: `cli` is free beside it, and its mail is read there", async () => {
+    const w = await three();
+    const web = await w.open(w.one, "web");
+    const stop = new AbortController();
+    let looks = 0;
+    const seen: string[] = [];
+    const t = term(w.two.root, w.relay, {
+      isTTY: false,
+      signal: stop.signal,
+      delay: async () => {
+        if (++looks > 1) return void stop.abort();
+        const names = async () => (await web.listPeers()).filter((p) => p.address.endsWith("@two") && p.status !== "offline").map((p) => p.address);
+        seen.push(...(await names()));
+        for (const text of ["", "for the person"]) {
+          if (text !== "") expect((await web.send("cli@two", text)).results).toMatchObject([{ status: "queued" }]);
+          const inbox = term(w.two.root, w.relay, { isTTY: false });
+          expect(await run(inbox, "inbox"), said(inbox)).toBe(0);
+          if (text !== "") expect(said(inbox)).toContain(text);
+        }
+      },
+    }, { WIM_NAME: "cli" });
+    expect(await run(t, "board", "--watch", "--json")).toBe(0);
+    expect(seen).toEqual(["board@two"]);
+  });
+
   it("closes the connection when the relay does not say who is there, and says when it is down", async () => {
     const w = await three();
     const stops = vi.spyOn(MeshSession.prototype, "stop");
