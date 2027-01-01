@@ -24,6 +24,22 @@ describe("state file", () => {
     }
   });
 
+  it("keeps the check-ins' record in a file of its own, so a watcher from before it still reads the state", async () => {
+    const dir = scratch();
+    const s = { ...emptyState(), heartbeat: 5, checkin: { mark: 7, pending: { id: "a", turn: { mark: 8 }, quiet: { mark: 9 } } } };
+    await writeState(dir, s);
+    expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf8"))).toEqual({ ...emptyState(), heartbeat: 5 });
+    expect(await readState(dir)).toEqual({ state: s });
+    // That watcher writes the state and leaves the record alone.
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ ...emptyState(), heartbeat: 6 }));
+    expect(await readState(dir)).toEqual({ state: { ...s, heartbeat: 6 } });
+    const anew = `${join(dir, "checkin-state.json")} does not parse; the check-ins start anew`;
+    writeFileSync(join(dir, "checkin-state.json"), "{}");
+    expect(await readState(dir)).toEqual({ state: { ...emptyState(), heartbeat: 6 }, problem: anew });
+    writeFileSync(join(dir, "state.json"), "{");
+    expect(await readState(dir)).toEqual({ state: emptyState(), problem: `${join(dir, "state.json")} does not parse; starting from an empty state; ${anew}` });
+  });
+
   it("expands a leading ~ only", () => {
     expect(expandHome("~", "/h")).toBe("/h");
     expect(expandHome("~/s", "/h")).toBe(join("/h", "s"));

@@ -33,9 +33,14 @@ on:
 permissions: {}
 
 # One run per pull request at a time (and one sweep), so the newest queued run reads the
-# newest state. Each run reads every thread, so a superseded queued run loses nothing.
+# newest state. Each run reads every thread of its pull request, so a superseded queued run
+# loses nothing. The runs for a fork's pull request cannot write the status, so they queue
+# in a group of their own and never replace one that can. `pull_request_target` can write,
+# also for a fork, and reads that one pull request only, so it belongs in the pull
+# request's group, never in the sweep's. This caller does not use it; a caller that does
+# takes the same line.
 concurrency:
-  group: review-threads-${{ github.event.pull_request.number || 'all' }}
+  group: review-threads-${{ github.event.pull_request.number || 'all' }}${{ startsWith(github.event_name, 'pull_request') && github.event_name != 'pull_request_target' && github.event.pull_request.head.repo.full_name != github.repository && '-fork' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -45,4 +50,4 @@ jobs:
       contents: read # the script's checkout
       pull-requests: read # open pull requests and their review threads
       statuses: write # the `review-threads` commit status
-    uses: distronode-corporation/.github/.github/workflows/review-threads.yml@a5e5981ca02796e9bac39ddfd036e002b3fb9820 # merged commit of distronode-corporation/.github#22
+    uses: distronode-corporation/.github/.github/workflows/review-threads.yml@ea2ada26f6318029a3fbe42d4cc79d06bf9f3826 # v1.5.6

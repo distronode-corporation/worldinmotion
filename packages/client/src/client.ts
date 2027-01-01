@@ -94,7 +94,7 @@ import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles,
 import { checkIn, endHeard, openPoll, pollFile, pollNow, type CheckIn, type PollFile } from "./standby.ts";
 import { NeedsSigner } from "./keyring.ts";
 import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
-import { Invites, PendingJoins, screenJoin } from "./joins.ts";
+import { Invites, ownInvite, PendingJoins, screenJoin, type PendingRow } from "./joins.ts";
 import { SignerError } from "./signer.ts";
 import { keptInBox, mayStartTurn, Spool, type SpoolItem } from "./spool.ts";
 import { Watches, type Armed } from "./watches.ts";
@@ -532,6 +532,8 @@ const CAUGHT_UP_MS = 2000;
 const caughtUp = (link: Link): Promise<boolean> => link.caughtUp(CAUGHT_UP_MS);
 /** How long a stop that asks whether the session may end waits for a housekeeping pass: less than `wim mcp` gets to close. */
 const PASS_WAIT_MS = 2000;
+/** How long a stop waits for the person's notifications: a little more than their command may run. */
+const NOTIFY_WAIT_MS = 16_000;
 /** Whether `work`, which never fails, is over within `ms`. */
 const overWithin = (work: Promise<void>, ms: number): Promise<boolean> => {
   let timer: NodeJS.Timeout | undefined;
@@ -702,6 +704,17 @@ export class MeshSession extends EventEmitter {
   private readonly answerMs: number;
   private conn!: Connection;
   private inbound: Promise<void> = Promise.resolve();
+  /** The join requests received so far, being kept: beside the inbound queue, whose file downloads can take minutes. */
+  private joins: Promise<void> = Promise.resolve();
+  /**
+   * Those with no clear answer yet (takeJoin). `unread`: the last look could not examine it. `last`: the
+   * frames that came before it are handled, so a refusal is for good.
+   */
+  private readonly openJoins = new Map<JoinBody, { unread: boolean; last: boolean }>();
+  /** Those that passed but could not be saved, by invite and device: an admission counts them as if they were (decideJoin). */
+  readonly unsavedJoins = new Map<string, PendingRow & { body: JoinBody }>();
+  /** The person's notifications about them. */
+  private announcing: Promise<void> = Promise.resolve();
   /** The connection on which a delivered frame waits (for the signer, say); nothing more is taken or acked on it. */
   private heldLink: Link | undefined;
   /** Whether this session said it must be restarted to use the signer (notOpened). */
@@ -711,6 +724,10 @@ export class MeshSession extends EventEmitter {
   /** The pending drop that brings held frames again, and the backoff before the next one (retryLater). */
   private retryTimer: NodeJS.Timeout | undefined;
   private retryDelay = RETRY_FIRST_MS;
+  /** How many reads in a row found the spool's list cut short by a busy file (deliverNow); 0 once it is whole again. */
+  private cutShort = 0;
+  /** The check-in in the spool whose push has yet to go out (takeWatchDrops): housekeeping sees to it (pushKept). */
+  private unpushed: string | undefined;
   /** Peer cards, opened one at a time in the order they came. */
   private cardsOpened: Promise<void> = Promise.resolve();
   /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
@@ -1364,6 +1381,11 @@ export class MeshSession extends EventEmitter {
     return this.inbound;
   }
 
+  /** Resolves once every join request received so far is kept (`wim devices pending`), without waiting for the frames before it. */
+  joinsKept(): Promise<void> {
+    return this.joins;
+  }
+
   /** Waits for the session to be connected. */
   ready(timeoutMs = 15_000): Promise<Link> {
     return this.conn.ready(timeoutMs);
@@ -1409,6 +1431,7 @@ export class MeshSession extends EventEmitter {
     await this.ticked;
     await this.beaten;
     await this.inbound;
+    if (!(await overWithin(this.announcing, NOTIFY_WAIT_MS))) this.log("wim: stopped waiting for join notifications");
     // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
     await this.learning;
     try {
@@ -1666,9 +1689,9 @@ export class MeshSession extends EventEmitter {
         return;
       case "join.request":
         // `wim invite` decides these as they come; every session of an admin device also keeps
-        // one that passes the checks for `wim devices admit`, after the frames before it.
+        // one that passes the checks for `wim devices admit`.
         this.emit("join", f.join);
-        this.inbound = this.inbound.then(() => this.keepJoin(f.join)).catch((e: unknown) => this.log(`wim: join request not kept: ${(e as Error).message}`));
+        this.takeJoin(f.join);
         return;
       // Cards (SPEC section 17) only annotate peer rows: never spooled, never a wake.
       case "cards": {
@@ -1697,22 +1720,101 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
-   * Keeps a join request for the person (SPEC section 5): only one for an invite this device
-   * issued that passes every check a person is not needed for. Its comparison code is not kept:
-   * the person types it from the new device's screen.
+   * Keeps a join request at once, beside the frames that came before it. One that is refused is checked
+   * again after them: a roster among them can have freed its name. `settled` and `stop` wait for both.
+   * An admission meanwhile checks it too (recheckJoins). One that could not be examined stays open.
    */
-  private keepJoin(body: JoinBody): Promise<void> {
-    // Chained rather than awaited, so each decision sits in a plain function (see publishCard).
-    return screenJoin(new Invites(this.o.mesh, this.o.env, this.now), this.roster, body, this.now()).then((screened) => {
-      if (screened.outcome !== "ok") return undefined;
-      return new PendingJoins(this.o.mesh, this.o.env).save(body, screened.record.exp, this.now()).then((fresh) => this.announceJoin(fresh, screened.device.name));
+  private takeJoin(body: JoinBody): void {
+    this.openJoins.set(body, { unread: false, last: false });
+    this.joins = this.joins.then(() => this.forgetUnsaved()).then(() => this.lookAtJoin(body));
+    const early = this.joins;
+    this.inbound = this.inbound.then(() => early).then(() => {
+      const open = this.openJoins.get(body);
+      if (open === undefined) return undefined;
+      open.last = true;
+      return this.recheckJoins();
     });
   }
 
-  /** Tells the person about a join request kept for the first time; one kept before is not news. */
-  private announceJoin(fresh: boolean, name: string): Promise<void> | undefined {
-    if (!fresh) return undefined;
-    return this.o.notifier?.notify(`worldinmotion: a device named ${name} asks to join the mesh (wim devices pending)`);
+  /** One look at an open request: only a clear answer, kept or refused for good, closes it. */
+  private async lookAtJoin(body: JoinBody): Promise<void> {
+    const open = this.openJoins.get(body);
+    if (open === undefined) return;
+    // As it was when the look began: a later one goes by a newer roster.
+    const { last } = open;
+    const kept = await this.keepJoin(body).catch((e: unknown) => {
+      this.log(`wim: join request not kept: ${(e as Error).message}`);
+      return undefined;
+    });
+    open.unread = kept === undefined;
+    if (kept === true || (kept === false && last)) this.openJoins.delete(body);
+  }
+
+  /** Forgets the requests that could not be saved whose invite is expired, used or gone, or whose device is in the mesh or was revoked. */
+  private async forgetUnsaved(): Promise<void> {
+    const invites = new Invites(this.o.mesh, this.o.env, this.now);
+    for (const [key, row] of [...this.unsavedJoins]) {
+      const known = this.roster.devices.some((d) => d.id === row.id) || this.roster.revoked.includes(row.id);
+      if (known || row.exp <= this.now()) {
+        this.unsavedJoins.delete(key);
+        continue;
+      }
+      // An invite that cannot be read may still be open: the request stays.
+      const used = await invites.get(row.invite).then((r) => r === undefined || r.used, () => false);
+      if (used || row.exp <= this.now()) this.unsavedJoins.delete(key);
+    }
+  }
+
+  /**
+   * Looks again at the join requests with no clear answer yet, against the roster this session has by
+   * now, and keeps those that pass. Resolves as joinsKept, which it is part of.
+   */
+  recheckJoins(): Promise<void> {
+    this.joins = this.joins.then(async () => {
+      await this.forgetUnsaved();
+      for (const body of [...this.openJoins.keys()]) await this.lookAtJoin(body);
+    });
+    return this.joins;
+  }
+
+  /** The join requests that could not be examined at the last look: nobody knows yet what their invites say. */
+  unreadJoins(): JoinBody[] {
+    return [...this.openJoins].filter(([, open]) => open.unread).map(([body]) => body);
+  }
+
+  /**
+   * Keeps a join request for the person (SPEC section 5): only one for an invite this device
+   * issued that passes every check a person is not needed for. Its comparison code is not kept:
+   * the person types it from the new device's screen. Resolves once it is saved, or in `unsavedJoins` when it
+   * could not be, or false when it was refused. Rejects when it could not be examined.
+   */
+  private keepJoin(body: JoinBody): Promise<boolean> {
+    // Chained rather than awaited, so each decision sits in a plain function (see publishCard).
+    return screenJoin(new Invites(this.o.mesh, this.o.env, this.now), this.roster, body, this.now()).then((screened) => {
+      if (screened.outcome !== "ok") return false;
+      const { record, device } = screened;
+      const key = `${record.id}.${device.id}`;
+      return new PendingJoins(this.o.mesh, this.o.env).save(body, record.exp, this.now()).then(
+        (fresh) => {
+          this.unsavedJoins.delete(key);
+          this.announceJoin(fresh, device.name);
+          return true;
+        },
+        (e: unknown) => {
+          this.unsavedJoins.set(key, { name: device.name, id: device.id, invite: record.id, at: this.now(), exp: record.exp, own: ownInvite(record), body });
+          this.log(`wim: join request not kept: ${(e as Error).message}`);
+          return true;
+        },
+      );
+    });
+  }
+
+  /** Tells the person about a join request kept for the first time; one kept before is not news. Its command can take a while: only `stop` waits for it. */
+  private announceJoin(fresh: boolean, name: string): void {
+    const notifier = this.o.notifier;
+    if (!fresh || notifier === undefined) return;
+    const told = notifier.notify(`worldinmotion: a device named ${name} asks to join the mesh (wim devices pending)`).catch((e: unknown) => this.log(`wim: join request not announced: ${(e as Error).message}`));
+    this.announcing = Promise.all([this.announcing, told]).then(ignore);
   }
 
   /** Takes a prekey from a card or message header: known at once, written for siblings in the background. */
@@ -2611,10 +2713,62 @@ export class MeshSession extends EventEmitter {
     // A relayed item must not start a turn, so it waits in the inbox instead of being pushed; a
     // notice for the person is not the model's either, and a quiet one never starts a turn.
     if (this.push !== undefined && mayStartTurn(written)) {
-      await this.push(written);
-      await this.take(written.cursor);
+      // Taking this item takes every one before it: one whose own push never came goes first.
+      let unread: SpoolItem[] = [];
+      let whole = false;
+      // A file that another program holds (Windows) ends that list early, so one before this item may be
+      // missing. Each read waits for it for about a second. Once it stayed busy through three, nothing waits
+      // for it here any more: housekeeping pushes it when it can be read (pushKept).
+      while (!whole && this.cutShort < FRAME_ATTEMPTS) {
+        unread = await this.spool.unread();
+        whole = await this.reaches(unread, written.cursor);
+        this.cutShort = whole ? 0 : this.cutShort + 1;
+        if (this.cutShort === FRAME_ATTEMPTS) this.log("wim: an item in the spool cannot be read for now: what comes after it is pushed, and nothing is marked read until it can be");
+      }
+      for (const earlier of unread) {
+        if (earlier.cursor >= written.cursor) break;
+        if (mayStartTurn(earlier)) await this.pushItem(this.push, earlier);
+      }
+      await this.pushItem(this.push, written);
+      if (whole) await this.take(written.cursor);
     }
     return written;
+  }
+
+  /** Pushed once is enough: what fails after that, marking it read for one, starts no second turn for a check-in. */
+  private async pushItem(push: (item: SpoolItem) => Promise<void>, item: SpoolItem): Promise<void> {
+    await push(item);
+    if (this.unpushed === item.id) this.unpushed = undefined;
+  }
+
+  /** Whether a list of unread items goes as far as the item `cursor`, or that one was taken meanwhile. */
+  private async reaches(unread: readonly SpoolItem[], cursor: number): Promise<boolean> {
+    return unread.some((i) => i.cursor >= cursor) || (await this.spool.cursor()) >= cursor;
+  }
+
+  /**
+   * Pushes what a busy spool file kept back (deliverNow), once it can be read, and a check-in whose
+   * delivery failed after it was saved, in each pass until it is pushed: no other message has to
+   * come. In line with the deliveries, but it waits for the file before it joins them.
+   */
+  private async pushKept(): Promise<void> {
+    const push = this.push;
+    if (push === undefined || (this.cutShort === 0 && this.unpushed === undefined) || !(await this.spool.unreadNow()).whole) return;
+    const run = this.delivering.then(async () => {
+      const { items: unread, whole } = await this.spool.unreadNow();
+      if (!whole) return;
+      // One whose push fails is left to the next message, as any other, but for a check-in that was never pushed.
+      this.cutShort = 0;
+      for (const item of unread) {
+        if (!mayStartTurn(item)) continue;
+        await this.pushItem(push, item);
+        await this.take(item.cursor);
+      }
+      // The agent may have read it meanwhile.
+      this.unpushed = undefined;
+    });
+    this.delivering = run.catch(ignore);
+    await run;
   }
 
   /**
@@ -2956,6 +3110,7 @@ export class MeshSession extends EventEmitter {
       await this.retryCiParked();
       this.flushCiDrops();
       await this.takeWatchDrops();
+      await this.pushKept();
     } catch (error) {
       this.log(`wim: housekeeping: ${(error as Error).message}`);
     } finally {
@@ -2972,7 +3127,19 @@ export class MeshSession extends EventEmitter {
     const name = this.address.slice(0, this.address.indexOf("@"));
     const spool = async (t: Taken): Promise<void> => {
       // A watch item is no work assignment (SPEC section 6a), so reading it starts the derived window.
-      await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true, ...(t.quiet ? { quiet: true as const } : {}) }, undefined);
+      let written = false;
+      const item = { kind: "watch" as const, from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true as const, ...(t.quiet ? { quiet: true as const } : {}) };
+      const inSpool = async (): Promise<void> => {
+        written = true;
+        // Its turn is counted and its receipt says so, so its push must go out.
+        if (t.checkin === true && !t.quiet && this.push !== undefined) this.unpushed = item.id;
+      };
+      await this.deliver(item, undefined, inSpool).catch((error: unknown) => {
+        // A check-in in the spool is delivered: sent again, it could start a second turn. An alert is
+        // not, until its turn was asked for: night watch then phones the person.
+        if (!written || t.checkin !== true) throw error;
+        this.log(`wim: night watch: a check-in is in the inbox, but what follows failed: ${(error as Error).message}`);
+      });
     };
     const dir = watchDir(this.o.mesh.dir, name);
     // A grant directory another user could write vouches for nothing: its drops are left, and the
@@ -2986,7 +3153,7 @@ export class MeshSession extends EventEmitter {
       return;
     }
     this.watchRefused = undefined;
-    for (const line of await takeDrops(dir, name, this.now(), spool)) this.log(line);
+    for (const line of await takeDrops(dir, name, this.now(), spool, undefined, undefined, undefined, this.state.sid)) this.log(line);
   }
 
   /**

@@ -6,15 +6,16 @@
 // `join` events for waiting requests, and setup mode, where a device in no mesh yet joins one.
 
 import { parseInvite } from "@worldinmotion/protocol";
-import { promises as fs } from "node:fs";
+import { promises as fs, rmSync, writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
-import { joinMesh } from "../src/admin.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { issueInvite, joinMesh } from "../src/admin.ts";
 import { MeshSession } from "../src/client.ts";
 import { runEvents, runSetupEvents } from "../src/events.ts";
 import { Home } from "../src/home.ts";
+import { Invites } from "../src/joins.ts";
 import { MeshFiles } from "../src/mesh.ts";
-import { FS, makeMesh, newDevice, RelayHarness, run, said, scratch, sessionOpts, term, until, type TestDevice, OFFLINE } from "./helpers.ts";
+import { FS, makeMesh, newDevice, RelayHarness, run, said, scratch, sessionOpts, term, unreadable, until, type TestDevice, OFFLINE } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -38,7 +39,7 @@ function harness() {
   return { lines, input, stop, request, of, write: (l: string) => void lines.push(JSON.parse(l) as Line) };
 }
 
-async function start(d: TestDevice, mesh: string, relay: RelayHarness, agent?: string) {
+async function start(d: TestDevice, mesh: string, relay: RelayHarness, agent?: string, now: () => number = Date.now) {
   const h = harness();
   const session = await MeshSession.open({ ...sessionOpts(d, mesh, relay, { name: "vscode", kind: "vscode" }), sessionKey: "events:vscode" });
   const running = runEvents({ fetch: OFFLINE,
@@ -50,7 +51,7 @@ async function start(d: TestDevice, mesh: string, relay: RelayHarness, agent?: s
     write: h.write,
     input: h.input,
     signal: h.stop.signal,
-    now: Date.now,
+    now,
     pollMs: 20,
     leasePollMs: 1000,
     ...(agent === undefined ? {} : { agent }),
@@ -113,6 +114,102 @@ describe("adding a device through wim events", () => {
     await until(() => e.of("device").some((d) => d["name"] === "newbox"));
   }, 20_000);
 
+  it("starts, gives a snapshot and goes on with a saved request that cannot be read, and answers an admit", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const s = await MeshSession.open({ ...sessionOpts(devices[0]!, mesh, relay, { name: "a" }) });
+    s.start();
+    await s.ready(3000);
+    cleanup.push(() => s.stop({ ended: true }));
+    const ask = async (code: string, name: string) => {
+      const d = await newDevice(name);
+      let sas = "";
+      const came = new Promise((resolve) => s.once("join", resolve));
+      const done = joinMesh({ home: d.home, device: d.device, code, dialer: relay.dialer, now: Date.now, showSas: (x) => (sas = x) });
+      done.catch(() => undefined);
+      await came;
+      await s.joinsKept();
+      return { d, sas, done };
+    };
+    const [one, two, three] = [await issueInvite(s, { ttlMs: 600_000, auto: false, now: Date.now }), await issueInvite(s, { ttlMs: 600_000, auto: false, own: true, now: Date.now }), await issueInvite(s, { ttlMs: 600_000, auto: false, now: Date.now })];
+    const stuck = await ask(one.code, "stuck");
+    let busy = unreadable(s.mesh, stuck.d.device.id);
+    try {
+      const e = await start(devices[0]!, mesh, relay);
+      expect(e.of("snapshot")[0]!["joins"]).toEqual([]);
+      const mine = await ask(two.code, "mine");
+      // A poll goes on past it.
+      await until(() => e.of("join").some((j) => (j["request"] as { name: string }).name === "mine"));
+      expect((await e.request("snapshot"))["ok"]).toBe(true);
+      expect(e.of("snapshot").at(-1)!["joins"]).toEqual([expect.objectContaining({ name: "mine" })]);
+      // Readable again, it is announced; busy once more as the roster is published, it is not taken back.
+      busy.over();
+      await until(() => e.of("join").some((j) => (j["request"] as { name: string }).name === "stuck"));
+      relay.toRelay = (text) => {
+        if (text.includes('"t":"roster.publish"')) busy = unreadable(s.mesh, stuck.d.device.id);
+        return text;
+      };
+      expect(await e.request("admit", { device: "mine", code: mine.sas })).toMatchObject({ ok: true, result: { device: "mine", trusted: true } });
+      await mine.done;
+      relay.toRelay = undefined;
+      const after = await ask(three.code, "after");
+      after.done.catch(() => undefined);
+      await until(() => e.of("join").some((j) => (j["request"] as { name: string }).name === "after"));
+      expect(e.of("join").filter((j) => j["op"] === "remove").map((j) => (j["request"] as { name: string }).name)).toEqual(["mine"]);
+    } finally {
+      busy.over();
+    }
+  }, 30_000);
+
+  it("answers an admit though the folder of the saved requests cannot be read once the roster is published", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const e = await start(devices[0]!, mesh, relay);
+    const made = (await e.request("invite", { own: true }))["result"] as { code: string };
+    const d = await newDevice("newbox");
+    let sas = "";
+    const joined = joinMesh({ home: d.home, device: d.device, code: made.code, dialer: relay.dialer, now: Date.now, showSas: (s) => (sas = s) });
+    await until(() => e.of("join").length > 0);
+    const { joinsDir } = new MeshFiles(devices[0]!.home.meshDir(mesh), FS);
+    relay.toRelay = (text) => {
+      if (text.includes('"t":"roster.publish"')) {
+        rmSync(joinsDir, { recursive: true, force: true });
+        writeFileSync(joinsDir, "not a folder");
+      }
+      return text;
+    };
+    expect(await e.request("admit", { device: "newbox", code: sas })).toMatchObject({ ok: true, result: { device: "newbox", trusted: true } });
+    await joined;
+    rmSync(joinsDir, { force: true });
+    // The next poll says that the request is dealt with.
+    await until(() => e.of("join").some((j) => j["op"] === "remove"));
+  }, 20_000);
+
+  it("says in the answer to an admit that another request of the device could not be read", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const e = await start(devices[0]!, mesh, relay);
+    const made = async (own: boolean) => (await e.request("invite", { own }))["result"] as { code: string; invite: string };
+    const [ordinary, mine] = [await made(false), await made(true)];
+    const get = Invites.prototype.get;
+    const read = vi.spyOn(Invites.prototype, "get").mockImplementation(async function (this: Invites, id) {
+      if (id === ordinary.invite) throw new Error("too many open files");
+      return get.call(this, id);
+    });
+    try {
+      const d = await newDevice("newbox");
+      let sas = "";
+      const ask = (code: string) => void joinMesh({ home: d.home, device: d.device, code, dialer: relay.dialer, now: Date.now, showSas: (s) => (sas = s) }).catch(() => undefined);
+      ask(ordinary.code);
+      await until(() => read.mock.calls.some(([id]) => id === ordinary.invite));
+      ask(mine.code);
+      await until(() => e.of("join").some((j) => j["op"] === "add"));
+      expect(await e.request("admit", { device: "newbox", code: sas, invite: mine.invite })).toMatchObject({ ok: true, result: { device: "newbox", trusted: false, unread: true } });
+    } finally {
+      read.mockRestore();
+    }
+  }, 20_000);
+
   it("refuses an admit the client refuses, and keeps going when the join requests do not read", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["admin"]);
@@ -125,10 +222,10 @@ describe("adding a device through wim events", () => {
       await until(() => sas !== "");
       return { sas, done };
     };
-    const one = await twin(((await e.request("invite"))["result"] as { code: string }).code);
+    const one = await twin(((await e.request("invite", { own: true }))["result"] as { code: string }).code);
     const two = await twin(((await e.request("invite"))["result"] as { code: string }).code);
     await until(() => e.of("join").filter((j) => j["op"] === "add").length === 2);
-    expect(await e.request("admit", { device: "twin", code: one.sas })).toMatchObject({ ok: true });
+    expect(await e.request("admit", { device: "twin", code: one.sas })).toMatchObject({ ok: true, result: { device: "twin", trusted: false, namesake: true } });
     await one.done;
     expect(await e.request("admit", { device: "twin", code: two.sas })).toMatchObject({ ok: false, error: { code: "refused", message: "could not admit twin: the name twin is taken" } });
     // The requests' folder becomes a file: each poll's join pass fails, and the next one still runs.
@@ -206,6 +303,56 @@ describe("own-device trust through wim events", () => {
     expect(rows()).toBe(before);
     expect(JSON.parse(before)).toEqual(expect.arrayContaining([expect.objectContaining({ name: "theirs", added_by: "admin", policy: "hold" })]));
   }, 30_000);
+
+  it("answers admit with the trust given, not with what the chosen row said, when a device asked with two invites", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    const e = await start(devices[0]!, mesh, relay);
+    const d = await newDevice("newbox");
+    let sas = "";
+    const joins: Promise<unknown>[] = [];
+    const ask = async (own: boolean): Promise<string> => {
+      const made = (await e.request("invite", { own }))["result"] as { code: string; invite: string };
+      joins.push(joinMesh({ home: d.home, device: d.device, code: made.code, dialer: relay.dialer, now: Date.now, showSas: (x) => (sas = x) }));
+      await until(() => e.of("join").some((j) => (j["request"] as { invite: string }).invite === made.invite));
+      return made.invite;
+    };
+    await ask(false);
+    const own = await ask(true);
+    // The person picks the own-device row.
+    expect(e.of("join").find((j) => (j["request"] as { invite: string }).invite === own)!["request"]).toMatchObject({ own: true });
+    expect(await e.request("admit", { device: "newbox", code: sas, invite: own })).toMatchObject({ ok: true, result: { device: "newbox", trusted: false } });
+    expect((await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).loadConfig()).policy[d.device.id]).toBeUndefined();
+    // Both waits end; the second to save finds the mesh there already.
+    expect((await Promise.allSettled(joins)).some((r) => r.status === "fulfilled")).toBe(true);
+  }, 20_000);
+
+  it("admits nobody when the invite the person chose expired while they read the code, though another waits", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["admin"]);
+    let ahead = 0;
+    const e = await start(devices[0]!, mesh, relay, undefined, () => Date.now() + ahead);
+    const d = await newDevice("newbox");
+    let sas = "";
+    const ask = async (args: { exp: number; own: boolean }): Promise<string> => {
+      const made = (await e.request("invite", args))["result"] as { code: string; invite: string };
+      void joinMesh({ home: d.home, device: d.device, code: made.code, dialer: relay.dialer, now: Date.now, showSas: (x) => (sas = x) }).catch(() => undefined);
+      await until(() => e.of("join").some((j) => (j["request"] as { invite: string }).invite === made.invite));
+      return made.invite;
+    };
+    const chosen = await ask({ exp: 600_000, own: false });
+    const own = await ask({ exp: 3_600_000, own: true });
+    const policy = async () => (await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).loadConfig()).policy[d.device.id];
+    // The dialog about the ordinary invite is open; it said nothing of trust.
+    ahead = 700_000;
+    expect(await e.request("admit", { device: "newbox", code: sas, invite: chosen })).toMatchObject({ ok: false, error: { code: "not_found", message: expect.stringContaining("is not waiting any more") } });
+    expect(await policy()).toBeUndefined();
+    expect(await e.request("admit", { device: "newbox", code: sas, invite: "short" })).toMatchObject({ ok: false, error: { code: "input" } });
+    expect(await e.request("admit", { device: "newbox", code: "AAAAA-AAAAA", invite: own })).toMatchObject({ ok: false, error: { code: "mismatch" } });
+    // The other one, chosen for itself, is admitted as its own dialog says.
+    expect(await e.request("admit", { device: "newbox", code: sas, invite: own })).toMatchObject({ ok: true, result: { trusted: true } });
+    expect(await policy()).toBe("deliver");
+  }, 20_000);
 
   it("refuses invite { own } to an events process an agent started, and makes no invite", async () => {
     const relay = new RelayHarness();

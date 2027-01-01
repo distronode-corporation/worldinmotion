@@ -142,6 +142,8 @@ export class MemoryStore implements MeshStore {
   }
 
   putJoin(row: JoinRow): void {
+    // Deleted first, so a join put again moves to the end of the map's order.
+    this.joinRows.delete(row.invite);
     this.joinRows.set(row.invite, copy(row));
   }
 

@@ -39,6 +39,11 @@ body line with a bracket.
   nothing changes. It was not yet tried with a real Codex
   ([docs/peers.md](docs/peers.md#answering-with-no-panel-open)).
 
+- **`wim night-watch` can wake a session on a schedule when CI notices or alerts wait.** Add `checkin`
+  to its config, with one interval for the day and one for your quiet hours. The agent is told how many
+  new items wait, and nothing happens when there are none. If you set `immediateAt`, a critical alert or a failed
+  pipeline does not wait for the next check-in. Run `wim night-watch enable` in your terminal to allow the schedule, and again after you change it
+  ([docs/night-watch.md](docs/night-watch.md#check-ins)).
 - **`wim peers` can show which version each session runs.** The listing, `--probe`, `--json`, the
   `peers` tool, the Claude Code plugin and VS Code show the program and version a session names. No
   session names it yet: clients up to 2.3 would show no folder or branch for one that does, so this
@@ -53,6 +58,19 @@ body line with a bracket.
 
 ### Fixed
 
+- **A night watch alert that no session takes is phoned on time when the computer's clock is set back.** The
+  wait for the session went by that clock, so setting it back by an hour could delay the call by as much.
+- **A device that joins again after a refused join gets its answer.** `wim join` with a second invite
+  now finishes as soon as an admin admits the device. Before, it could wait until that invite expired
+  and then fail, although the device was in the mesh. So could a device that was admitted already and
+  joined with a new invite. The fix is in the relay, so a relay you host needs the update (SPEC section 5).
+- **A device that waits to join with several invites is trusted as your own only if every one of them
+  was for your own device.** A request you refused no longer waits. Before, the oldest request decided, so
+  an earlier invite could give trust that the later one did not. When the trust is not given, `wim` says so
+  and names the command that adds it. All of those invites are then used. Nor is the trust given while
+  another device waits under the same name, or while `wim` cannot check every waiting request.
+- **`wim invite` asks only about the invite it made.** If another device waits with another invite, it
+  says so once; `wim devices pending` shows it. When the invite expires, it no longer claims that nobody used it.
 - **The first `wim peers` in a large mesh shows every session's folder and branch.** The relay sends them in
   parts when there are many, and a listing now waits for the last one, for a few seconds at most. A
   session that runs for weeks also no longer keeps what it knew of sessions that ended.
@@ -76,6 +94,9 @@ body line with a bracket.
   computer can open. It names the first entry that is wrong and changes nothing. The default directory,
   in your user profile, is used as before. If yours was open to someone you do not trust, revoke the
   device and set it up again ([docs/configuration.md](docs/configuration.md#the-state-directory)).
+- **The client carries no `ws` older than 8.23.4.** It had a second copy, 8.23.1, from the library
+  `wim bot` uses for Gemini, with four published denial-of-service advisories. wim does not open a
+  WebSocket with that copy; its own connections already used 8.23.4.
 
 ## [2.3.0] - 2026-12-26
 

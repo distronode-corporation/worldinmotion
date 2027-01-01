@@ -16,7 +16,7 @@ import { controlSocket, LABELS, panelWakeText } from "../src/codexwake.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { FakeCodex } from "./codex-fake.ts";
 import { presenceOf } from "../src/standby.ts";
-import { cardsSent, FS, makeMesh, openSession, RelayHarness, run, said, scratch, term, until } from "./helpers.ts";
+import { cardsSent, FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, term, until } from "./helpers.ts";
 
 const PRIVATE = '[analytics]\nenabled = false\n[feedback]\nenabled = false\n[otel]\nmetrics_exporter = "none"\n';
 
@@ -427,14 +427,18 @@ describe("wim codex from the command line", () => {
     const f = await fake();
     f.chats("chat-1");
     const inbox = async (): Promise<string> => {
-      const t = term(root, relay, {}, { ...env, CODEX_SANDBOX: "seatbelt" });
+      // A process of its own, as Codex runs it: one pid for both would let this command and the waker's
+      // check open the session at once, and the relay closes the one that came first.
+      const t = term(root, relay, { pid: LIVE_PID }, { ...env, CODEX_SANDBOX: "seatbelt" });
       expect(await run(t, "inbox", "--as", "codex-headless", "--mesh", mesh, "--mark-read")).toBe(0);
       return said(t);
     };
     // The turn reads its mail as a real one would, with the command in the line.
     let read = "";
     f.handlers.set("turn/start", (params, conn) => {
-      void inbox().then((text) => {
+      // Codex takes a moment to run it. The waker's first look at the turn holds the session by then.
+      const dials = relay.dials.length;
+      void until(() => relay.dials.length > dials, 10_000).then(inbox).then((text) => {
         read = text;
         conn.send({ method: "turn/completed", params: { threadId: params["threadId"], turn: { id: "t" } } });
       });

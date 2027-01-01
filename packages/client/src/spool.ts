@@ -202,15 +202,23 @@ export class Spool {
    * handed out and taken past it: it comes first on a later call.
    */
   async unread(): Promise<SpoolItem[]> {
+    return (await this.unreadNow()).items;
+  }
+
+  /**
+   * `unread`, and whether the list is `whole`: it did not stop before a busy item. That is told by the
+   * files there are, not by `highest`: a number whose write failed has no file, and none comes.
+   */
+  async unreadNow(): Promise<{ items: SpoolItem[]; whole: boolean }> {
     const after = await this.cursor();
-    const out: SpoolItem[] = [];
+    const items: SpoolItem[] = [];
     for (const name of await this.names()) {
       if (Number(NAME.exec(name)![1]) <= after) continue;
       const item = await this.read(join(this.dir, name));
-      if (item === BUSY) break;
-      if (item !== undefined) out.push(item);
+      if (item === BUSY) return { items, whole: false };
+      if (item !== undefined) items.push(item);
     }
-    return out;
+    return { items, whole: true };
   }
 
   /**
@@ -274,6 +282,25 @@ export class Spool {
   /** Relayed items and quiet notices the cursor passed but nobody has read, oldest first. One still busy is left out this time. */
   async relayed(): Promise<SpoolItem[]> {
     return (await this.box()).items;
+  }
+
+  /**
+   * The relayed items here: `waiting`, those nobody has read, and `ids`, of every one that still has a
+   * file; `whole` is false when one was too busy to be read. The spool is read before the box: a sweep
+   * writes an item there before it takes it from here, so none is missed while it moves.
+   */
+  async relayedNow(): Promise<{ waiting: SpoolItem[]; ids: string[]; whole: boolean }> {
+    const after = await this.cursor();
+    const found = new Map<string, { item: SpoolItem; waits: boolean }>();
+    let whole = true;
+    for (const name of await this.names()) {
+      const item = await this.read(join(this.dir, name));
+      if (item === BUSY) whole = false;
+      else if (item?.relayed === true) found.set(item.id, { item, waits: Number(NAME.exec(name)![1]) > after });
+    }
+    const box = await this.box();
+    for (const item of box.items) if (item.relayed === true) found.set(item.id, { item, waits: true });
+    return { waiting: [...found.values()].filter((f) => f.waits).map((f) => f.item), ids: [...found.keys()], whole: whole && !box.busy };
   }
 
   /** The box's readable items, and whether any item in it could not be read yet. */

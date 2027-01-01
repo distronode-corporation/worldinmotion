@@ -132,6 +132,7 @@ function setup(platform: string, o: { person?: boolean | null; answer?: string |
     err: (l) => err.push(l),
     fetch: (() => Promise.reject(new Error("no network"))) as typeof fetch,
     now: clock.now,
+    steady: clock.steady,
     sleep: clock.sleep,
     run: NONE,
     readFile: (p) => (p === arg ? Promise.resolve(text) : Promise.reject(new Error("unused"))),

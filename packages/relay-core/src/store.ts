@@ -167,8 +167,10 @@ export interface MeshStore {
   invitesBy(device: string): InviteRow[];
 
   getJoin(invite: string): JoinRow | undefined;
+  /** Inserts or replaces the join on an invite; either way it is then the newest. */
   putJoin(row: JoinRow): void;
   deleteJoin(invite: string): void;
+  /** Every stored join, oldest first. */
   joins(): JoinRow[];
 
   getSession(sid: string): SessionRow | undefined;

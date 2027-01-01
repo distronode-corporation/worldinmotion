@@ -76,10 +76,16 @@ $WIM_HOME/
     mesh.json            0600  relay URL, pinned roster {seq, hash}, my device id, policy
     rosters/<seq>.json         every verified roster
     invites/<inviteId>.json 0600  issued invites: secret, exp, auto-accept flag, `own` (the person
-                               said the new device is theirs: its admit sets `deliver`; never with
+                               said the new device is theirs: its admit sets `deliver`, unless
+                               the device also asked with an invite that is not; never with
                                auto-accept, never in the code), used
     codex-desktop-wake-<name>.lock  the process id of the `wim codex desktop-wake` that runs for the session
                                <name>: only one does, and a lock whose process is gone is taken over
+    joins.lock                 held while a session saves a join request, so only one tells the person of it
+    joins-dropped.json   0600  notes of requests dropped for newer ones (at most 16 are kept) while their
+                               invite was open: invite, device id, name, expiry; at most 64. An admission
+                               counts them; when they cannot be read, or were too many, it gives no
+                               own-device trust. A note goes once its invite is over
     codex-headless-<name>.json  the Codex home whose `wim codex panel-wake --mode headless` answers for the
                                session <name>, written by the first check and compared at each one; the
                                person deletes it to move the session
@@ -982,7 +988,8 @@ carries each agent's ACP command (`gemini --acp`, `agy acp`, `agent acp`, `copil
   turn. See [docs/night-watch.md](night-watch.md) and SECURITY-MODEL.md section 7.10.
   Its state directory holds `state.json`, the incidents by alert (a `held` one carries
   `heldUntil`, and a `paging` one still waiting behind another page is marked `queued`, so a
-  restart exempts from a pause or snooze only a page that had started), and `pause.json` and
+  restart exempts from a pause or snooze only a page that had started), `checkin-state.json`, the
+  check-ins' record, apart so that an older watcher still reads `state.json`, and `pause.json` and
   `snoozes.json`, which only `wim night-watch pause` and `snooze` (and `resume`, `unsnooze`) write
   and the watcher only reads.
   `wim night-watch service install <config>` makes it a service of the person's own user, never

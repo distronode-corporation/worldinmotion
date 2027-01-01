@@ -30,6 +30,7 @@ function setup(o: { config?: unknown; env?: Record<string, string>; scenarios?: 
     err: (l) => err.push(l),
     fetch: net.fetch,
     now: clock.now,
+    steady: clock.steady,
     sleep: clock.sleep,
     run: o.run ?? NO_GCLOUD,
     readFile: (path) => (o.readError !== undefined ? Promise.reject(o.readError) : path === "nw.json" ? Promise.resolve(JSON.stringify(o.config ?? baseConfig())) : Promise.reject(new Error("unexpected path"))),

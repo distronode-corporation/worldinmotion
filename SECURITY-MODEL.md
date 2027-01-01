@@ -307,7 +307,22 @@ An invite code is a bearer credential: whoever reads it before it is used and be
   from a device that took the same name, or one on an auto-accept invite, is never admitted unless
   its own string is typed. The file holds the device's public keys and the invite id, nothing
   secret; whoever can write it is the device anyway (section 5.8), and the request is checked again
-  against the invite's secret when it is admitted.
+  against the invite's secret when it is admitted. A device can have more than one request waiting,
+  with several invites and the same string. One admission answers all that still wait and uses up
+  all of their invites, so it does not matter which one is newest. A request the person refused no longer
+  waits (the relay may hand it to a new session again, and then it does): a later yes to a request on an
+  own-device invite gives the trust it says. A confirmation is only for the request the
+  person was shown: once its invite is over, no other request stands in for it. The client counts what
+  waits when it signs, also a request it refused under an older roster and has yet to check again, or
+  could not save. One that comes while the roster is signed counts too, and so does one the relay sent before
+  it took the roster. One it could not examine may be on any invite, so the device it names is not trusted as
+  the person's own either. A request that is dropped for newer ones while its invite is open (at most
+  16 are kept) leaves a note with its invite, device id, name and expiry, and counts like the others. When the
+  notes cannot be written or read, or there were more than the 64 it keeps, no device is trusted by its
+  admission alone. While
+  another device waits under the same name, the admitted one is not trusted as the person's own: they are
+  told, and can trust it with `wim devices trust`. Two admin processes share no lock for this, so a request that only
+  another process has received and not yet written down can be missed.
 - **After use or expiry.** The admin client records each invite, refuses a join for one already used
   or past its expiry by its own clock, and deletes the secret. A relay that ignores "used" gains
   nothing.
@@ -1106,7 +1121,7 @@ The relay can always deny service. Against members and outsiders the limits are 
   dropped first) while it fetches a newer roster, and the signature is checked before a message's
   roster reference can trigger a fetch or a fork alarm;
 - 10 pongs a minute to one device and 60 in all per session (section 6.15), and at most 16 join
-  requests kept on an admin device;
+  requests kept on an admin device, with at most 64 notes of dropped ones (section 5.6);
 - short invite code boxes (section 5.6): only admin devices store them, 16 an hour per device, 64
   per mesh and 64 per source address, at most 4 KiB each, at most an hour, 10,000 per relay in
   all; fetches 30 an hour per source address, found or not, and three per box;
@@ -1308,6 +1323,8 @@ as part of their approval of an own-device invite, pairwise, never transitive. `
 "Is the new device one of yours?" before it shows the code (the VS Code Add a Device... pick asks
 the same), and the answer is kept in the invite's record on that admin device, never in the code;
 an own-device invite sets `deliver` for the device it admits, and nothing is asked after the admit.
+When the device has other requests waiting on that admin device, it does so only if every one of
+their invites was an own-device one; otherwise the device stays held, and the client says so.
 `wim invite --auto` never trusts: nobody approves that join. On the joining side, `wim join` and
 `wim setup <code>` ask first about the device that admitted this one, alone ("laptop admitted this
 device. Is laptop your own device?"), but only when the invite code names it as the invite's maker
@@ -2290,6 +2307,22 @@ the phone ring, so:
   severity, the summary and every label value are alert text, shown JSON-quoted so none can pose
   as another field or a line of the frame. A
   schedule's prompt is the person's own config text, shown as such.
+- **A check-in tells an agent how much waits, not what.** Off unless the config has `checkin`. On its
+  schedule the watcher reads the session's spool and drops an item with counts only: CI notices (and
+  how many say they failed), alerts, other relayed items, held messages. No relayed text, name or address
+  is in it, so whoever writes a CI notice or an alert cannot put words into the turn's first line; the
+  agent reads them through `inbox`, framed as always. Items from a device that is not trusted now, or
+  that the breaker paused, are not counted. With `immediateAt`, whoever can send such an item can also
+  make a check-in come at once: a CI notice that says it failed, or an alert of that severity, read only
+  from the place `wim alerts` writes it. That is at most one in 10 minutes. The grant holds the whole
+  schedule the person allowed, with turns of its own for it, apart from the 6 an hour and 30 a day: after any
+  change of the schedule, or under a grant without one, none goes out, and the session's client takes none.
+  The schedule is in a file beside the grant, checked with the grant's key, so a client from before check-ins
+  keeps taking alerts, and a schedule never goes with a later grant.
+  Only `enable` typed at a terminal, which prints the schedule, can allow it; the VS Code view, whose
+  question does not show it, cannot. A check-in names the session it was counted in, and no other takes it.
+  The client writes down what became of it after its other records, right before it spools it, so a lost receipt starts no second turn; a
+  client that dies in that very moment starts none.
 - **Only the key press, or the alert resolving, stops a wake.** A wake always places a call: the
   config refuses `sms` and `session` as a wake's channel or quiet channel, so no text and no
   session turn stands in for the phone. A wake stops when the person presses star on the call, or

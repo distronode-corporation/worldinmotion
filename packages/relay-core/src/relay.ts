@@ -47,7 +47,7 @@ import {
   type SendResult,
 } from "@worldinmotion/protocol";
 import type { RdvOutcome, RdvPut } from "./rdv.ts";
-import type { ExpiryRow, ForkRow, IdleRow, LeaseRow, MeshStore, QueueItem, RoomRow, SessionRow } from "./store.ts";
+import type { ExpiryRow, ForkRow, IdleRow, JoinRow, LeaseRow, MeshStore, QueueItem, RoomRow, SessionRow } from "./store.ts";
 
 /** One client connection, as the host's transport presents it. */
 export type Conn = {
@@ -353,8 +353,9 @@ export class MeshRelay {
     this.store.pruneJtis(now);
     this.store.pruneIdle(now);
     for (const inv of this.store.expiredInvites(now)) {
-      this.store.deleteInvite(inv.id);
+      // The join first: a relay that stops between the two leaves no join without its invite.
       this.store.deleteJoin(inv.id);
+      this.store.deleteInvite(inv.id);
     }
 
     // Leases first: one that ended within this sweep goes to a waiter whose wait was still running
@@ -497,8 +498,11 @@ export class MeshRelay {
     for (const c of same.slice(0, Math.max(0, same.length - this.limits.pendingJoinsPerInvite + 1))) {
       this.shut(c, this.host.getState(c)!, CLOSE.replaced, "replaced by a newer join");
     }
-    if (inv.joiner !== null) {
-      // The joined device missed `joined`: it gets the answer again, then authenticates.
+    if (inv.joiner !== null || this.roster().devices.some((d) => d.id === body.device.id)) {
+      // Admitted already, on this invite or another: no admin can add it again. It gets the answer (once
+      // more, when it missed `joined`), then authenticates. Its invite is used, and waits for nobody.
+      this.store.putInvite({ ...inv, joiner: body.device.id });
+      this.store.deleteJoin(inv.id);
       this.host.setState(conn, { ...st, join: inv.id, deadline: now + this.limits.authDeadlineMs });
       return this.emit(conn, { t: "joined", ...this.page(inv.pinSeq) });
     }
@@ -564,7 +568,9 @@ export class MeshRelay {
     // CI notices go out in cursor order with the messages; a client that does not know them ignores them.
     for (const item of queued) conn.send(item.kind === "ci" ? ciDeliverText(item.cur, item.msg) : deliverText(item.cur, item.msg));
     if (device.role === "admin") {
-      for (const j of this.store.joins()) if (j.exp > now) conn.send(`{"t":"join.request","join":${j.body}}`);
+      // Not for a device the roster lists or revoked: what it asked for is decided.
+      const known = new Set([...roster.devices.map((d) => d.id), ...roster.revoked]);
+      for (const j of this.openJoins(now)) if (!known.has(j.device)) conn.send(`{"t":"join.request","join":${j.body}}`);
     }
     this.pushPeer(row);
     this.sendHeld(conn, row.sid, now);
@@ -1154,6 +1160,15 @@ export class MeshRelay {
     this.afterRoster(prev, next, now);
   }
 
+  /**
+   * The joins an admin can still answer, oldest first. One that expired and waits for the sweep
+   * counts as swept, and one whose invite is gone or used (a relay that stopped between two
+   * deletes) counts for nothing.
+   */
+  private openJoins(now: number): JoinRow[] {
+    return this.store.joins().filter((j) => j.exp > now && this.store.getInvite(j.invite)?.joiner === null);
+  }
+
   private afterRoster(prev: Roster, next: Roster, now: number): void {
     const push = JSON.stringify({ t: "roster", chain: [next], more: false });
     for (const c of this.authedConns()) c.send(push);
@@ -1161,16 +1176,18 @@ export class MeshRelay {
     const known = new Set(prev.devices.map((d) => d.id));
     for (const d of next.devices) {
       if (known.has(d.id)) continue;
-      const pending = this.store.joins().find((j) => j.device === d.id);
-      if (pending === undefined) continue;
-      const inv = this.store.getInvite(pending.invite)!;
-      this.store.putInvite({ ...inv, joiner: d.id });
-      this.store.deleteJoin(inv.id);
-      const joined = JSON.stringify({ t: "joined", ...this.page(inv.pinSeq) });
+      // A refused join stays stored until its invite expires, so a device that asked again has more
+      // than one: it is admitted on all of them, and each connection still waiting gets the answer.
+      const asked = this.openJoins(now).filter((j) => j.device === d.id);
+      for (const j of asked) {
+        this.store.putInvite({ ...this.store.getInvite(j.invite)!, joiner: d.id });
+        this.store.deleteJoin(j.invite);
+      }
+      const invites = new Set(asked.map((j) => j.invite));
       for (const c of this.host.connections()) {
         const st = this.host.getState(c)!;
-        if (st.phase !== "pre" || st.join !== inv.id) continue;
-        c.send(joined);
+        if (st.phase !== "pre" || st.join === null || !invites.has(st.join)) continue;
+        c.send(JSON.stringify({ t: "joined", ...this.page(this.store.getInvite(st.join)!.pinSeq) }));
         // The joiner now authenticates with the chain it was sent, under the normal deadline.
         this.host.setState(c, { ...st, deadline: now + this.limits.authDeadlineMs });
       }
@@ -1199,8 +1216,9 @@ export class MeshRelay {
     this.blobUsed = undefined;
     this.store.deleteCiRules(device);
     for (const inv of this.store.invitesBy(device)) {
-      this.store.deleteInvite(inv.id);
+      // The join first: a relay that stops between the two leaves no join without its invite.
       this.store.deleteJoin(inv.id);
+      this.store.deleteInvite(inv.id);
     }
     this.host.log("revoked", { device, sessions: sessions.length });
   }

@@ -6,10 +6,11 @@
 // block is refused with every problem listed, before any secret is read or any request is made.
 // The file holds secret NAMES only; their values come from the sources it lists (secrets.ts).
 
-import { parseListen, requireTlsBeyondLoopback } from "@worldinmotion/alerts";
+import { parseListen, requireTlsBeyondLoopback, SEVERITIES } from "@worldinmotion/alerts";
 import { parseJson } from "@worldinmotion/protocol";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
+import { CHECKIN_MINUTES } from "./checkin.ts";
 import { CLASSES, parseMatcher, type Rule } from "./matchers.ts";
 import { EnvSource, GsmSource, KeychainSource, SECRET_NAME, type RunProgram, type SecretSource } from "./secrets.ts";
 
@@ -153,6 +154,8 @@ const RuleConfig = z.strictObject({
   sources: z.array(Name).min(1).optional(),
 });
 
+const CheckinMinutes = z.number().refine((n) => CHECKIN_MINUTES.includes(n), "must be 5, 10, 15, 20, 30 or 60, so check-ins fall on the same minutes of every hour");
+
 const TICK_RANGE = "must be a whole number of seconds from 1 to 60: the pause between the watcher's passes";
 
 const ConfigSchema = z.strictObject({
@@ -188,6 +191,16 @@ const ConfigSchema = z.strictObject({
     )
     .max(8)
     .default([]),
+  /** Wakes the session on a schedule when relayed items wait unread (checkin.ts); night is `quietHours`. */
+  checkin: z
+    .strictObject({
+      dayMinutes: CheckinMinutes.default(15),
+      nightMinutes: CheckinMinutes.default(5),
+      wakeWhenEmpty: z.boolean().default(false),
+      /** An item at or above this severity brings the next check-in forward. */
+      immediateAt: z.enum(SEVERITIES).optional(),
+    })
+    .optional(),
   /**
    * The watcher's heartbeat, pushed every `intervalSeconds` to an OTLP/HTTP JSON metrics endpoint
    * (heartbeat.ts), with a bearer token from a secret; `instance` names this watcher there.
@@ -237,6 +250,8 @@ export function parseConfig(text: string): Config {
   const names = c.sources.map((s) => s.name);
   if (new Set(names).size !== names.length) problems.push("sources: two sources have the same name");
   if (new Set(c.schedules.map((s) => s.name)).size !== c.schedules.length) problems.push("schedules: two schedules have the same name");
+  if (c.checkin !== undefined && c.session === undefined) problems.push("checkin: needs session.to, the session it wakes");
+  if (c.checkin !== undefined && c.quietHours === undefined) problems.push("checkin: needs quietHours, which says when it is night and in which time zone");
   for (const [i, s] of c.sources.entries()) {
     if (s.type !== "alertmanager-webhook") continue;
     try {

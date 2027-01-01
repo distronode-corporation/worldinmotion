@@ -616,7 +616,7 @@ describe("activate", () => {
     await waitFor(() => expect(api!.store.devices.has("newbox")).toBe(true));
     expect(fake.state.clipboard).toMatch(/^wim1_fakeinv-/);
     expect(requests().find((r) => r.op === "invite")!.args).toEqual({ own: true });
-    expect(requests().find((r) => r.op === "admit")!.args).toEqual({ device: "newbox", code: "abcde-fghjk" });
+    expect(requests().find((r) => r.op === "admit")!.args).toEqual({ device: "newbox", code: "abcde-fghjk", invite: "inv-100" });
     await waitFor(() => expect(fake.state.messages.some((m) => m.message === "worldinmotion: admitted newbox. Trusted newbox. Untrust on it in the Mesh view (or wim devices untrust newbox) undoes it.")).toBe(true));
     // This device added newbox: no notification asks about it.
     expect(fake.state.messages.some((m) => /added newbox to this mesh/.test(m.message))).toBe(false);

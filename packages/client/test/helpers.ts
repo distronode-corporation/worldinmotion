@@ -13,7 +13,7 @@ import { inject } from "vitest";
 import { createMesh, decideJoin, issueInvite, joinMesh } from "../src/admin.ts";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import type { SpoolItem } from "../src/spool.ts";
-import type { FsEnv } from "../src/fsx.ts";
+import { fsOps, type FsEnv } from "../src/fsx.ts";
 import type { Platform } from "../src/platform.ts";
 import { Home, type Device, type LocalDevice } from "../src/home.ts";
 import { b64u, deviceIdFromSignPub, type DeviceKeys, type Prekey } from "@worldinmotion/protocol";
@@ -165,9 +165,11 @@ export class RelayHarness {
     const shut = (code: number, reason: string): void => {
       if (!open) return;
       open = false;
-      mesh.conns.delete(id);
+      // Off the relay's list in the same step as the relay is told, as on relay-node: gone before that,
+      // its session would still name a connection that is nowhere, and a reconnect in between reads it.
       setImmediate(() => {
         mesh.relay.onClose(conn);
+        mesh.conns.delete(id);
         onClose(code, reason);
       });
     };
@@ -297,6 +299,19 @@ export async function windowOpen(d: TestDevice): Promise<{ legacyBoxesPath: stri
  * 20 ms queue the file work a test waits on behind them, and the test then times out (#147).
  */
 export const BY_HAND = { tickMs: 3_600_000 } as const;
+
+/** Makes the saved join request of the device `id` fail to read, as with too many open files, until `over`. */
+export function unreadable(files: MeshFiles, id: string): { over: () => void } {
+  const real = fsOps.readFile;
+  let busy = true;
+  fsOps.readFile = (path) => (busy && path.startsWith(join(files.joinsDir, "/")) && path.includes(id) ? Promise.reject(Object.assign(new Error("too many open files"), { code: "EMFILE" })) : real(path));
+  return {
+    over: () => {
+      busy = false;
+      fsOps.readFile = real;
+    },
+  };
+}
 
 /** Runs one housekeeping pass of `s`, then waits until everything it queued on the inbound queue ran. */
 export async function pass(s: MeshSession): Promise<void> {

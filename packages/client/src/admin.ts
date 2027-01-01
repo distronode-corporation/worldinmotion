@@ -43,7 +43,7 @@ import {
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { withLock } from "./fsx.ts";
-import { Invites, ownInvite, PendingJoins, sameCode, screenJoin } from "./joins.ts";
+import { EXPIRED, Invites, ownInvite, PendingJoins, sameCode, screenJoin, type PendingRow, type Screened } from "./joins.ts";
 import { SetupError, type Device, type Home } from "./home.ts";
 import { DEFAULT_BREAKER, MeshFiles, setDevicePolicy, type MeshConfig } from "./mesh.ts";
 import { ClientError, relayRefusal, type MeshSession } from "./client.ts";
@@ -150,8 +150,12 @@ export async function issueInvite(session: MeshSession, o: { ttlMs: number; auto
 /** `own`: the invite was made for one of the person's own devices, so admitting trusts the device. */
 export type JoinPrompt = { name: string; id: string; sas: string; own: boolean };
 
-/** `trusted` (only when true): the invite was an own-device one, so the device admitted is `deliver` here now. */
-export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason?: string; name?: string; trusted?: boolean };
+/**
+ * `trusted` (only when true): the invite was an own-device one, so the device admitted is `deliver` here now.
+ * `withheld` (only when true): one of its invites was, but not every one, or (`namesake`) another
+ * device waits under its name, or (`unread`) not every waiting request could be checked, so it is not trusted.
+ */
+export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason?: string; name?: string; trusted?: boolean; withheld?: boolean; namesake?: boolean; unread?: boolean };
 
 /**
  * The admin's side of a join (SPEC section 5): only an invite this device issued, unused and
@@ -159,6 +163,10 @@ export type JoinDecision = { outcome: "admitted" | "refused" | "ignored"; reason
  * confirms the SAS unless the invite was created with auto-accept. An invite the person made for
  * a device of their own (`own`, never with auto-accept) trusts the device admitted, as part of
  * that approval (SPEC section 6a): between this device and the new one only.
+ *
+ * One admission answers every request the device has waiting here, whatever invites they came with:
+ * all of those invites are used, here and at the relay, and the device is trusted only when every
+ * one of them was made for an own device, and no other device waits under its name.
  */
 export async function decideJoin(session: MeshSession, body: JoinBody, confirm: (p: JoinPrompt) => Promise<boolean>, now: () => number): Promise<JoinDecision> {
   const invites = new Invites(session.mesh, session.files.env, now);
@@ -167,11 +175,89 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
   const { record, device, sas } = screened;
   const own = ownInvite(record);
   if (!record.auto && !(await confirm({ name: device.name, id: device.id, sas, own }))) return { outcome: "refused", reason: "the person did not confirm", name: device.name };
-  await publishRoster(session, (current) => nextRosterWith(current, { add: [admitJoin(device, now())] }, session.device.keyring, now()));
-  await invites.markUsed(record.id);
-  // Other requests on this invite (someone else's who also held the code) can never be admitted now.
-  await new PendingJoins(session.mesh, session.files.env).remove(record.id);
-  if (!own) return { outcome: "admitted", name: device.name };
+  const pending = new PendingJoins(session.mesh, session.files.env);
+  let others: Array<Pick<PendingRow, "id" | "invite" | "own">> = [];
+  let namesake = false;
+  // Whether a request may be missing in the count.
+  let unclear = false;
+  let over: Exclude<Screened, { outcome: "ok" }> | undefined;
+  const stop = (why: Exclude<Screened, { outcome: "ok" }>): Error => ((over = why), new Error(why.reason));
+  let changed = false;
+  const again = (): Error => ((changed = true), new Error("Join requests changed during admission. Try again."));
+  let base = session.roster;
+  let received: Promise<void> | undefined;
+  // Every request that comes from here on, for the last count.
+  const came: JoinBody[] = [];
+  const note = (b: JoinBody): void => void came.push(b);
+  session.on("join", note);
+  const admitOnce = (): Promise<Roster> =>
+    publishRoster(session, async (current) => {
+      base = current;
+      // A connection that comes back brings the requests that wait at the relay, so it is waited for before they are counted.
+      await session.ready();
+      await session.joinsKept();
+      // The person and the lock took a while: this invite may be over by now.
+      const still = await screenJoin(invites, current, body, now());
+      if (still.outcome !== "ok") throw stop(still);
+      // Read last, just before signing, so whatever came until now counts: when one came during the read, again.
+      // One this session refused under an older roster, and has yet to look at again, counts as well.
+      received = session.recheckJoins();
+      await received;
+      const saved = await pending.list(current, invites, now(), true);
+      // One dropped for newer ones waits like any other.
+      const dropped = await pending.dropped(current, invites, now(), saved.length);
+      const rows: Array<Pick<PendingRow, "id" | "name" | "invite" | "own" | "exp">> = [...saved, ...dropped.rows];
+      // So does one it could not save: those that are over are forgotten by now (recheckJoins).
+      rows.push(...session.unsavedJoins.values());
+      if (received !== session.joinsKept()) throw again();
+      const at = now();
+      if (record.exp <= at) throw stop(EXPIRED);
+      others = rows.filter((p) => p.id === device.id && p.invite !== record.id && p.exp > at);
+      namesake = rows.some((p) => p.id !== device.id && p.name === device.name && p.exp > at);
+      // One that could not be examined may be on any invite, so the trust is withheld for it as well.
+      const unread = session.unreadJoins().filter((b) => b.invite !== record.id);
+      unclear = !dropped.complete || unread.some((b) => b.device.id === device.id);
+      namesake ||= unread.some((b) => b.device.id !== device.id && b.device.name === device.name);
+      return nextRosterWith(current, { add: [admitJoin(device, at)] }, session.device.keyring, at);
+    }, async () => {
+      // The relay had sent these before it took the roster: too late for another try, not for the trust.
+      for (const b of came) {
+        const mine = b.device.id === device.id;
+        if (b.invite === record.id || (!mine && b.device.name !== device.name) || others.some((p) => p.invite === b.invite)) continue;
+        const late = await screenJoin(invites, base, b, now()).catch(() => undefined);
+        if (late !== undefined && late.outcome !== "ok") continue;
+        if (!mine) namesake = true;
+        else if (late === undefined) unclear = true;
+        else others.push({ id: device.id, invite: b.invite, own: ownInvite(late.record) });
+      }
+      for (const id of [record.id, ...others.map((p) => p.invite)]) {
+        await invites.markUsed(id);
+        // Other requests on this invite (someone else's who also held the code) can never be admitted now.
+        // The device is in the mesh by now: a file that cannot be removed changes nothing about that.
+        await pending.remove(id, now()).catch(() => undefined);
+      }
+    }, () => {
+      // A signer can take a while, and so can a connection: whoever came meanwhile counts too, in another try.
+      if (received !== session.joinsKept()) throw again();
+      if (record.exp <= now()) throw stop(EXPIRED);
+    });
+  try {
+    for (let attempt = 1; ; attempt++) {
+      changed = false;
+      try {
+        await admitOnce();
+        break;
+      } catch (error) {
+        if (over !== undefined) return over;
+        if (!changed || attempt === 3) throw error;
+      }
+    }
+  } finally {
+    session.off("join", note);
+  }
+  if (!own || !others.every((p) => p.own)) return { outcome: "admitted", name: device.name, ...(own || others.some((p) => p.own) ? { withheld: true } : {}) };
+  if (unclear) return { outcome: "admitted", name: device.name, withheld: true, unread: true };
+  if (namesake) return { outcome: "admitted", name: device.name, withheld: true, namesake };
   await setDevicePolicy(session.mesh, device.id, "deliver");
   session.config = await session.mesh.loadConfig();
   return { outcome: "admitted", name: device.name, trusted: true };
@@ -181,29 +267,34 @@ export async function decideJoin(session: MeshSession, body: JoinBody, confirm: 
  * Admits a device waiting to join (`wim devices admit`, a local UI's `admit`): the request from a
  * device named `name` whose comparison code is the one the person typed, read from the new
  * device's screen. The typed code picks the request, so one from a device that only took the same
- * name is never admitted, and an invite made with `--auto` gets no exception here.
+ * name is never admitted, and an invite made with `--auto` gets no exception here. `invite`: the
+ * request the person was shown. No other one stands in for it once it is gone: its trust can differ.
  */
-export async function admitPending(session: MeshSession, name: string, typed: string, now: () => number): Promise<JoinDecision> {
+export async function admitPending(session: MeshSession, name: string, typed: string, now: () => number, invite?: string): Promise<JoinDecision> {
   const invites = new Invites(session.mesh, session.files.env, now);
-  const waiting = (await new PendingJoins(session.mesh, session.files.env).list(session.roster, invites, now())).filter((p) => p.name === name);
+  const pending = new PendingJoins(session.mesh, session.files.env);
+  const waiting = (await pending.list(session.roster, invites, now())).filter((p) => p.name === name);
+  const shown = waiting.filter((p) => invite === undefined || p.invite === invite);
+  const match = shown.find((p) => sameCode(typed, sasFor(p.body.device)));
+  if (match !== undefined) return decideJoin(session, match.body, async () => true, now);
+  // It may be the one that is meant, so nothing is said about the invite, the name or the code.
+  if (pending.skipped.some((k) => invite === undefined || k.startsWith(`${invite}/`))) throw new ClientError("a saved request to join could not be read just now. Try again in a moment", "unread");
   if (waiting.length === 0) throw new ClientError(`no device named ${name} is waiting to join`, "not_found");
-  const match = waiting.find((p) => sameCode(typed, sasFor(p.body.device)));
-  if (match === undefined) {
-    throw new ClientError(
-      `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,
-      "mismatch",
-    );
-  }
-  return decideJoin(session, match.body, async () => true, now);
+  if (shown.length === 0) throw new ClientError(`the request from ${name} that was shown is not waiting any more: its invite expired or was used. Look at the waiting requests again`, "not_found");
+  throw new ClientError(
+    `that is not the comparison code of ${name}'s request. Check the code on the new device; if it shows another one, the request is not from it, so do not admit it`,
+    "mismatch",
+  );
 }
 
-/** Signs and publishes the next roster under the device's signing lock (SPEC section 4). */
-export async function publishRoster(session: MeshSession, make: (current: Roster) => Roster | Promise<Roster>): Promise<Roster> {
+/** Signs and publishes the next roster under the device's signing lock (SPEC section 4). `beforePublish` runs once it is signed and can be sent, and stops it by throwing; `then` runs before the lock is let go. */
+export async function publishRoster(session: MeshSession, make: (current: Roster) => Roster | Promise<Roster>, then?: () => Promise<void>, beforePublish?: () => void): Promise<Roster> {
   return withLock(session.mesh.rosterLock, async () => {
     await session.book.reload();
     const next = await make(session.roster);
     const h = hash(next);
     const link = await session.ready();
+    beforePublish?.();
     const answer = (await link.request(
       { t: "roster.publish", roster: next },
       (f) => (f.t === "roster" && f.chain.some((r) => hash(r) === h)) || errorFor("roster.publish")(f),
@@ -212,6 +303,7 @@ export async function publishRoster(session: MeshSession, make: (current: Roster
     if (answer.t === "error") throw relayRefusal("the relay refused the roster", answer);
     const accepted = await session.book.accept([next]);
     if (!accepted.ok) throw new ClientError(`the new roster did not verify here: ${accepted.reason}`, accepted.reason);
+    await then?.();
     return next;
   }, session.files.env);
 }
