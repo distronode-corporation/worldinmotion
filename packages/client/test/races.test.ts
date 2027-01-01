@@ -234,7 +234,7 @@ describe("busy files on Windows", () => {
     await fs.mkdir(s.files.controlDir, { recursive: true });
     const request = join(s.files.controlDir, "resume-x@one");
     let tries = 0;
-    fsOps.rm = async (path) => (path === request && ++tries < 4 ? busy() : real.rm(path));
+    fsOps.unlink = async (path) => (path === request && ++tries < 4 ? busy() : real.unlink(path));
     await fs.writeFile(request, "");
     // Gone only when it is not found: on Windows a file the session is deleting at that moment
     // cannot be opened or read (EPERM), which is not gone yet.

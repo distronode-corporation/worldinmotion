@@ -80,6 +80,9 @@ body line with a bracket.
   turn ended. The next check looks again now.
 - **A held message approved again at the command line after a crash is delivered once.** The first
   `wim held approve` could stop after it delivered the message and before it took it out of the held ones.
+- **`wim send` no longer says that a running `wim watch` did not take a message that it sent.** When the watch
+  took it at the very end of the wait, both sides thought that they had removed the request, and trying again
+  sent the message twice. The command now says that the outcome is unknown.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.

@@ -17,9 +17,7 @@ import { listSessions } from "../src/session.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, scratch, sessionOpts, term, until } from "./helpers.ts";
 
 const open: Array<{ stop(): Promise<unknown> }> = [];
-const realRm = fsOps.rm;
 afterEach(async () => {
-  fsOps.rm = realRm;
   vi.restoreAllMocks();
   for (const s of open.splice(0)) await s.stop().catch(() => undefined);
 });
@@ -130,15 +128,38 @@ describe("one-off sends", () => {
     expect(said(t)).toMatch(/did not take the send\. Is it still connected\? Restart it if it is stuck\./);
   });
 
+  it("lets either the watch take a request or the command withdraw it, never both", async () => {
+    for (const takes of [false, true]) {
+      const relay = new RelayHarness();
+      const { devices, mesh } = await makeMesh(relay, ["one", "two"]);
+      open.push(await openSession(devices[1]!, mesh, relay, { name: "peer" }));
+      const w = await watcher(devices[0]!, mesh, relay, "cli", takes);
+      // The other one removes the request just before this one does: the command, or (`takes`) the watch.
+      for (const call of ["rm", "unlink"] as const) {
+        const real = fsOps[call];
+        vi.spyOn(fsOps, call).mockImplementation(async (path) => {
+          if (/send-[0-9A-Z]{26}\.json$/.test(path)) await fs.rm(path, { force: true });
+          return real(path);
+        });
+      }
+      const t = term(devices[0]!.root, relay, { handoverMs: takes ? 3000 : 100 });
+      // Not "did not take the send": the watch has it, for all the command knows.
+      expect(await run(t, "send", "peer@two", "hi")).toBe(3);
+      expect(sendsFrom(relay, w.sid)).toBe(0);
+      vi.restoreAllMocks();
+    }
+  });
+
   it("says the outcome is unknown when the request it would withdraw is busy, as when the watch is taking it", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);
     await watcher(devices[0]!, mesh, relay, "cli", false);
     // On Windows a request that another handle is deleting cannot be removed for a moment.
-    fsOps.rm = async (path) => {
+    const unlink = fsOps.unlink;
+    vi.spyOn(fsOps, "unlink").mockImplementation(async (path) => {
       if (/send-[0-9A-Z]{26}\.json$/.test(path)) throw Object.assign(new Error("delete pending"), { code: "EPERM" });
-      return realRm(path);
-    };
+      return unlink(path);
+    });
     // Linux and macOS have no Windows PowerShell to ask about the state directory.
     const t = term(devices[0]!.root, relay, { handoverMs: 100, platform: "win32", secureWindowsState: async () => true });
     expect(await run(t, "send", "cli@one", "hi")).toBe(3);

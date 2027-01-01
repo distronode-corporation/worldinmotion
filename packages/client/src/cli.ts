@@ -22,7 +22,7 @@ import { Invites, PendingJoins, sameCode } from "./joins.ts";
 import { alertsIO, botIO, ciIO } from "./adapters.ts";
 import { ciTrustLines, relayTrustLines } from "./ciwarn.ts";
 import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type Standby, type WatchEnd } from "./client.ts";
-import { fsOps, LockTimeout, readJson, readText, tryRemove, whileBusy, withLock, writeAtomic, type FsEnv } from "./fsx.ts";
+import { fsOps, LockTimeout, readJson, readText, tryRemove, tryTake, whileBusy, withLock, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
 import { History, renderForPerson } from "./history.ts";
 import { decider, decisionCode, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, requestCiChange, requestDecision, requestPinning, type CiChangeRequest, type DecideRequest, type SignedRules, type Decision } from "./decisions.ts";
@@ -2379,8 +2379,8 @@ async function handOver(
     if (Date.now() > until) {
       const requestPath = pathJoin(watcher.controlDir, `send-${id}.json`);
       // The watch removes the request as it takes it, so a request still there was never taken.
-      // Withdrawn by removing it; one that cannot be removed is being taken just now.
-      if ((await whileBusy(() => readText(requestPath), ctx.fsEnv.platform)) !== undefined && (await tryRemove(requestPath, ctx.fsEnv))) {
+      // Withdrawn by removing it; one that cannot be removed was taken, or is being taken just now.
+      if (await tryTake(requestPath, ctx.fsEnv)) {
         throw new SetupError(
           "the running `wim watch` did not take the send. Is it still connected? Restart it if it is stuck.",
         );

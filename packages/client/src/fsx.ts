@@ -50,6 +50,7 @@ export const fsOps = {
   lstat: (path: string): Promise<BigIntStats> => fs.lstat(path, { bigint: true }),
   readFile: (path: string): Promise<string> => fs.readFile(path, "utf8"),
   rm: (path: string): Promise<void> => fs.rm(path, { force: true }),
+  unlink: (path: string): Promise<void> => fs.unlink(path),
   kill: (pid: number, signal: 0): void => void process.kill(pid, signal),
   readlink: (path: string): Promise<string> => fs.readlink(path),
   utimes: (path: string, at: Date): Promise<void> => fs.utimes(path, at, at),
@@ -263,6 +264,20 @@ export async function tryRemove(path: string, env: FsEnv = realFsEnv): Promise<b
     return true;
   } catch (error) {
     if (momentarilyBusy(code(error), env.platform)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Removes a file that two processes may each remove to claim what it asks for: true for the one that
+ * did. False when it was gone already, or is busy (tryRemove): then another has it, or may have.
+ */
+export async function tryTake(path: string, env: FsEnv = realFsEnv): Promise<boolean> {
+  try {
+    await fsOps.unlink(path);
+    return true;
+  } catch (error) {
+    if (code(error) === "ENOENT" || momentarilyBusy(code(error), env.platform)) return false;
     throw error;
   }
 }
