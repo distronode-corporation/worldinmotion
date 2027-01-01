@@ -510,8 +510,9 @@ describe("a decision the signer confirms", () => {
 
 describe("resume", () => {
   it("lifts a pause on a session node only", async () => {
-    const answers = [{ released: 2 }, {}];
+    const answers = [{ released: 2 }, {}, { released: 0, later: 3 }];
     const { d, calls } = deps(mesh(), async () => answers.shift());
+    await actions.resume(d, d.nodes.session("coder@buildbox"));
     await actions.resume(d, d.nodes.session("coder@buildbox"));
     await actions.resume(d, d.nodes.session("coder@buildbox"));
     await actions.resume(d, { kind: "session", address: "coder@buildbox" });
@@ -519,10 +520,12 @@ describe("resume", () => {
     expect(calls.map((c) => [c.op, c.args])).toEqual([
       ["resume", { peer: "coder@buildbox" }],
       ["resume", { peer: "coder@buildbox" }],
+      ["resume", { peer: "coder@buildbox" }],
     ]);
     expect(fake.state.messages.map((m) => m.message)).toEqual([
       "worldinmotion: resumed coder@buildbox; 2 held messages released.",
       "worldinmotion: resumed coder@buildbox; 0 held messages released.",
+      "worldinmotion: resumed coder@buildbox; 0 held messages released; 3 more in a moment, by the running sessions that hold them.",
     ]);
   });
 

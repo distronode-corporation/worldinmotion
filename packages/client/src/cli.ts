@@ -2722,8 +2722,7 @@ async function held(ctx: Ctx): Promise<number> {
     const paused = rows.filter((r) => r.reason === "breaker" && r.from.split("@")[1] === device);
     const lines = [`Resuming ${arg} lifts the loop breaker's pause on device ${device} and releases what it held from there (${paused.length} now on disk):`, ...paused.map((r) => `  ${heldLine(r)}`)];
     if (!(await confirmed(ctx, lines, `Resume ${arg}?`))) return 1;
-    const n = await resumeSigned(ctx, files, arg, paused.map((r) => r.id));
-    ctx.io.out(`Resumed ${arg}; released ${n} held by the breaker.`);
+    ctx.io.out(`Resumed ${arg}; ${await resumeSigned(ctx, files, arg, paused.map((r) => r.id))}`);
     // A policy hold can arrive while the confirmation or signer prompt is open, so count
     // what is still held now, not the snapshot taken before the prompts.
     const policy = (await listAllHeld(files, ctx.fsEnv)).filter((r) => r.reason === "policy" && r.from.split("@")[1] === device);
@@ -2764,13 +2763,15 @@ async function signerDecision(ctx: Ctx, files: MeshFiles, req: Omit<DecideReques
   return decisionsFor((ids) => requestDecision(o, { mesh, ...req, ids, code }), req.ids, size);
 }
 
-/** A resume of `peer` over the breaker holds `ids`: one per signed decision, or one without a signer. */
-async function resumeSigned(ctx: Ctx, files: MeshFiles, peer: string, ids: readonly string[]): Promise<number> {
-  let n = 0;
+/** A resume of `peer` over the breaker holds `ids`: one per signed decision, or one without a signer. Gives the line that says what was released. */
+async function resumeSigned(ctx: Ctx, files: MeshFiles, peer: string, ids: readonly string[]): Promise<string> {
+  let released = 0;
+  let left = 0;
   for (const decision of (await signerDecision(ctx, files, { verdict: "resume", ids: [...new Set(ids)], peer })) ?? [undefined]) {
-    n += await resumeEverywhere(files, peer, ctx.fsEnv, ctx.io.now, undefined, decision);
+    released += await resumeEverywhere(files, peer, ctx.fsEnv, ctx.io.now, undefined, decision, (n) => void (left += n));
   }
-  return n;
+  const more = left === 0 ? "" : ` ${left} more ${left === 1 ? "is" : "are"} released in a moment by the running session that holds ${left === 1 ? "it" : "them"}.`;
+  return `released ${released} held by the breaker.${more}`;
 }
 
 /**
@@ -3004,8 +3005,7 @@ async function approveOrResume(ctx: Ctx, files: MeshFiles, rows: HeldRows, all: 
   const typed = (await ctx.io.prompt(`${question} Type y to approve it, or resume to approve it and resume ${sanitizeForDisplay(r.from)} (lifting the pause on device ${device} and releasing the ${others} other${others === 1 ? "" : "s"} held from it) [y/resume/N] `)).trim();
   if (/^resume$/i.test(typed)) {
     const ids = [r.id, ...all.filter((o) => o.reason === "breaker" && o.id !== r.id && o.from.split("@")[1] === device).map((o) => o.id)];
-    const n = await resumeSigned(ctx, files, r.from, ids);
-    ctx.io.out(`Approved ${r.id} and resumed ${sanitizeForDisplay(r.from)}; released ${n} held by the breaker.`);
+    ctx.io.out(`Approved ${r.id} and resumed ${sanitizeForDisplay(r.from)}; ${await resumeSigned(ctx, files, r.from, ids)}`);
     return 0;
   }
   if (!/^y(es)?$/i.test(typed)) {

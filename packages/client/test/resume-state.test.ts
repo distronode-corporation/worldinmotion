@@ -372,6 +372,27 @@ describe("a session whose key is known", () => {
     expect(await new HeldBox(other.heldDir, FS).count()).toBe(how === "approve" ? 1 : 0);
   }, 30_000);
 
+  it("resumes by itself while this same process runs it, and no write of its own is undone", async () => {
+    const w = await world("key");
+    const s = await ready(await w.open());
+    await hold(s.files, w.peer.device.id);
+    const look = SessionFiles.prototype.look;
+    // The session saves its next number after the resume read its state, and before that writes.
+    vi.spyOn(SessionFiles.prototype, "look").mockImplementation(async function (this: SessionFiles) {
+      const saved = await look.call(this);
+      if (this !== s.files && this.sid === s.sid) await s.send("peer@two", "MEANWHILE");
+      return saved;
+    });
+    const left = vi.fn();
+    const released = await resumeEverywhere(w.old.mesh, "peer@two", FS, Date.now, undefined, undefined, left);
+    vi.restoreAllMocks();
+    expect((await s.files.load())!.seq).toBe(s.state.seq);
+    expect([released, left.mock.calls]).toEqual([0, [[1]]]);
+    await comes(s, "HELD");
+    await until(async () => (await s.held.count()) === 0);
+    expect((await s.spool.unread()).filter((i) => i.rendered.includes("HELD"))).toHaveLength(1);
+  }, 30_000);
+
   it("does not take again what it had before, though the relay never heard of that", async () => {
     const w = await world("key");
     const s = await ready(await w.open());

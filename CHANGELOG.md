@@ -169,6 +169,9 @@ body line with a bracket.
   of that file, `session.copy.json`, and goes on from it with its address, its rooms, its leases and what waits for it, and
   says so once; a damaged file is kept beside the new one. A file that a newer version wrote is left alone, and
   the command says so.
+- **`wim held resume` no longer changes the files of a session that the same program runs.** A UI's own process could set that
+  session's message count back, and peers then dropped its next message. The session releases what it holds itself, and the command,
+  `wim events` (`later`) and the VS Code extension say how many that are.
 - **Mail for a room is not lost when a session stops just as it joins.** The session writes the room down before it asks the
   relay, and leaves it on its list until the relay confirms a leave. Before, the relay could have it in a room that it did not
   list, and it dropped what came there.

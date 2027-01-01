@@ -255,7 +255,9 @@ describe("wim events --json", () => {
     expect(e.of("breaker").some((b) => b["state"] === "resumed")).toBe(false);
     const resumed = await e.request("resume", { peer: "peer@two" });
     expect(resumed).toMatchObject({ ok: true });
-    expect((resumed["result"] as { released: number }).released).toBeGreaterThanOrEqual(2);
+    // The other session runs, in this same process: it releases its two itself.
+    expect(resumed["result"]).toMatchObject({ released: expect.any(Number), later: 2 });
+    await until(async () => (await other.held.list()).every((h) => h.reason !== "breaker"));
     // The resume lifts the pause in both sessions, so each row goes.
     expect(e.of("breaker").filter((b) => b["state"] === "resumed" && b["peer"] === "peer@two").map((b) => b["session"]).sort()).toEqual(["other@one", "vscode@one"]);
     await e.request("snapshot");

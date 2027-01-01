@@ -129,8 +129,7 @@ class OfflineSession {
 
   /**
    * Records the spool's highest number in the session's state, once anything was written to it.
-   * The state is read again just before, and only its counter changes: a resume may edit a session
-   * that this process runs (a UI's events process), which saves its own state meanwhile, and that is kept.
+   * Only its counter changes. No process runs the session meanwhile (whileOffline), so no other write is undone.
    * With session.json lost nothing is written: that is for who opens the session, above its count.
    */
   async done(): Promise<void> {
@@ -226,32 +225,45 @@ export async function decideHeld(mesh: MeshFiles, id: string, verdict: Verdict, 
 }
 
 /**
- * Lifts a breaker pause on `peer` in every session, releasing what the breaker held. A session
- * another process runs gets a marker and does it itself; any other is edited with its lock
+ * Lifts a breaker pause on `peer` in every session, releasing what the breaker held. Returns how many it
+ * released. A session that runs, in this process too, gets a marker and does it itself, in order with its own
+ * writes: `left` is told how many that one holds. Any other is edited with its lock
  * (whileOffline), so a session that starts meanwhile does not take back a pause this is removing. One
  * that cannot be edited keeps no other waiting: the first error is thrown once all were seen to.
  */
-export async function resumeEverywhere(mesh: MeshFiles, peer: string, env: FsEnv, now: () => number, skipSid?: string, decision?: Decision): Promise<number> {
+export async function resumeEverywhere(mesh: MeshFiles, peer: string, env: FsEnv, now: () => number, skipSid?: string, decision?: Decision, left?: (items: number) => void): Promise<number> {
   let released = 0;
   const config = await mesh.loadConfig();
   const device = peer.split("@")[1];
   const failed: unknown[] = [];
   for (const sid of (await listSessions(mesh)).filter((s) => s !== skipSid)) {
     const files = new SessionFiles(mesh, sid, env);
-    // This process may run the session itself (a UI's events process): it holds the lock already.
-    const edit = (): Promise<number> => resumeOffline(mesh, files, device!, config, env, now, decision);
     try {
-      const here = (await files.holds()) ? { done: await edit() } : await decideOffline(files, edit);
-      if (here !== undefined) released += here.done;
+      const here = await decideOffline(files, () => resumeOffline(mesh, files, device!, config, env, now, decision));
+      if (here !== undefined) {
+        released += here.done;
+        continue;
+      }
+      // Before the mark, as the session may act on that at once.
+      const items = (await heldByPause(new HeldBox(files.heldDir, env), device!, decision)).length;
       // With the keys in the signer, the session gets the signed resume; a marker would be refused.
-      else if (decision !== undefined) await new HeldBox(files.heldDir, env).leaveDecision(decision);
+      if (decision !== undefined) await new HeldBox(files.heldDir, env).leaveDecision(decision);
       else await writeAtomic(join(files.controlDir, `resume-${peer}`), "", env);
+      if (items > 0) left?.(items);
     } catch (error) {
       failed.push(error);
     }
   }
   if (failed.length > 0) throw failed[0];
   return released;
+}
+
+/**
+ * What a resume of `device` releases in one session: the breaker counts per sender device, so all that it
+ * held from there; with a signed resume, only what that covers (what the person was shown).
+ */
+async function heldByPause(box: HeldBox, device: string, decision: Decision | undefined): Promise<HeldItem[]> {
+  return (await box.list()).filter((item) => item.from.split("@")[1] === device && item.reason === "breaker" && (decision === undefined || covers(decision, item)));
 }
 
 /**
@@ -263,9 +275,7 @@ export async function resumeEverywhere(mesh: MeshFiles, peer: string, env: FsEnv
  */
 async function resumeOffline(mesh: MeshFiles, files: SessionFiles, device: string, config: MeshConfig, env: FsEnv, now: () => number, decision: Decision | undefined): Promise<number> {
   const box = new HeldBox(files.heldDir, env);
-  // The breaker counts per sender device, so a resume releases that device's held items: with a
-  // signed resume, only those it covers (what the person was shown).
-  const items = (await box.list()).filter((item) => item.from.split("@")[1] === device && item.reason === "breaker" && (decision === undefined || covers(decision, item)));
+  const items = await heldByPause(box, device, decision);
   const file = await readBreakerFile(files.breakerPath);
   // A signed resume lifts only the pauses that started by its time: a copy played later lifts none that came after.
   const resumed = file.pauses.filter((p) => p.from.split("@")[1] === device && (decision === undefined || p.at <= decision.at));

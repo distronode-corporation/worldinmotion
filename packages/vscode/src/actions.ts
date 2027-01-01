@@ -559,8 +559,9 @@ export async function resume(d: Deps, arg: unknown): Promise<void> {
   const node = d.nodes.ours(arg, "session");
   if (node === undefined) return;
   try {
-    const result = (await d.client.request("resume", { peer: node.address, ...signerCode(d) }, DECIDE_TIMEOUT_MS)) as { released?: unknown };
-    void vscode.window.showInformationMessage(notice(`worldinmotion: resumed ${node.address}; ${String(result.released ?? 0)} held messages released.`));
+    const result = (await d.client.request("resume", { peer: node.address, ...signerCode(d) }, DECIDE_TIMEOUT_MS)) as { released?: unknown; later?: unknown };
+    const later = typeof result.later === "number" ? `; ${result.later} more in a moment, by the running sessions that hold them` : "";
+    void vscode.window.showInformationMessage(notice(`worldinmotion: resumed ${node.address}; ${String(result.released ?? 0)} held messages released${later}.`));
   } catch (e) {
     failure(`resume ${node.address}`, e);
   }

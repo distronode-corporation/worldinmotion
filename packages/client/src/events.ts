@@ -813,10 +813,11 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         const holds = (await listAllHeld(d.mesh, d.env)).filter((r) => r.reason === "breaker" && r.from.split("@")[1] === device).map((r) => r.id);
         // More than one decision takes holds in chunks; without a signer, one resume with none.
         let released = 0;
+        let later = 0;
         // A signed resume lifts only the pauses that started by its time (resumeOffline).
         let upTo = Number.NEGATIVE_INFINITY;
         for (const decision of (await signed(ask, "resume", [...new Set(holds)], code, peer)) ?? [undefined]) {
-          released += (await s.resumePeer(peer, decision)) + (await resumeEverywhere(d.mesh, peer, d.env, d.now, s.sid, decision));
+          released += (await s.resumePeer(peer, decision)) + (await resumeEverywhere(d.mesh, peer, d.env, d.now, s.sid, decision, (n) => void (later += n)));
           upTo = Math.max(upTo, decision?.at ?? Number.POSITIVE_INFINITY);
         }
         // The resume lifts the device's pauses in every local session (the breaker counts per sender
@@ -825,7 +826,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         for (const [key, row] of [...paused]) {
           if ((row["peer"] as string).split("@")[1] === device && pauseStarts.get(key)! <= upTo) breaker({ peer: row["peer"], session: row["session"], state: "resumed" });
         }
-        return { released };
+        return { released, ...(later === 0 ? {} : { later }) };
       }
       case "ci-list": {
         personOnly(d.agent, "listing the CI rules");

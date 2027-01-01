@@ -111,6 +111,19 @@ async function perItem(): Promise<{ total: number; by: Record<string, number> }>
   return { total: Object.values(by).reduce((a, b) => a + b, 0), by };
 }
 
+describe("wim held resume of a session that runs", () => {
+  it.each([1, 2])("leaves what it holds to that session, and says so (%i)", async (n) => {
+    const { relay, mesh, devices, box, holder } = await heldBy(n);
+    const b = await openSession(devices[1]!, mesh, relay, holder);
+    const out = await resume(devices[1]!, relay);
+    expect(out.code).toBe(0);
+    expect(out.said).toContain(`Resumed a@one; released 0 held by the breaker. ${n === 1 ? "1 more is released in a moment by the running session that holds it." : "2 more are released in a moment by the running session that holds them."}`);
+    await until(async () => (await box.count()) === 0);
+    expect((await spooled(b)).length).toBeGreaterThanOrEqual(n);
+    await b.stop();
+  }, 30_000);
+});
+
 describe("wim held resume, per item released (#195)", () => {
   it("costs a fixed number of file calls per item", async () => {
     const { total, by } = await perItem();
