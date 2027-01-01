@@ -399,6 +399,11 @@ type KeyEntry = { v: 1; sid: string; resume: string; used: number; stays?: true;
 /** What a key keeps of its session: how to take it back, its last name, and its message count when it was last opened. */
 export type KeptSession = { sid: string; resume: string; name?: string; seq?: number };
 
+function keptOf(raw: Partial<KeyEntry>): KeptSession | undefined {
+  if (raw.v !== 1 || !isUlid(raw.sid) || typeof raw.resume !== "string") return undefined;
+  return { sid: raw.sid, resume: raw.resume, ...(isName(raw.name) ? { name: raw.name } : {}), ...(Number.isSafeInteger(raw.seq) ? { seq: raw.seq! } : {}) };
+}
+
 /**
  * Maps a stable outside key (a Claude Code session id, or `WIM_SESSION_KEY`) to a wim session,
  * so an agent that restarts or resumes takes back its sid and resume secret, and with them its
@@ -427,9 +432,7 @@ export class SessionKeys {
 
   private async read(key: string): Promise<KeptSession | undefined> {
     const raw = (await readJson(this.path(key))) as Partial<KeyEntry> | undefined;
-    return raw?.v === 1 && isUlid(raw.sid) && typeof raw.resume === "string" && !this.expired(raw)
-      ? { sid: raw.sid, resume: raw.resume, ...(isName(raw.name) ? { name: raw.name } : {}), ...(Number.isSafeInteger(raw.seq) ? { seq: raw.seq! } : {}) }
-      : undefined;
+    return raw === undefined || this.expired(raw) ? undefined : keptOf(raw);
   }
 
   private expired(raw: Partial<KeyEntry>): boolean {
@@ -457,6 +460,15 @@ export class SessionKeys {
       const { name, seq } = { ...(await this.keptFor(key, sid)), ...now };
       await writeJson(this.path(key), { v: 1, sid, resume, used: this.now(), ...(/^(send|aside):/.test(key) ? { stays: true as const } : {}), ...(name === undefined ? {} : { name }), ...(seq === undefined ? {} : { seq }) } satisfies KeyEntry, this.env);
     });
+  }
+
+  /** What a terminal session that has `name` and was put aside, or made to send from, has kept under its key. */
+  async keptAs(name: string): Promise<KeptSession | undefined> {
+    for (const file of await listDir(this.mesh.keysDir)) {
+      const raw = (await readUndamaged(join(this.mesh.keysDir, file)).catch(() => undefined)) as Partial<KeyEntry> | null | undefined;
+      if (raw?.stays === true && raw.name === name) return keptOf(raw);
+    }
+    return undefined;
   }
 
   /** Keeps the name the session `sid` has now, while `key` names it. */

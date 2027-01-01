@@ -175,6 +175,9 @@ body line with a bracket.
   with `<U+200D>` in the middle, because of a fault in the regular expressions of Node 26.15.1.
 - **A session file that lost its message count, or its rooms, counts as damaged.** Before, the count began at zero again and
   peers dropped the session's next messages as already seen.
+- **Answers to a `wim send` that ran beside another command are found when that session's state is lost.** The next send goes on
+  with the same session and its address, and `wim inbox --as <name>-2` shows what waits there. Before, a new session
+  took its place, and the answers stayed where nobody looked.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.

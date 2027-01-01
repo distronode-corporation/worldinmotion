@@ -1002,11 +1002,11 @@ export class MeshSession extends EventEmitter {
 
   /**
    * The session `sid` and no other, under its own name: opened, not started, or undefined while
-   * another process runs it, or when it ended or its state is gone. Not a claim: nobody takes a name
-   * over here.
+   * another process runs it, or when it ended or its state is gone. With `kept`, what its key keeps, a
+   * state that is gone or damaged is made again. Not a claim: nobody takes a name over here.
    */
-  static async reopen(o: SessionOptions, sid: string): Promise<MeshSession | undefined> {
-    const state = await MeshSession.hold(new SessionFiles(o.mesh, sid, o.env), (s) => s.ended !== true);
+  static async reopen(o: SessionOptions, sid: string, kept?: KeptSession): Promise<MeshSession | undefined> {
+    const state = await MeshSession.hold(new SessionFiles(o.mesh, sid, o.env), (s) => s.ended !== true, kept === undefined ? undefined : { kept, o });
     if (state === undefined) return undefined;
     const session = await MeshSession.opened({ ...o, name: state.name }, { ...state, asked: state.name });
     session.takenOver = false;

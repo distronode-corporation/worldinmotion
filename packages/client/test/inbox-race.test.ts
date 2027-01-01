@@ -409,7 +409,7 @@ describe("a name that another terminal session of this device has at the relay",
     expect((await files.load())!.name).toBe(`${NAME}-2`);
   }, 30_000);
 
-  it("asks with the session put aside however long ago that was, and with one new one when that is gone or over", async () => {
+  it("asks with the session put aside however long ago that was, also when its state is lost, and with one new one when it is over", async () => {
     const w = await unused();
     const tab = await openSession(w.one, w.mesh, w.relay, { name: NAME, kind: "claude-code", env: OTHER });
     cleanup.push(() => tab.stop());
@@ -429,7 +429,7 @@ describe("a name that another terminal session of this device has at the relay",
     expect([second.sid === first.sid, await count()]).toEqual([false, before + 1]);
     await fs.rm(second.dir, { recursive: true });
     for (let i = 0; i < 2; i++) expect(await inbox()).toBe(1);
-    expect([(await aside()).sid === second.sid, await count()]).toEqual([false, before + 1]);
+    expect([(await aside()).sid, await count()]).toEqual([second.sid, before + 1]);
   }, 30_000);
 
   it.each(["open", "send"] as const)("leaves no session busy when its %s lock cannot be removed", async (which) => {
@@ -534,6 +534,53 @@ describe("a send while another command has the name", () => {
     expect(await run(t, "inbox", "--as", name), said(t)).toBe(0);
     return said(t);
   };
+
+  it.each(["a send", "an inbox"] as const)("goes on with the same session, and its answers, when its state is lost, by %s", async (by) => {
+    const w = await unused();
+    const holder = await older(w);
+    cleanup.push(() => holder.stop());
+    await sends(w);
+    const keys = new SessionKeys(w.files, FS, Date.now);
+    const known = (await keys.lookup(SEND(1)))!;
+    const files = new SessionFiles(w.files, known.sid, FS);
+    // One answer is here already, one waits at the relay.
+    await w.peer.send(`${NAME}-2@one`, "ANSWER ONE");
+    await sends(w);
+    expect((await w.peer.send(`${NAME}-2@one`, "ANSWER TWO")).results[0]!.status).toBe("queued");
+    const sessions = await listSessions(w.files);
+    await fs.writeFile(files.statePath, "{");
+    // Nor does a key that cannot be read hide the others.
+    await fs.mkdir(join(w.files.keysDir, "0.json"));
+    if (by === "a send") await sends(w);
+    await holder.stop();
+    // The inbox of the name tells of it, though its state may be no state now.
+    expect(await reads(w, NAME)).toContain(`\`wim inbox --as ${NAME}-2\` shows ${by === "a send" ? 2 : 1}`);
+    const shown = await reads(w, `${NAME}-2`);
+    for (const text of ["ANSWER ONE", "ANSWER TWO"]) expect(shown).toContain(text);
+    expect((await keys.lookup(SEND(1)))!.sid).toBe(known.sid);
+    expect(await listSessions(w.files)).toEqual(sessions);
+  }, 30_000);
+
+  it("sends nothing, and touches nothing, when a newer version wrote that session's state", async () => {
+    const w = await unused();
+    const holder = await older(w);
+    cleanup.push(() => holder.stop());
+    await sends(w);
+    const keys = new SessionKeys(w.files, FS, Date.now);
+    const known = (await keys.lookup(SEND(1)))!;
+    const files = new SessionFiles(w.files, known.sid, FS);
+    await w.peer.send(`${NAME}-2@one`, "ANSWER");
+    await sends(w);
+    await fs.writeFile(files.statePath, '{"v":2}');
+    const before = await listSessions(w.files);
+    const t = term(w.one.root, w.relay);
+    expect(await run(t, "send", "peer@two", "hello", "--as", NAME)).toBe(1);
+    expect(said(t)).toContain("was written by a newer version of wim");
+    expect([(await keys.lookup(SEND(1)))!.sid, await fs.readFile(files.statePath, "utf8"), await listSessions(w.files)]).toEqual([known.sid, '{"v":2}', before]);
+    // Nor does an inbox of the name tell of what it could not show.
+    await holder.stop();
+    expect(await reads(w, NAME)).not.toContain(`${NAME}-2`);
+  }, 30_000);
 
   it("keeps an answer that comes as it ends, and goes on with the same session each time, which reads nothing", async () => {
     const w = await unused();
@@ -874,9 +921,9 @@ describe("a send while another command has the name", () => {
     const stop = MeshSession.prototype.stop;
     vi.spyOn(MeshSession.prototype, "stop").mockImplementation(async function (this: MeshSession, opts) {
       await stop.call(this, opts);
-      const load = SessionFiles.prototype.load;
-      vi.spyOn(SessionFiles.prototype, "load").mockImplementation(function (this: SessionFiles) {
-        return this.sid === two ? Promise.reject(new Error("EIO")) : load.call(this);
+      const read = SessionFiles.prototype.look;
+      vi.spyOn(SessionFiles.prototype, "look").mockImplementation(function (this: SessionFiles) {
+        return this.sid === two ? Promise.reject(new Error("EIO")) : read.call(this);
       });
     });
     expect(await look(0)).toEqual([more(show(4, 1), show(3, 1))]);
