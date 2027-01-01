@@ -281,6 +281,29 @@ describe("a session whose key is known", () => {
     expect(await s.joinRoom("#ops")).toContain(s.address);
     expect((await s.files.load())!.rooms).toEqual(["#ops"]);
     store.roomsPerSession = most;
+    // A refusal for another reason says nothing of a room it was in, and a refused leave leaves it there.
+    const refuse = (what: string) => {
+      w.relay.toRelay = (frame) => {
+        if (!frame.startsWith(`{"t":"${what}"`)) return frame;
+        w.relay.inject(w.mesh, JSON.stringify({ t: "error", code: "limited", message: "slow down", ref: what }));
+        return undefined;
+      };
+    };
+    refuse("room.join");
+    for (const room of ["#ops", "#more"]) await expect(s.joinRoom(room)).rejects.toThrow(`could not join ${room}`);
+    refuse("room.leave");
+    await expect(s.leaveRoom("#ops")).rejects.toThrow("could not leave #ops");
+    w.relay.toRelay = undefined;
+    expect([s.state.rooms, inRoom(w)]).toEqual([["#ops"], ["#ops"]]);
+    // With no answer it may be in it, until the relay says that it has no room for one more.
+    w.relay.toRelay = (frame) => (frame.startsWith('{"t":"room.join"') ? void w.relay.dropAll() : frame);
+    await expect(s.joinRoom("#more")).rejects.toThrow();
+    expect((await s.files.load())!.rooms).toEqual(["#ops", "#more"]);
+    w.relay.toRelay = undefined;
+    store.roomsPerSession = 1;
+    await expect(s.joinRoom("#more")).rejects.toThrow("could not join #more");
+    store.roomsPerSession = most;
+    expect([s.state.rooms, inRoom(w)]).toEqual([["#ops"], ["#ops"]]);
     const rename = fsOps.rename;
     vi.spyOn(fsOps, "rename").mockImplementation(async (from, to) => {
       if (to === s.files.statePath) throw new Error("disk full");
