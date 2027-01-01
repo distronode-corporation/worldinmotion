@@ -31,7 +31,7 @@ import { MeshRelay, migrate, RELAY_VERSION, sourceKey, SqlStore } from "@worldin
 import { runUntilSignal, sqlDb, start, type RunningRelay } from "../src/index.ts";
 import { BACKLOG, pathOf, STORED_SWEEP_MESHES } from "../src/server.ts";
 import { WebSocket, WebSocketServer } from "ws";
-import { device, Dial, mesh, relay, running, scratchDir, seal, session } from "./helpers.ts";
+import { device, Dial, mesh, relay, running, scratchDir, seal, session, stop } from "./helpers.ts";
 
 
 describe("relay-node", () => {
@@ -103,6 +103,62 @@ describe("relay-node", () => {
     const back = await session(url, member, roster, "writer", { resume: writer.resume });
     expect(back.ready["name"]).toBe("writer");
     expect((await back.c.nextOf("deliver"))["cursor"]).toBe(1);
+  });
+
+  // A process that stops without `close` leaves each session with the id of the connection it had. Processes up to
+  // 2.3.0 counted those from 1, so the first socket of the next one must not pass for one of them.
+  describe.each(["this version", "2.3.0"] as const)("after a crash of %s", (version) => {
+    /** A relay on what the process before it had on disk, both sessions online there, `root` by its first connection. */
+    async function crashed() {
+      const dir = await scratchDir();
+      const before = await relay({ db: join(dir, "relay.db") });
+      const url = before.relayUrls[0]!;
+      const m = await mesh(url);
+      const writer = await session(url, m.member, m.roster, "writer");
+      await stop(before);
+      const next = await relay({ db: join(dir, "relay.db"), relayUrls: [url] });
+      const at = `ws://127.0.0.1:${next.port}`;
+      await session(url, m.admin, m.roster, "root", { sid: m.root.sid, resume: m.root.resume }, at);
+      await session(url, m.member, m.roster, "writer", { sid: writer.sid, resume: writer.resume }, at);
+      const copy = join(dir, "crashed.db");
+      const disk = new DatabaseSync(join(dir, "relay.db"));
+      disk.exec(`VACUUM INTO '${copy}'`);
+      disk.close();
+      const left = new DatabaseSync(copy);
+      if (version === "2.3.0") left.prepare("UPDATE sessions SET conn = CASE sid WHEN ? THEN '1' ELSE '2' END").run(m.root.sid);
+      expect(left.prepare("SELECT count(*) AS n FROM sessions WHERE conn IS NOT NULL").get()).toEqual({ n: 2 });
+      left.close();
+      const r = await relay({ db: copy, relayUrls: [url] });
+      const here = `ws://127.0.0.1:${r.port}`;
+      const open = (d: typeof m.admin, s: { sid: string; resume: string }, name: string) => session(url, d, m.roster, name, { sid: s.sid, resume: s.resume }, here);
+      return { ...m, here, root: () => open(m.admin, m.root, "root"), writer: () => open(m.member, writer, "writer") };
+    }
+
+    it("the first to dial gets no one's mail before it signs in, and that mail waits", async () => {
+      const w = await crashed();
+      const stranger = new Dial(`${w.here}/v1/${w.roster.mesh}`);
+      expect((await stranger.next())["t"]).toBe("hello");
+      const got: string[] = [];
+      stranger.ws.on("message", (data: Buffer) => void got.push(data.toString("utf8")));
+      const writer = await w.writer();
+      expect(writer.ready["peers"].find((p: { address: string }) => p.address === "root@admin")).toMatchObject({ status: "offline" });
+      writer.c.send(seal(w.roster, w.member, writer, ["root@admin"], 1, w.admin.id));
+      expect((await writer.c.nextOf("sent"))["results"]).toEqual([{ to: "root@admin", status: "queued" }]);
+      const root = await w.root();
+      expect((await root.c.nextOf("deliver"))["msg"]["from"]["session"]).toBe("writer");
+      expect(got).toEqual([]);
+      expect(stranger.ws.readyState).toBe(WebSocket.OPEN);
+    });
+
+    it("the first to dial stays connected as its own session when the one of that id signs in", async () => {
+      const w = await crashed();
+      const writer = await w.writer();
+      const root = await w.root();
+      root.c.send(seal(w.roster, w.admin, root, ["writer@laptop"], 1, w.member.id));
+      expect((await root.c.nextOf("sent"))["results"]).toEqual([{ to: "writer@laptop", status: "routed" }]);
+      expect((await writer.c.nextOf("deliver"))["msg"]["from"]["session"]).toBe("root");
+      expect(writer.c.ws.readyState).toBe(WebSocket.OPEN);
+    });
   });
 
   const get = (port: number, path: string, method = "GET") =>

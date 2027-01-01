@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from "node:crypto";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { Duplex } from "node:stream";
@@ -447,7 +448,6 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
   const preAuthBytes = (config.limits?.preAuthFrameBytes ?? LIMITS.preAuthFrameBytes) + SOCKET_READ_BYTES;
   // Its own set of clients is not kept: a socket leaves it by a close listener that `letGo` takes off.
   const wss = new WebSocketServer({ noServer: true, maxPayload: LIMITS.frameBytes, clientTracking: false });
-  let next = 0;
 
   /** What the event under way has to do once it is committed, and how to undo what it changed in memory. */
   let after: (() => void)[] = [];
@@ -562,7 +562,8 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
     });
     wss.handleUpgrade(req, socket, head, (ws) => {
       const mesh = meshFor(meshId);
-      const id = `${++next}`;
+      // Never used before, by an earlier process either: a session may still have the id of its connection to one that crashed.
+      const id = randomUUID();
       // Frames that wait until the client has read what is already on its way to it.
       let held: string[] = [];
       let heldBytes = 0;
