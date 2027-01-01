@@ -11,7 +11,7 @@ import { MeshRelay, SqlStore } from "@worldinmotion/relay-core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { sqlDb } from "../src/index.ts";
-import { device, Dial, mesh, relay, scratchDir, seal, session, stop } from "./helpers.ts";
+import { device, Dial, failCommitAfter, mesh, relay, scratchDir, seal, session, stop } from "./helpers.ts";
 
 /** The relay stops in the middle of an event: right after the store's next `method` wrote its rows. */
 function stopAfter(method: "enqueue" | "addHistory" | "insertRoster" | "trimExpiries"): void {
@@ -126,6 +126,25 @@ describe("one event, one commit", () => {
     expect(late).toBe("closed 1011");
     root.c.send(seal(roster, admin, root, ["writer@laptop"], 1, member.id));
     expect(await writer.c.nextOf("deliver")).toMatchObject({ cursor: 1 });
+  });
+
+  it("forgets what it worked out in memory when the commit fails, and tells nobody of it", async () => {
+    const r = await relay();
+    const url = r.relayUrls[0]!;
+    const { admin, member, roster, root } = await mesh(url);
+    const writer = await session(url, member, roster, "writer");
+    const next = nextRoster(roster, { revoke: [member.id] }, admin, Date.now());
+    failCommitAfter("onMessage");
+    root.c.send({ t: "roster.publish", roster: next });
+    expect(await root.c.closed).toEqual({ code: 1011, reason: "relay error" });
+    const root2 = await session(url, admin, roster, "root", { sid: root.sid, resume: root.resume });
+    expect(root2.ready["roster"]).toEqual(roster);
+    failCommitAfter("onMessage");
+    root2.c.send(seal(roster, admin, root, ["writer@laptop"], 1, member.id));
+    await root2.c.closed;
+    const root3 = await session(url, admin, roster, "root", { sid: root.sid, resume: root.resume });
+    root3.c.send(seal(roster, admin, root, ["writer@laptop"], 2, member.id));
+    expect(await writer.c.nextOf("deliver")).toMatchObject({ cursor: 1, msg: { seq: 2 } });
   });
 
   /** The next call of a relay's `method` fails. */
