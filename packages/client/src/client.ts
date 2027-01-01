@@ -75,7 +75,7 @@ import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciL
 import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
 import { SetupError } from "./errors.ts";
-import { ensureDir, FailedReads, fsOps, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, readUndamaged, removeFile, tryRemove, tryTake, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
+import { ensureDir, FailedReads, fsOps, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, readUndamaged, removeFile, takeUnder, tryRemove, tryTake, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, staysHeld, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
@@ -1026,7 +1026,7 @@ export class MeshSession extends EventEmitter {
   private static async hold(files: SessionFiles, fits: (s: SessionState) => boolean, from?: { kept: KeptSession; o: SessionOptions }): Promise<SessionState | undefined> {
     // A command that decides on held messages has the lock for a moment (offline.ts). It ends its turn first:
     // going on without it would be a second session beside this one.
-    if (!(await files.claim()) && !(await withLock(files.offlineLock, () => files.claim(), files.env))) return undefined;
+    if (!(await files.claim()) && !(await takeUnder(files.offlineLock, () => files.claim(), async (got) => got && files.release(), files.env))) return undefined;
     let state: SessionState | undefined;
     try {
       const read = await files.look();
@@ -1151,7 +1151,7 @@ export class MeshSession extends EventEmitter {
    */
   private static async renamedHere(o: SessionOptions): Promise<ProjectFind | undefined> {
     const matches = (s: SessionState): boolean => renamedFrom(s, o);
-    return withLock(
+    return takeUnder(
       o.mesh.renamedLock,
       async () => {
         const offline: Array<{ files: SessionFiles; saved: SessionState }> = [];
@@ -1175,6 +1175,7 @@ export class MeshSession extends EventEmitter {
         }
         return undefined;
       },
+      async (found: ProjectFind | undefined) => found && new SessionFiles(o.mesh, found.state.sid, o.env).release(),
       o.env,
     );
   }

@@ -577,6 +577,21 @@ export async function withLock<T>(lockPath: string, fn: () => Promise<T>, env: F
 }
 
 /**
+ * `withLock` for an `fn` that takes something its caller is to give back later (a session, its lock). When
+ * the lock cannot be let go of, the caller gets nothing, so `undo` gives that back. Its own failure is not
+ * told: the lock's is.
+ */
+export async function takeUnder<T>(lockPath: string, fn: () => Promise<T>, undo: (taken: T) => Promise<unknown>, env: FsEnv = realFsEnv, timeoutMs?: number): Promise<T> {
+  let taken: { it: T } | undefined;
+  try {
+    return await withLock(lockPath, async () => (taken = { it: await fn() }).it, env, timeoutMs);
+  } catch (error) {
+    if (taken !== undefined) await Promise.allSettled([undo(taken.it)]);
+    throw error;
+  }
+}
+
+/**
  * Claims a long-lived lock for this process (a session's liveness marker). Returns false when a
  * live process holds it. The caller removes it on exit; a crash leaves it stale, and the next
  * claim takes it over.

@@ -352,6 +352,40 @@ describe("a session this process runs", () => {
     expect((await MeshSession.reopen(o, first.sid).then(async (s) => (await s?.stop(), s)))?.sid).toBe(first.sid);
   }, 30_000);
 
+  it.each(["key", "renamed"] as const)("stays with its holder when the lock around a try to take it cannot be let go (%s)", async (way) => {
+    const w = await world(way);
+    const around = way === "key" ? w.old.files.offlineLock : w.old.mesh.renamedLock;
+    const first = way === "key" ? await w.open() : undefined;
+    const holder = first?.files ?? new SessionFiles(w.old.mesh, w.old.sid, { ...FS, pid: LIVE_PID });
+    if (first === undefined) expect(await holder.claim()).toBe(true);
+    const rm = fsOps.rm;
+    vi.spyOn(fsOps, "rm").mockImplementation(async (path) => {
+      if (path === around) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+      return rm(path);
+    });
+    await expect(w.open()).rejects.toThrow("EIO");
+    vi.restoreAllMocks();
+    expect(await holder.holds()).toBe(true);
+    if (first === undefined) await holder.release();
+  }, 30_000);
+
+  it.each(["key", "renamed"] as const)("is free again when the lock around its taking cannot be let go (%s)", async (way) => {
+    const w = await world(way);
+    const around = way === "key" ? w.old.files.offlineLock : w.old.mesh.renamedLock;
+    // The command that had it for a moment is done by the second try, under its own lock.
+    if (way === "key") vi.spyOn(SessionFiles.prototype, "claim").mockResolvedValueOnce(false);
+    const rm = fsOps.rm;
+    vi.spyOn(fsOps, "rm").mockImplementation(async (path) => {
+      if (path === around) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+      return rm(path);
+    });
+    await expect(w.open()).rejects.toThrow("EIO");
+    vi.restoreAllMocks();
+    expect(await w.old.files.holds()).toBe(false);
+    await fs.rm(around);
+    expect((await w.open()).sid).toBe(w.old.sid);
+  }, 30_000);
+
   it("is given up once: a second release takes the lock from nobody", async () => {
     const w = await world("key");
     const [one, other] = [1, 2].map(() => new SessionFiles(w.old.mesh, w.old.sid, FS)) as [SessionFiles, SessionFiles];

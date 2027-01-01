@@ -22,7 +22,7 @@ import { Invites, PendingJoins, sameCode } from "./joins.ts";
 import { alertsIO, botIO, ciIO } from "./adapters.ts";
 import { ciTrustLines, relayTrustLines } from "./ciwarn.ts";
 import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, refusedForGood, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type Standby, type WatchEnd } from "./client.ts";
-import { fsOps, LockTimeout, readJson, readText, tryRemove, tryTake, whileBusy, withLock, writeAtomic, type FsEnv } from "./fsx.ts";
+import { fsOps, LockTimeout, readJson, readText, takeUnder, tryRemove, tryTake, whileBusy, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
 import { History, renderForPerson } from "./history.ts";
 import { decider, decisionCode, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, requestCiChange, requestDecision, requestPinning, type CiChangeRequest, type DecideRequest, type SignedRules, type Decision } from "./decisions.ts";
@@ -528,7 +528,7 @@ class Ctx {
     // A lock of its own: a command that hangs as it opens `name` stops no send. Never done without it,
     // or two would make a session for one key. It is held for a few file calls only.
     const lock = o.mesh.sendLock(name);
-    return openLocked(lock, first, this.fsEnv, CHECK_WAIT_MS).catch((error: unknown) => {
+    return takeUnder(lock, first, unopen, this.fsEnv, CHECK_WAIT_MS).catch((error: unknown) => {
       if (error instanceof LockTimeout && error.path === lock) throw new SetupError(`nothing was sent: another wim command on this device is getting a session to send from as ${name}, and has not finished in ${CHECK_WAIT_MS / 1000} seconds. Try again, or use --as <name>`);
       throw error;
     });
@@ -718,7 +718,7 @@ async function whenFree(mesh: MeshFiles, name: string, env: FsEnv, open: () => P
   const until = performance.now() + CHECK_WAIT_MS;
   const lock = mesh.openLock(name);
   for (;;) {
-    const got = await openLocked(
+    const got = await takeUnder(
       lock,
       async () => {
         const holder = await liveHolder(mesh, name, env);
@@ -731,6 +731,7 @@ async function whenFree(mesh: MeshFiles, name: string, env: FsEnv, open: () => P
         // Not a check, or one that ended since the look above: looking again tells which.
         return (await checkingIn(holder, env)) || (await liveHolder(mesh, name, env)) === undefined ? ("again" as const) : undefined;
       },
+      unopen,
       env,
       until - performance.now(),
     ).catch((error: unknown) => {
@@ -766,14 +767,8 @@ async function orStop<T>(s: MeshSession, use: () => Promise<T>): Promise<T> {
   }
 }
 
-/** `open` under `lock`. When the lock cannot be let go of, nobody gets the session it opened, so that is stopped (never ended). */
-async function openLocked<T>(lock: string, open: () => Promise<T>, env: FsEnv, timeoutMs: number): Promise<T> {
-  let opened: T | undefined;
-  return withLock(lock, async () => (opened = await open()), env, timeoutMs).catch((error: unknown) => {
-    const failed = (): Promise<T> => Promise.reject(error);
-    return opened instanceof MeshSession ? orStop(opened, failed) : failed();
-  });
-}
+/** Stops what was opened under a lock that cannot be let go of (never ended): nobody gets it. */
+const unopen = async (opened: unknown): Promise<void> => (opened instanceof MeshSession ? opened.stop() : undefined);
 
 /** How many items wait unread in a spool on this device, the client's own notices left out; undefined when that cannot be told now. */
 function waitingHere(spool: Spool): Promise<number | undefined> {
