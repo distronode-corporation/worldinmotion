@@ -61,6 +61,37 @@ describe("canonical", () => {
 });
 
 describe("enable, disable, readCapability", () => {
+  it("leaves the grant as a client from before check-ins reads it, and ties the check-ins to that grant", async () => {
+    const dir = watchDir(scratch(), "oncall");
+    const allowed = { policy: "p", perHour: 2, perDay: 3 };
+    const cap = await enable(dir, "oncall", 1, undefined, allowed);
+    expect(cap.checkin).toEqual(allowed);
+    const grant = join(dir, "capability.json");
+    const more = join(dir, "checkin-grant.json");
+    // The keys of the released strict schema: one more, and that client refuses the grant, alerts and all.
+    const { checkin: _c, ...base } = cap;
+    expect(JSON.parse(readFileSync(grant, "utf8"))).toEqual(base);
+    expect(Object.keys(base).sort()).toEqual(["created", "key", "perDay", "perHour", "session", "v"]);
+    expect(await readCapability(dir)).toEqual(cap);
+    // Limits changed by hand are not what the person allowed, and a damaged file allows nothing; alerts go on.
+    const text = readFileSync(more, "utf8");
+    for (const bad of [text.replace('"perHour":2', '"perHour":9'), "{", "{}"]) {
+      writeFileSync(more, bad);
+      expect(await readCapability(dir)).toEqual(base);
+    }
+    // An older client renews the grant, and knows nothing of the other file.
+    writeFileSync(more, text);
+    const renewed = { ...base, key: KEY_BYTES(32).toString("base64") };
+    writeFileSync(grant, JSON.stringify(renewed));
+    expect(await readCapability(dir)).toEqual(renewed);
+    await enable(dir, "oncall", 2, undefined, allowed);
+    await enable(dir, "oncall", 3);
+    expect(readdirSync(dir).sort()).toEqual(["capability.json", "in"]);
+    await enable(dir, "oncall", 4, undefined, allowed);
+    await disable(dir);
+    expect(readdirSync(dir)).toEqual(["in"]);
+  });
+
   it("writes a private grant with a fresh key, and withdraws it", async () => {
     const dir = watchDir(scratch(), "oncall");
     expect(await readCapability(dir)).toBeUndefined();
@@ -84,6 +115,20 @@ describe("enable, disable, readCapability", () => {
 });
 
 describe("deliverDrop", () => {
+  it.each([["back", -3_600_000], ["forward", 3_600_000]])("waits for a receipt as long as it says when the wall clock is set %s", async (_way, by) => {
+    const dir = scratch();
+    await enable(dir, "oncall", 0);
+    const clock = new Clock();
+    clock.onSleep = (c) => {
+      if (c.sleeps === 1) c.t += by;
+      // A wait that does not end would hang the test.
+      if (c.sleeps > 10) throw new Error("still waiting");
+    };
+    expect(await deliverDrop(dir, draft(), 3000, clock)).toBe("none");
+    expect(clock.sleeps).toBe(3);
+    expect(readdirSync(join(dir, "in"))).toEqual([]);
+  });
+
   it("drops nothing without a grant", async () => {
     const dir = scratch();
     const clock = new Clock();
@@ -130,7 +175,7 @@ describe("deliverDrop", () => {
     await enable(dir, "oncall", 0);
     const clock = new Clock();
     const stop = new Error("interrupted");
-    await expect(deliverDrop(dir, draft(), 3000, { now: clock.now, sleep: () => Promise.reject(stop), random: (n) => Buffer.alloc(n, 1) })).rejects.toBe(stop);
+    await expect(deliverDrop(dir, draft(), 3000, { now: clock.now, steady: clock.steady, sleep: () => Promise.reject(stop), random: (n) => Buffer.alloc(n, 1) })).rejects.toBe(stop);
     expect(readdirSync(join(dir, "in"))).toEqual([]);
   });
 
@@ -141,6 +186,7 @@ describe("deliverDrop", () => {
     let got: { taken: Taken[]; logs: string[] } | undefined;
     const delivering = deliverDrop(dir, draft(), 60_000, {
       now: clock.now,
+      steady: clock.steady,
       sleep: async (ms) => {
         got ??= await take(dir, "oncall", clock.t);
         return clock.sleep(ms);

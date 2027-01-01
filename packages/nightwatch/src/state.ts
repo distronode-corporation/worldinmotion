@@ -190,29 +190,39 @@ const StateFile = z.strictObject({
   heartbeat: z.number(),
   lastPing: z.number().optional(),
   ignored: z.number(),
-  /** The check-ins' record (checkin.ts). */
-checkin: CheckinRecord.extend({ pending: z.strictObject({ id: z.string(), turn: CheckinRecord, quiet: CheckinRecord }).optional() }).optional(),
   /** The last page: when, how it ended. */
   lastPage: z.strictObject({ at: z.number(), outcome: z.string() }).optional(),
 });
-export type State = z.infer<typeof StateFile>;
+/** The check-ins' record (checkin.ts), in a file of its own: a watcher from before it refuses a state with one key more, and starts from an empty one. */
+const CheckinFile = CheckinRecord.extend({ pending: z.strictObject({ id: z.string(), turn: CheckinRecord, quiet: CheckinRecord }).optional() });
+export type State = z.infer<typeof StateFile> & { checkin?: z.infer<typeof CheckinFile> };
 
 export const emptyState = (): State => ({ v: 1, incidents: {}, sources: {}, morning: [], schedules: {}, heartbeat: 0, ignored: 0 });
 
 export const statePath = (dir: string): string => join(dir, "state.json");
 
-/** The state, or an empty one when there is none. A state that does not parse is reported in `problem` and replaced. */
-export async function readState(dir: string): Promise<{ state: State; problem?: string }> {
-  const text = await readIfThere(statePath(dir));
-  if (text === undefined) return { state: emptyState() };
+const checkinPath = (dir: string): string => join(dir, "checkin-state.json");
+
+/** What `path` holds: undefined when it is not there, false when it does not parse. */
+async function readAs<T>(path: string, schema: z.ZodType<T>): Promise<T | undefined | false> {
+  const text = await readIfThere(path);
+  if (text === undefined) return undefined;
   const json = parseJson(text);
-  const parsed = json.ok ? StateFile.safeParse(json.value) : undefined;
-  if (parsed?.success === true) return { state: parsed.data };
-  return { state: emptyState(), problem: `${statePath(dir)} does not parse; starting from an empty state` };
+  const parsed = json.ok ? schema.safeParse(json.value) : undefined;
+  return parsed?.success === true ? parsed.data : false;
+}
+
+/** The state, or an empty one when there is none. A file that does not parse is reported in `problem` and replaced. */
+export async function readState(dir: string): Promise<{ state: State; problem?: string }> {
+  const [main, checkin] = [await readAs(statePath(dir), StateFile), await readAs(checkinPath(dir), CheckinFile)];
+  const problems = [...(main === false ? [`${statePath(dir)} does not parse; starting from an empty state`] : []), ...(checkin === false ? [`${checkinPath(dir)} does not parse; the check-ins start anew`] : [])];
+  return { state: { ...(main || emptyState()), ...(checkin ? { checkin } : {}) }, ...(problems.length === 0 ? {} : { problem: problems.join("; ") }) };
 }
 
 export async function writeState(dir: string, state: State): Promise<void> {
-  await writeAtomic(statePath(dir), `${JSON.stringify(state)}\n`);
+  const { checkin, ...rest } = state;
+  await writeAtomic(statePath(dir), `${JSON.stringify(rest)}\n`);
+  if (checkin !== undefined) await writeAtomic(checkinPath(dir), `${JSON.stringify(checkin)}\n`);
 }
 
 /** Expands a leading `~` to the home directory. */

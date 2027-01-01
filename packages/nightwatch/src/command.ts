@@ -19,7 +19,7 @@ import { CALL_BOUNDS, compileRules, E164, parseConfig, secretSources, type Confi
 import { cannotSnooze, endOf, nextWallTime, parseDuration, pausedUntil, readControls, removePause, SNOOZES_MAX, writePause, writeSnoozes, type Controls } from "./controls.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, SMS_MAX, type PhoneProvider } from "./escalate.ts";
 import { checkinGrant, checkinPolicy, checkinText, intervalAt, nextMark, type Arrivals } from "./checkin.ts";
-import { deliverDrop, disable, enable, readCapability, settleCheckin, type Receipt, type WatchDraft } from "./local.ts";
+import { checkinOutcome, deliverDrop, disable, enable, readCapability, settleCheckin, type Receipt, type WatchDraft } from "./local.ts";
 import { classify } from "./matchers.ts";
 import { Redactor } from "./redact.ts";
 import { fingerprint, resolveSecret, type RunProgram, type SecretMissing } from "./secrets.ts";
@@ -88,6 +88,8 @@ export type NightWatchDeps = {
   err: (line: string) => void;
   fetch: typeof fetch;
   now: () => number;
+  /** Milliseconds on a clock that never goes back, for how long something took. */
+  steady: () => number;
   sleep: (ms: number) => Promise<void>;
   run: RunProgram;
   /** The operating system, for the keychain source (macOS only); this process's when left out. */
@@ -451,7 +453,7 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
             log(`dry run: no ${draft.event} drop written to session ${address} (${draft.entries.length + draft.more} alert(s)); taken as if it started a turn`);
             return Promise.resolve("turn");
           }
-        : (draft, id) => deliverDrop(dir, draft, receiptMs, { now: deps.now, sleep: deps.sleep }, id);
+        : (draft, id) => deliverDrop(dir, draft, receiptMs, { now: deps.now, steady: deps.steady, sleep: deps.sleep }, id);
       log(`session ${address}: alerts to confirm and scheduled prompts go there (receipt within ${config.session.receiptSeconds}s, else a call)`);
       const { checkin, quietHours } = config;
       if (checkin !== undefined && quietHours !== undefined) {
@@ -463,7 +465,8 @@ async function runWatch(config: Config, configPath: string, flags: NightWatchFla
             if (cap.checkin?.policy !== checkinPolicy(checkin, quietHours)) return `the grant for ${address} was not made for these check-ins (run wim night-watch enable again)`;
             return (await waiting?.()) ?? `no session runs as ${address}`;
           },
-          settle: (id) => settleCheckin(dir, id, deps.pid, deps.alive),
+          // Settling takes back a drop that still waits: a dry run only looks.
+          settle: (id) => (flags.dryRun ? checkinOutcome(dir, id) : settleCheckin(dir, id, deps.pid, deps.alive)),
         };
       }
     }

@@ -2269,6 +2269,8 @@ the phone ring, so:
   from the place `wim alerts` writes it. That is at most one in 10 minutes. The grant holds the whole
   schedule the person allowed, with turns of its own for it, apart from the 6 an hour and 30 a day: after any
   change of the schedule, or under a grant without one, none goes out, and the session's client takes none.
+  The schedule is in a file beside the grant, checked with the grant's key, so a client from before check-ins
+  keeps taking alerts, and a schedule never goes with a later grant.
   Only `enable` typed at a terminal, which prints the schedule, can allow it; the VS Code view, whose
   question does not show it, cannot. A check-in names the session it was counted in, and no other takes it.
   The client writes down what became of it before it spools it, so a lost receipt starts no second turn; a

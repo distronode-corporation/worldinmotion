@@ -43,6 +43,7 @@ function setup(o: { config?: Record<string, unknown>; scenarios?: Step[][]; env?
     err: (l) => err.push(l),
     fetch: o.fetch ?? fetchFn,
     now: clock.now,
+    steady: clock.steady,
     sleep: clock.sleep,
     run: NO_GCLOUD,
     readFile: (p) => readFile(join(dir, p), "utf8"),
@@ -521,10 +522,36 @@ describe("check-ins", () => {
     const pending = async () => (await readState(s.stateDir)).state.checkin?.pending;
     const first = (await pending())!.id;
     expect(readdirSync(join(s.sessionDir, "in"))).toEqual([]);
+    // A watcher from before check-ins reads the state: it knows none of them, and refuses a key more.
+    expect(Object.keys(JSON.parse(readFileSync(join(s.stateDir, "state.json"), "utf8")) as object)).not.toContain("checkin");
     writeFileSync(join(s.sessionDir, "checkin.json"), JSON.stringify({ id: first, outcome: "turn" }));
     expect(await run()).toBe(0);
     expect(await pending()).toBeUndefined();
     expect(s.said()).toContain("check-in: 1 new item(s) (receipt turn)");
+  });
+
+  it("are left as they are by a dry run: one that still waits can be taken afterwards", async () => {
+    const local: NightWatchDeps["local"] = () => Promise.resolve({ dir: s.sessionDir, name: "oncall", arrivals: () => Promise.resolve({ session: "s1", items: [{ id: "a", group: "ci" as const }], held: 0, ids: ["a"], whole: true }) });
+    const s = setup({ config, local });
+    expect(await nightWatch(["enable", "nw.json"], F, s.deps)).toBe(0);
+    const run = (dryRun: boolean) => nightWatch(["run", "nw.json"], { ...F, once: true, dryRun }, s.deps);
+    expect(await run(false)).toBe(0);
+    s.clock.t += 900_000;
+    expect(await run(false)).toBe(0);
+    const first = (await readState(s.stateDir)).state.checkin!.pending!.id;
+    // As after a watcher that was killed while it waited for the receipt.
+    writeFileSync(join(s.sessionDir, "in", `${first}.json`), "waits");
+    const disk = () => Object.fromEntries((readdirSync(s.dir, { recursive: true }) as string[]).sort().map((n) => [n, statSync(join(s.dir, n)).isFile() ? readFileSync(join(s.dir, n), "utf8") : "dir"]));
+    const before = disk();
+    expect(await run(true)).toBe(0);
+    expect(disk()).toEqual(before);
+    expect(s.said().at(-2)).toBe("check-in: 1 new item(s) (receipt turn)");
+    // Taken meanwhile: it says what the session wrote down.
+    writeFileSync(join(s.sessionDir, "checkin.json"), JSON.stringify({ id: first, outcome: "quiet" }));
+    const taken = disk();
+    expect(await run(true)).toBe(0);
+    expect(disk()).toEqual(taken);
+    expect(s.said().at(-2)).toMatch(/^check-in: .*\(receipt quiet\)$/);
   });
 
   it("wait when this wim cannot read the session", async () => {

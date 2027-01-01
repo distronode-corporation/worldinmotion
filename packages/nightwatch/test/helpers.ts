@@ -22,9 +22,13 @@ export class Clock {
   sleeps = 0;
   onSleep?: (c: Clock) => void;
   readonly now = (): number => this.t;
+  /** What was slept so far, whatever is done to `t`. */
+  private slept = 0;
+  readonly steady = (): number => this.slept;
   readonly sleep = (ms: number): Promise<void> => {
     this.sleeps++;
     this.t += ms;
+    this.slept += ms;
     try {
       this.onSleep?.(this);
     } catch (error) {

@@ -103548,23 +103548,30 @@ var StateFile = external_exports.strictObject({
   heartbeat: external_exports.number(),
   lastPing: external_exports.number().optional(),
   ignored: external_exports.number(),
-  /** The check-ins' record (checkin.ts). */
-  checkin: CheckinRecord.extend({ pending: external_exports.strictObject({ id: external_exports.string(), turn: CheckinRecord, quiet: CheckinRecord }).optional() }).optional(),
   /** The last page: when, how it ended. */
   lastPage: external_exports.strictObject({ at: external_exports.number(), outcome: external_exports.string() }).optional()
 });
+var CheckinFile = CheckinRecord.extend({ pending: external_exports.strictObject({ id: external_exports.string(), turn: CheckinRecord, quiet: CheckinRecord }).optional() });
 var emptyState = () => ({ v: 1, incidents: {}, sources: {}, morning: [], schedules: {}, heartbeat: 0, ignored: 0 });
 var statePath = (dir) => join2(dir, "state.json");
-async function readState(dir) {
-  const text2 = await readIfThere(statePath(dir));
-  if (text2 === void 0) return { state: emptyState() };
+var checkinPath = (dir) => join2(dir, "checkin-state.json");
+async function readAs(path2, schema) {
+  const text2 = await readIfThere(path2);
+  if (text2 === void 0) return void 0;
   const json4 = parseJson(text2);
-  const parsed2 = json4.ok ? StateFile.safeParse(json4.value) : void 0;
-  if (parsed2?.success === true) return { state: parsed2.data };
-  return { state: emptyState(), problem: `${statePath(dir)} does not parse; starting from an empty state` };
+  const parsed2 = json4.ok ? schema.safeParse(json4.value) : void 0;
+  return parsed2?.success === true ? parsed2.data : false;
+}
+async function readState(dir) {
+  const [main2, checkin] = [await readAs(statePath(dir), StateFile), await readAs(checkinPath(dir), CheckinFile)];
+  const problems = [...main2 === false ? [`${statePath(dir)} does not parse; starting from an empty state`] : [], ...checkin === false ? [`${checkinPath(dir)} does not parse; the check-ins start anew`] : []];
+  return { state: { ...main2 || emptyState(), ...checkin ? { checkin } : {} }, ...problems.length === 0 ? {} : { problem: problems.join("; ") } };
 }
 async function writeState(dir, state2) {
-  await writeAtomic(statePath(dir), `${JSON.stringify(state2)}
+  const { checkin, ...rest } = state2;
+  await writeAtomic(statePath(dir), `${JSON.stringify(rest)}
+`);
+  if (checkin !== void 0) await writeAtomic(checkinPath(dir), `${JSON.stringify(checkin)}
 `);
 }
 function expandHome(path2, home2) {
@@ -103701,16 +103708,16 @@ var Body = external_exports.strictObject({
   config: external_exports.string().max(4096).regex(/^[^\p{Cc}\p{Zl}\p{Zp}]*$/u)
 });
 var Drop = Body.extend({ mac: external_exports.string().regex(/^[0-9a-f]{64}$/) });
-var Capability = external_exports.strictObject({
+var Grant = external_exports.strictObject({
   v: external_exports.literal(1),
   session: external_exports.string(),
   key: external_exports.string().regex(/^[A-Za-z0-9+/]{43}=$/),
   created: external_exports.number(),
   perHour: external_exports.number().int().min(0).max(60),
-  perDay: external_exports.number().int().min(0).max(500),
-  /** The check-ins the person allowed with the grant: their schedule (checkin.ts, checkinPolicy), and turns of their own. */
-  checkin: external_exports.strictObject({ policy: external_exports.string().max(1e3), perHour: external_exports.number().int().min(1).max(60), perDay: external_exports.number().int().min(1).max(500) }).optional()
+  perDay: external_exports.number().int().min(0).max(500)
 });
+var AllowedCheckins = external_exports.strictObject({ policy: external_exports.string().max(1e3), perHour: external_exports.number().int().min(1).max(60), perDay: external_exports.number().int().min(1).max(500) });
+var CheckinGrant = external_exports.strictObject({ v: external_exports.literal(1), checkin: AllowedCheckins, mac: external_exports.string() });
 function watchDir(meshDir, name) {
   return join3(meshDir, "night-watch", name);
 }
@@ -103725,24 +103732,33 @@ function canonical(value3) {
 function macOf(key3, body2) {
   return createHmac3("sha256", Buffer.from(key3, "base64")).update(canonical(body2)).digest("hex");
 }
+var GRANT_FILE = "capability.json";
+var CHECKIN_GRANT_FILE = "checkin-grant.json";
 async function enable(dir, name, now, random = randomBytes7, checkin) {
-  const cap = { v: 1, session: name, key: random(32).toString("base64"), created: now, perHour: TURNS_PER_HOUR, perDay: TURNS_PER_DAY, ...checkin === void 0 ? {} : { checkin } };
+  const cap = { v: 1, session: name, key: random(32).toString("base64"), created: now, perHour: TURNS_PER_HOUR, perDay: TURNS_PER_DAY };
   await privateDir(join3(dir, "in"));
-  await writeAtomic(join3(dir, "capability.json"), `${JSON.stringify(cap)}
+  if (checkin === void 0) await remove(join3(dir, CHECKIN_GRANT_FILE));
+  else await writeAtomic(join3(dir, CHECKIN_GRANT_FILE), `${JSON.stringify({ v: 1, checkin, mac: macOf(cap.key, { v: 1, checkin }) })}
 `);
-  return cap;
+  await writeAtomic(join3(dir, GRANT_FILE), `${JSON.stringify(cap)}
+`);
+  return { ...cap, ...checkin === void 0 ? {} : { checkin } };
 }
 async function disable(dir) {
-  const had = await readRegular(join3(dir, "capability.json"), SMALL_FILE_BYTES) !== void 0;
-  await remove(join3(dir, "capability.json"));
+  const had = await readRegular(join3(dir, GRANT_FILE), SMALL_FILE_BYTES) !== void 0;
+  await remove(join3(dir, GRANT_FILE));
+  await remove(join3(dir, CHECKIN_GRANT_FILE));
   return had;
 }
+async function readSmall(path2, schema) {
+  const json4 = parseJson(await readRegular(path2, SMALL_FILE_BYTES) || "");
+  return json4.ok ? schema.safeParse(json4.value).data : void 0;
+}
 async function readCapability(dir) {
-  const text2 = await readRegular(join3(dir, "capability.json"), SMALL_FILE_BYTES);
-  if (text2 === void 0 || text2 === false) return void 0;
-  const json4 = parseJson(text2);
-  const cap = json4.ok ? Capability.safeParse(json4.value) : void 0;
-  return cap?.success === true ? cap.data : void 0;
+  const cap = await readSmall(join3(dir, GRANT_FILE), Grant);
+  if (cap === void 0) return void 0;
+  const more = await readSmall(join3(dir, CHECKIN_GRANT_FILE), CheckinGrant);
+  return more !== void 0 && more.mac === macOf(cap.key, { v: 1, checkin: more.checkin }) ? { ...cap, checkin: more.checkin } : cap;
 }
 var dropId = (random = randomBytes7) => random(8).toString("hex");
 async function deliverDrop(dir, draft, receiptMs, deps, id3 = dropId(deps.random)) {
@@ -103753,7 +103769,7 @@ async function deliverDrop(dir, draft, receiptMs, deps, id3 = dropId(deps.random
   await writeAtomic(join3(dir, "in", `${body2.id}.json`), `${JSON.stringify(drop)}
 `);
   const taken = join3(dir, "in", `${body2.id}.taken`);
-  const until = deps.now() + receiptMs;
+  const until = deps.steady() + receiptMs;
   try {
     for (; ; ) {
       const text2 = await readRegular(taken, SMALL_FILE_BYTES);
@@ -103762,7 +103778,7 @@ async function deliverDrop(dir, draft, receiptMs, deps, id3 = dropId(deps.random
         await remove(taken);
         return said4.split(" ")[0] === "turn" ? "turn" : "quiet";
       }
-      if (deps.now() >= until) {
+      if (deps.steady() >= until) {
         await remove(join3(dir, "in", `${body2.id}.json`));
         return "none";
       }
@@ -103775,14 +103791,16 @@ async function deliverDrop(dir, draft, receiptMs, deps, id3 = dropId(deps.random
 }
 var CHECKIN_FILE = "checkin.json";
 var Taking = external_exports.strictObject({ id: DropId, outcome: external_exports.enum(["turn", "quiet"]) });
+async function checkinOutcome(dir, id3) {
+  const taken = await readSmall(join3(dir, CHECKIN_FILE), Taking);
+  return taken?.id === id3 ? taken.outcome : void 0;
+}
 async function settleCheckin(dir, id3, pid = process.pid, alive = pidAlive) {
   if (await takeLock(dir, pid, alive) !== void 0) return "busy";
   try {
-    const json4 = parseJson(await readRegular(join3(dir, CHECKIN_FILE), SMALL_FILE_BYTES) || "null");
-    const taken = json4.ok ? Taking.safeParse(json4.value) : void 0;
-    if (taken?.success === true && taken.data.id === id3) return taken.data.outcome;
-    await remove(join3(dir, "in", `${id3}.json`));
-    return void 0;
+    const outcome = await checkinOutcome(dir, id3);
+    if (outcome === void 0) await remove(join3(dir, "in", `${id3}.json`));
+    return outcome;
   } finally {
     await releaseLock(dir);
   }
@@ -105607,7 +105625,7 @@ async function runWatch(config2, configPath2, flags, deps, log3) {
       deliver = flags.dryRun ? (draft) => {
         log3(`dry run: no ${draft.event} drop written to session ${address} (${draft.entries.length + draft.more} alert(s)); taken as if it started a turn`);
         return Promise.resolve("turn");
-      } : (draft, id3) => deliverDrop(dir, draft, receiptMs, { now: deps.now, sleep: deps.sleep }, id3);
+      } : (draft, id3) => deliverDrop(dir, draft, receiptMs, { now: deps.now, steady: deps.steady, sleep: deps.sleep }, id3);
       log3(`session ${address}: alerts to confirm and scheduled prompts go there (receipt within ${config2.session.receiptSeconds}s, else a call)`);
       const { checkin, quietHours } = config2;
       if (checkin !== void 0 && quietHours !== void 0) {
@@ -105619,7 +105637,8 @@ async function runWatch(config2, configPath2, flags, deps, log3) {
             if (cap.checkin?.policy !== checkinPolicy(checkin, quietHours)) return `the grant for ${address} was not made for these check-ins (run wim night-watch enable again)`;
             return await waiting3?.() ?? `no session runs as ${address}`;
           },
-          settle: (id3) => settleCheckin(dir, id3, deps.pid, deps.alive)
+          // Settling takes back a drop that still waits: a dry run only looks.
+          settle: (id3) => flags.dryRun ? checkinOutcome(dir, id3) : settleCheckin(dir, id3, deps.pid, deps.alive)
         };
       }
     }
@@ -110884,6 +110903,8 @@ var MeshSession = class _MeshSession extends EventEmitter {
   retryDelay = RETRY_FIRST_MS;
   /** How many reads in a row found the spool's list cut short by a busy file (deliverNow); 0 once it is whole again. */
   cutShort = 0;
+  /** The check-in in the spool whose push has yet to go out (takeWatchDrops): housekeeping sees to it (pushKept). */
+  unpushed;
   /** Peer cards, opened one at a time in the order they came. */
   cardsOpened = Promise.resolve();
   /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
@@ -112491,33 +112512,40 @@ var MeshSession = class _MeshSession extends EventEmitter {
       }
       for (const earlier of unread) {
         if (earlier.cursor >= written2.cursor) break;
-        if (mayStartTurn(earlier)) await this.push(earlier);
+        if (mayStartTurn(earlier)) await this.pushItem(this.push, earlier);
       }
-      await this.push(written2);
+      await this.pushItem(this.push, written2);
       if (whole) await this.take(written2.cursor);
     }
     return written2;
+  }
+  /** Pushed once is enough: what fails after that, marking it read for one, starts no second turn for a check-in. */
+  async pushItem(push, item) {
+    await push(item);
+    if (this.unpushed === item.id) this.unpushed = void 0;
   }
   /** Whether a list of unread items goes as far as the item `cursor`, or that one was taken meanwhile. */
   async reaches(unread, cursor2) {
     return unread.some((i6) => i6.cursor >= cursor2) || await this.spool.cursor() >= cursor2;
   }
   /**
-   * Pushes what a busy spool file kept back (deliverNow), once it can be read: no other message has to
+   * Pushes what a busy spool file kept back (deliverNow), once it can be read, and a check-in whose
+   * delivery failed after it was saved, in each pass until it is pushed: no other message has to
    * come. In line with the deliveries, but it waits for the file before it joins them.
    */
   async pushKept() {
     const push = this.push;
-    if (push === void 0 || this.cutShort === 0 || !await this.reaches(await this.spool.unread(), this.spool.highest)) return;
+    if (push === void 0 || this.cutShort === 0 && this.unpushed === void 0 || !await this.reaches(await this.spool.unread(), this.spool.highest)) return;
     const run2 = this.delivering.then(async () => {
       const unread = await this.spool.unread();
       if (!await this.reaches(unread, this.spool.highest)) return;
       this.cutShort = 0;
       for (const item of unread) {
         if (!mayStartTurn(item)) continue;
-        await push(item);
+        await this.pushItem(push, item);
         await this.take(item.cursor);
       }
+      this.unpushed = void 0;
     });
     this.delivering = run2.catch(ignore);
     await run2;
@@ -112820,7 +112848,11 @@ var MeshSession = class _MeshSession extends EventEmitter {
     const spool = async (t2) => {
       let written2 = false;
       const item = { kind: "watch", from: "night-watch", device: "", id: ulid3(this.now()), at: this.now(), rendered: t2.rendered, informs: true, ...t2.quiet ? { quiet: true } : {} };
-      await this.deliver(item, void 0, async () => void (written2 = true)).catch((error64) => {
+      const inSpool = async () => {
+        written2 = true;
+        if (t2.checkin === true && !t2.quiet && this.push !== void 0) this.unpushed = item.id;
+      };
+      await this.deliver(item, void 0, inSpool).catch((error64) => {
         if (!written2 || t2.checkin !== true) throw error64;
         this.log(`wim: night watch: a check-in is in the inbox, but what follows failed: ${error64.message}`);
       });
@@ -168759,6 +168791,7 @@ async function nightWatchCommand(ctx) {
       err: (line2) => ctx.io.err(sanitizeForDisplay(line2)),
       fetch: ctx.io.fetch,
       now: ctx.io.now,
+      steady: () => performance.now(),
       sleep: abortableSleep(ctx.io.signal),
       run: ctx.io.programs?.run ?? NO_PROGRAMS,
       readFile: (path2) => fs33.readFile(pathResolve(ctx.io.cwd, path2), "utf8"),

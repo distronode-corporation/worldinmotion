@@ -53,6 +53,8 @@ body line with a bracket.
 
 ### Fixed
 
+- **A night watch alert that no session takes is phoned on time when the computer's clock is set back.** The
+  wait for the session went by that clock, so setting it back by an hour could delay the call by as much.
 - **The first `wim peers` in a large mesh shows every session's folder and branch.** The relay sends them in
   parts when there are many, and a listing now waits for the last one, for a few seconds at most. A
   session that runs for weeks also no longer keeps what it knew of sessions that ended.

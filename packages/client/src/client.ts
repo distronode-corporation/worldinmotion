@@ -696,6 +696,8 @@ export class MeshSession extends EventEmitter {
   private retryDelay = RETRY_FIRST_MS;
   /** How many reads in a row found the spool's list cut short by a busy file (deliverNow); 0 once it is whole again. */
   private cutShort = 0;
+  /** The check-in in the spool whose push has yet to go out (takeWatchDrops): housekeeping sees to it (pushKept). */
+  private unpushed: string | undefined;
   /** Peer cards, opened one at a time in the order they came. */
   private cardsOpened: Promise<void> = Promise.resolve();
   /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
@@ -2567,12 +2569,18 @@ export class MeshSession extends EventEmitter {
       }
       for (const earlier of unread) {
         if (earlier.cursor >= written.cursor) break;
-        if (mayStartTurn(earlier)) await this.push(earlier);
+        if (mayStartTurn(earlier)) await this.pushItem(this.push, earlier);
       }
-      await this.push(written);
+      await this.pushItem(this.push, written);
       if (whole) await this.take(written.cursor);
     }
     return written;
+  }
+
+  /** Pushed once is enough: what fails after that, marking it read for one, starts no second turn for a check-in. */
+  private async pushItem(push: (item: SpoolItem) => Promise<void>, item: SpoolItem): Promise<void> {
+    await push(item);
+    if (this.unpushed === item.id) this.unpushed = undefined;
   }
 
   /** Whether a list of unread items goes as far as the item `cursor`, or that one was taken meanwhile. */
@@ -2581,22 +2589,25 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
-   * Pushes what a busy spool file kept back (deliverNow), once it can be read: no other message has to
+   * Pushes what a busy spool file kept back (deliverNow), once it can be read, and a check-in whose
+   * delivery failed after it was saved, in each pass until it is pushed: no other message has to
    * come. In line with the deliveries, but it waits for the file before it joins them.
    */
   private async pushKept(): Promise<void> {
     const push = this.push;
-    if (push === undefined || this.cutShort === 0 || !(await this.reaches(await this.spool.unread(), this.spool.highest))) return;
+    if (push === undefined || (this.cutShort === 0 && this.unpushed === undefined) || !(await this.reaches(await this.spool.unread(), this.spool.highest))) return;
     const run = this.delivering.then(async () => {
       const unread = await this.spool.unread();
       if (!(await this.reaches(unread, this.spool.highest))) return;
-      // One whose push fails is left to the next message, as any other.
+      // One whose push fails is left to the next message, as any other, but for a check-in that was never pushed.
       this.cutShort = 0;
       for (const item of unread) {
         if (!mayStartTurn(item)) continue;
-        await push(item);
+        await this.pushItem(push, item);
         await this.take(item.cursor);
       }
+      // The agent may have read it meanwhile.
+      this.unpushed = undefined;
     });
     this.delivering = run.catch(ignore);
     await run;
@@ -2960,7 +2971,12 @@ export class MeshSession extends EventEmitter {
       // A watch item is no work assignment (SPEC section 6a), so reading it starts the derived window.
       let written = false;
       const item = { kind: "watch" as const, from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true as const, ...(t.quiet ? { quiet: true as const } : {}) };
-      await this.deliver(item, undefined, async () => void (written = true)).catch((error: unknown) => {
+      const inSpool = async (): Promise<void> => {
+        written = true;
+        // Its turn is counted and its receipt says so, so its push must go out.
+        if (t.checkin === true && !t.quiet && this.push !== undefined) this.unpushed = item.id;
+      };
+      await this.deliver(item, undefined, inSpool).catch((error: unknown) => {
         // A check-in in the spool is delivered: sent again, it could start a second turn. An alert is
         // not, until its turn was asked for: night watch then phones the person.
         if (!written || t.checkin !== true) throw error;

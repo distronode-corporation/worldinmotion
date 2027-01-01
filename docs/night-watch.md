@@ -426,6 +426,8 @@ and says what waits:
   it again: until then no check-in goes out, and the log says so. **Enable Agent Turns** in VS Code
   cannot allow check-ins, because its question does not show the schedule. `disable` stops them, and `pause`
   holds them too.
+- **With an older wim.** A session whose wim is older than check-ins keeps getting alerts and scheduled
+  prompts; it takes no check-in, and the watcher's log says that the session did not take it.
 - **Turns.** Check-ins have turns of their own, beside the 6 an hour and 30 a day for alerts and prompts.
 - `wim night-watch status <config>` shows the interval now, the next check-in and the last one.
 

@@ -65,6 +65,7 @@ describe("a session takes night watch drops", () => {
     let ran = false;
     return await deliverDrop(dir, draft, 5000, {
       now: () => t,
+      steady: () => t,
       sleep: async (ms) => {
         t += ms;
         if (ran) return;
@@ -113,6 +114,7 @@ describe("a session takes night watch drops", () => {
     let ran = false;
     const receipt = await deliverDrop(dir, DRAFT, 5000, {
       now: () => t,
+      steady: () => t,
       sleep: async (ms) => {
         t += ms;
         if (ran) return;
@@ -165,8 +167,11 @@ describe("a session takes night watch drops", () => {
     const counts = { policy, sid: s.files.sid, ci: 1, failed: 0, alerts: 0, other: 0, held: 0 };
     expect(await dropAndPass(s, dir, undefined, { event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: counts })).toBe("turn");
     expect(pushed).toEqual(["watch"]);
-    failSave(s);
+    // Taken while nothing takes pushes yet.
+    const push = s.push;
+    s.push = undefined;
     expect(await dropAndPass(s, dir, undefined, { event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: counts })).toBe("turn");
+    s.push = push;
     expect(pushed).toEqual(["watch"]);
     await peer.send("oncall@one", "first");
     await until(() => pushed.length > 1);
@@ -197,13 +202,13 @@ describe("a session takes night watch drops", () => {
     const dir = watchDir(devices[0]!.home.meshDir(mesh), "oncall");
     await enable(dir, "oncall", Date.now(), undefined, { policy, perHour: 5, perDay: 5 });
     const pushed: string[] = [];
+    expect(await dropAndPass(s, dir, undefined, { event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: { policy, sid: s.files.sid, ci: 1, failed: 0, alerts: 0, other: 0, held: 0 } })).toBe("turn");
+    // Nothing took pushes when it came.
     s.push = async (item) => {
       if (await s.pushedBefore(item.id)) return;
       pushed.push(item.kind === "msg" ? /hello no\. \d/.exec(item.rendered)![0] : item.kind);
       await s.markPushed(item.id);
     };
-    failSave(s);
-    expect(await dropAndPass(s, dir, undefined, { event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: { policy, sid: s.files.sid, ci: 1, failed: 0, alerts: 0, other: 0, held: 0 } })).toBe("turn");
     expect((await s.spool.unread()).map((i) => i.cursor)).toEqual([41]);
     const file = join(s.spool.dir, itemName(41));
     const real = fsOps.readFile;
@@ -326,6 +331,63 @@ describe("a session takes night watch drops", () => {
     expect(outcome(dir)).toBe("turn");
     expect(await s.spool.unread()).toHaveLength(1);
     expect(logs).toContain("wim: night watch: a check-in is in the inbox, but what follows failed: disk full");
+  });
+
+  it.each([
+    ["saving the session's state failed", false],
+    ["it was pushed, and marking it read failed", true],
+  ])("wakes the session once for a check-in in the spool when %s", async (_what, atTake) => {
+    const policy = "[every 15]";
+    const { s, dir } = await setup();
+    const pushed: string[] = [];
+    s.push = async (item) => void pushed.push(item.kind);
+    await enable(dir, "oncall", Date.now(), undefined, { policy, perHour: 5, perDay: 5 });
+    if (atTake) vi.spyOn(s as unknown as { take: (c: number) => Promise<void> }, "take").mockRejectedValueOnce(new Error("disk full"));
+    else failSave(s);
+    const draft: WatchDraft = { event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: { policy, sid: s.files.sid, ci: 1, failed: 0, alerts: 0, other: 0, held: 0 } };
+    expect(await dropAndPass(s, dir, undefined, draft)).toBe("turn");
+    // No other message comes.
+    await pass(s);
+    await pass(s);
+    expect(pushed).toEqual(["watch"]);
+    expect(await s.spool.unread()).toHaveLength(atTake ? 1 : 0);
+  });
+
+  it("tries again in each pass while the push of a check-in fails as well, until it is pushed or the agent read it", async () => {
+    const policy = "[every 15]";
+    const { s, dir } = await setup();
+    const pushed: string[] = [];
+    let full = true;
+    let tries = 0;
+    // As `wim mcp`, which writes a file before it pushes.
+    s.push = async (item) => {
+      tries++;
+      if (full) throw new Error("disk full");
+      pushed.push(item.kind);
+    };
+    await enable(dir, "oncall", Date.now(), undefined, { policy, perHour: 5, perDay: 5 });
+    const draft: WatchDraft = { event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: { policy, sid: s.files.sid, ci: 1, failed: 0, alerts: 0, other: 0, held: 0 } };
+    failSave(s);
+    expect(await dropAndPass(s, dir, undefined, draft)).toBe("turn");
+    await pass(s);
+    expect(tries).toBe(2);
+    full = false;
+    await pass(s);
+    await pass(s);
+    expect([tries, pushed]).toEqual([3, ["watch"]]);
+    expect(await s.spool.unread()).toEqual([]);
+    full = true;
+    expect(await dropAndPass(s, dir, undefined, draft)).toBe("turn");
+    const [item] = await s.spool.unread();
+    await s.take(item!.cursor);
+    full = false;
+    const look = vi.spyOn(s.spool, "unread");
+    await pass(s);
+    expect(look).toHaveBeenCalled();
+    look.mockClear();
+    await pass(s);
+    expect(look).not.toHaveBeenCalled();
+    expect(pushed).toEqual(["watch"]);
   });
 
   it("never shows a drop whose grant was withdrawn: it is removed, and no receipt leaves it to the call", async () => {

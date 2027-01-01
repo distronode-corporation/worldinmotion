@@ -3096,6 +3096,7 @@ async function nightWatchCommand(ctx: Ctx): Promise<number> {
       err: (line) => ctx.io.err(sanitizeForDisplay(line)),
       fetch: ctx.io.fetch,
       now: ctx.io.now,
+      steady: () => performance.now(),
       sleep: abortableSleep(ctx.io.signal),
       run: ctx.io.programs?.run ?? NO_PROGRAMS,
       readFile: (path) => fs.readFile(pathResolve(ctx.io.cwd, path), "utf8"),
