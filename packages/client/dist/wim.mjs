@@ -152601,8 +152601,9 @@ function alertLevel(text2) {
   return SEVERITIES[Math.max(-1, ...words2.map((w) => SEVERITIES.indexOf(severityOf(w))))];
 }
 var CI_OUTCOME = /^(\S+): (?:.* run [\d?]+(?: \(attempt \d+\))? on .+ finished(?:: ([\w-]+))?\. https?:\/\/\S+\/\1\/actions\/runs\/\d*|pipeline \d+ on .+ (passed|failed)\. https?:\/\/\S+\/\1\/(?:-\/)?pipelines\/\d+)\s*$/;
+var CI_TEXT_MAX = 2048;
 function ciFailed(text2) {
-  const own2 = CI_OUTCOME.exec(text2);
+  const own2 = text2.length > CI_TEXT_MAX ? null : CI_OUTCOME.exec(text2);
   return /\bfail(ed|ure)\b/i.test(own2 === null ? text2 : own2[2] ?? own2[3] ?? "");
 }
 function arrivalOf(i6) {

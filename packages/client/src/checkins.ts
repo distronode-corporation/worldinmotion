@@ -45,9 +45,12 @@ function alertLevel(text: string): Severity | undefined {
  */
 const CI_OUTCOME = /^(\S+): (?:.* run [\d?]+(?: \(attempt \d+\))? on .+ finished(?:: ([\w-]+))?\. https?:\/\/\S+\/\1\/actions\/runs\/\d*|pipeline \d+ on .+ (passed|failed)\. https?:\/\/\S+\/\1\/(?:-\/)?pipelines\/\d+)\s*$/;
 
-/** Whether a CI notice says that the run failed; a text of another form is searched for the word. */
+/** The longest text, in characters, that CI_OUTCOME is used on: a crafted one takes it time that grows with the cube of the length. */
+export const CI_TEXT_MAX = 2048;
+
+/** Whether a CI notice says that the run failed; a text of another form, or a longer one, is searched for the word. */
 function ciFailed(text: string): boolean {
-  const own = CI_OUTCOME.exec(text);
+  const own = text.length > CI_TEXT_MAX ? null : CI_OUTCOME.exec(text);
   return /\bfail(ed|ure)\b/i.test(own === null ? text : (own[2] ?? own[3] ?? ""));
 }
 

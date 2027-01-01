@@ -10,7 +10,7 @@ import { frameCiForAgent, frameForAgent, ulid } from "@worldinmotion/protocol";
 import { promises as fs, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { arrivalOf, arrivalsFor } from "../src/checkins.ts";
+import { arrivalOf, arrivalsFor, CI_TEXT_MAX } from "../src/checkins.ts";
 import type { MeshSession } from "../src/client.ts";
 import { setDevicePolicy } from "../src/mesh.ts";
 import { itemName, Spool, type SpoolItem } from "../src/spool.ts";
@@ -114,6 +114,32 @@ describe("how a CI run went, by the texts the GitHub action and the GitLab compo
       expect(ci(`${own} https://ci.example/7`), own).toBe("critical");
     }
     expect([ci("the deploy failed"), ci("passed. Then the deploy failed"), ci("the deploy passed")]).toEqual(["critical", "critical", undefined]);
+  });
+});
+
+describe("a long text from a session named ci", () => {
+  const level = (text: string) => arrivalOf(from("ci", text)).level;
+
+  it("is read by its form up to the limit, and only searched for the word above it", () => {
+    // A run that passed, of a workflow whose long name has the word in it.
+    const passed = (length: number, status = "success"): string => {
+      const text = (workflow: string) => defaultText({ GITHUB_REPOSITORY: "acme/app", GITHUB_WORKFLOW: workflow, GITHUB_RUN_NUMBER: "3", GITHUB_REF_NAME: "main", GITHUB_RUN_ID: "99" }, status);
+      return text(`failed ${"x".repeat(length - text("failed ").length)}`);
+    };
+    expect(passed(CI_TEXT_MAX)).toHaveLength(CI_TEXT_MAX);
+    expect([level(passed(CI_TEXT_MAX)), level(passed(CI_TEXT_MAX + 1))]).toEqual([undefined, "critical"]);
+    // A run that failed is never missed: its own word is found by the search too.
+    expect(level(passed(CI_TEXT_MAX + 1, "failure").replace("failed ", "nightly "))).toBe("critical");
+  });
+
+  it.each([16, 256])("takes no time worth a word, though it is %i KiB and almost has that form", (kib) => {
+    const length = kib * 1024 - 100;
+    const [project, url] = ["/".repeat(length * 0.15), "/".repeat(length * 0.5)];
+    const text = `${project}: ${" run 1 on".repeat((length * 0.35) / 9)} finished. https://${url}!`;
+    const start = performance.now();
+    expect(level(text)).toBeUndefined();
+    // Without the limit 16 KiB take seconds, and 256 KiB hours.
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
 
