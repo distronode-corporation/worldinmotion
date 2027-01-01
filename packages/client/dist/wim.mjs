@@ -44969,7 +44969,7 @@ var require_gaxios = __commonJS({
     var retry_js_1 = require_retry3();
     var stream_1 = __require("stream");
     var interceptor_js_1 = require_interceptor();
-    var randomUUID5 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
+    var randomUUID6 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
     var HTTP_STATUS_NO_CONTENT = 204;
     var Gaxios = class {
       agentCache = /* @__PURE__ */ new Map();
@@ -45242,7 +45242,7 @@ var require_gaxios = __commonJS({
          */
         ["Blob", "File", "FormData"].includes(opts.data?.constructor?.name || "");
         if (opts.multipart?.length) {
-          const boundary2 = await randomUUID5();
+          const boundary2 = await randomUUID6();
           preparedHeaders.set("content-type", `multipart/related; boundary=${boundary2}`);
           opts.body = stream_1.Readable.from(this.getMultipartRequest(opts.multipart, boundary2));
         } else if (shouldDirectlyPassData) {
@@ -113224,7 +113224,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
     if (!result.ok && result.reason === "gap" && this.link !== void 0) await this.walk(this.link, chain2.at(-1).seq);
     else await this.rosterRefused(result, this.link);
     if (this.roster.revoked.includes(this.device.id)) this.emit("fatal", "this device was revoked from the mesh");
-    await this.retryParked();
+    if (this.parkedSeen !== this.roster.seq) await this.retryParked();
   }
   // ---- receiving ----
   receiver(msg) {
@@ -167444,6 +167444,7 @@ var SqlStore = class {
 };
 
 // ../relay-node/src/server.ts
+import { randomUUID as randomUUID5 } from "node:crypto";
 import { createServer as createHttpServer2 } from "node:http";
 import { createServer as createHttpsServer2 } from "node:https";
 import { networkInterfaces } from "node:os";
@@ -167773,7 +167774,6 @@ async function start2(config2) {
   };
   const preAuthBytes = (config2.limits?.preAuthFrameBytes ?? LIMITS.preAuthFrameBytes) + SOCKET_READ_BYTES;
   const wss = new import_websocket_server3.default({ noServer: true, maxPayload: LIMITS.frameBytes, clientTracking: false });
-  let next = 0;
   let after = [];
   let undo = [];
   const event = (id3, mesh, run2) => {
@@ -167857,7 +167857,7 @@ async function start2(config2) {
     });
     wss.handleUpgrade(req, socket, head, (ws) => {
       const mesh = meshFor(meshId);
-      const id3 = `${++next}`;
+      const id3 = randomUUID5();
       let held2 = [];
       let heldBytes = 0;
       let ended3 = false;
@@ -169034,7 +169034,7 @@ var Ctx = class {
       await this.connect(s3, heard, opts.connectMs);
       if (opts.keyed !== false) await checkName(s3, kept !== void 0, base2.mesh, name, opts.own === true, keys, this.fsEnv);
       return this.saysFatal(s3);
-    });
+    }, opts.keyed === false);
   }
   /** Says a refusal for good later, while a long command runs. */
   saysFatal(s3) {
@@ -169241,11 +169241,12 @@ async function putAside(keys, name, s3) {
   await keys.remember(asideKey(name), s3.sid, s3.resume);
   await keys.forget(`cli:${name}`, s3.sid);
 }
-async function orStop(s3, use) {
+async function orStop(s3, use, its = false) {
   try {
     return await use();
   } catch (error64) {
-    await s3.stop().catch(() => void 0);
+    await s3.stop({ ended: its }).catch(() => void 0);
+    if (its && s3.state.address === void 0) await fs33.rm(s3.files.dir, { recursive: true, force: true }).catch(() => void 0);
     throw error64;
   }
 }
@@ -169405,7 +169406,7 @@ ${(command5 === void 0 ? void 0 : commandUsage(command5)) ?? SHORT_USAGE}`);
           },
           devices: async (files) => (await RosterBook.open(files)).current.devices.filter((x2) => !isRecoveryName(x2.name)),
           others: async () => {
-            const s3 = await ctx.session(nameFor(ctx, "cli"), { keyed: false, connectMs: Math.min(io.connectMs ?? BOARD_CONNECT_MS, BOARD_CONNECT_MS) });
+            const s3 = await ctx.session("board", { keyed: false, connectMs: Math.min(io.connectMs ?? BOARD_CONNECT_MS, BOARD_CONNECT_MS) });
             const forPane = agentEnv(env4) === void 0;
             const stop = () => s3.stop({ ended: true });
             await s3.listPeers().catch(async (error64) => {
