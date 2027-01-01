@@ -31,7 +31,8 @@ can read messages.
 - `src/memory-store.ts`: `MemoryStore`, an in-memory `MeshStore`, used in tests
   and for meshes that do not exist yet.
 - `src/sql-store.ts`: `SqlStore`, the SQLite-backed `MeshStore`, with `migrate`
-  and `SCHEMA_VERSION` for its schema, plus `meshCount` and `dropMesh`. `SqlDb`
+  and `SCHEMA_VERSION` for its schema, plus `meshCount` and `dropMesh`, and
+  `repair` for a database an older relay-node stopped in the middle of an event on. `SqlDb`
   is the minimal database interface the store needs (`exec`, `transaction`, `all`,
   `one`).
 - `src/host.ts`: the transport-independent HTTP helpers both hosts share:

@@ -11,89 +11,23 @@ import {
   createGenesisRoster,
   createInvite,
   createJoin,
-  deviceIdFromSignPub,
   generateDeviceKeys,
-  makeDeviceRecord,
   newShortKey,
   nextRoster,
   openRdv,
   sealRdv,
   randomBytes,
   rosterRef,
-  sealMessage,
   signAuth,
   ulid,
-  type DeviceKeys,
-  type Roster,
 } from "@worldinmotion/protocol";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { hash, LIMITS } from "@worldinmotion/protocol";
 import { migrate, RELAY_VERSION, sourceKey, SqlStore } from "@worldinmotion/relay-core";
-import { runUntilSignal, sqlDb, start, type RunningRelay } from "../src/index.ts";
+import { runUntilSignal, sqlDb, start } from "../src/index.ts";
 import { pathOf, STORED_SWEEP_MESHES } from "../src/server.ts";
-import { Dial, scratchDir } from "./helpers.ts";
+import { device, Dial, mesh, relay, running, scratchDir, seal, session } from "./helpers.ts";
 
-const running: RunningRelay[] = [];
-afterEach(async () => {
-  for (const r of running.splice(0)) await r.close();
-});
-
-async function relay(config: Partial<Parameters<typeof start>[0]> = {}): Promise<RunningRelay & { lines: string[] }> {
-  const lines: string[] = [];
-  const r = await start({ db: join(await scratchDir(), "relay.db"), port: 0, log: (l) => void lines.push(l), ...config });
-  running.push(r);
-  return Object.assign(r, { lines });
-}
-
-type Device = { name: string; keys: DeviceKeys; id: string };
-const device = (name: string): Device => {
-  const keys = generateDeviceKeys();
-  return { name, keys, id: deviceIdFromSignPub(keys.signPub) };
-};
-
-/** Opens a session over a real socket: hello, auth, ready. */
-async function session(url: string, d: Device, r: Roster, name: string, opts: { sid?: string; resume?: string; cursor?: number } = {}) {
-  const c = new Dial(`${url}/v1/${r.mesh}`);
-  const hello = await c.next();
-  const sid = opts.sid ?? ulid();
-  const resume = opts.resume ?? b64u.encode(randomBytes(32));
-  c.send(
-    signAuth(
-      {
-        relay: url,
-        mesh: r.mesh,
-        nonce: hello["nonce"],
-        at: Date.now(),
-        session: { name, kind: "cli", sid, resume },
-        resume: opts.cursor === undefined ? undefined : { cursor: opts.cursor },
-        pin: rosterRef(r),
-      },
-      d.keys,
-    ),
-  );
-  const ready = await c.nextOf("ready");
-  return { c, sid, resume, ready, name };
-}
-
-/** A mesh of an admin device and one member, created and published over the wire. */
-async function mesh(url: string) {
-  const admin = device("admin");
-  const member = device("laptop");
-  const genesis = createGenesisRoster({ name: "admin", keys: admin.keys, now: Date.now() });
-  const creator = new Dial(`${url}/v1/${genesis.mesh}`);
-  await creator.next();
-  creator.send({ t: "create", roster: genesis });
-  expect((await creator.next())["t"]).toBe("roster");
-  creator.ws.close();
-  const r2 = nextRoster(genesis, { add: [makeDeviceRecord("laptop", member.keys, "member", Date.now())] }, admin, Date.now());
-  const root = await session(url, admin, genesis, "root");
-  root.c.send({ t: "roster.publish", roster: r2 });
-  expect((await root.c.nextOf("roster"))["chain"][0]).toEqual(r2);
-  return { admin, member, roster: r2, root };
-}
-
-const seal = (r: Roster, d: Device, s: { sid: string; name: string }, to: string[], seq: number, recipient: string) =>
-  sealMessage({ roster: r, sender: { deviceId: d.id, keys: d.keys }, session: s.name, sid: s.sid, to, seq, at: Date.now(), text: "hi", recipients: [recipient] });
 
 describe("relay-node", () => {
   it("creates a mesh and lets two devices exchange messages", async () => {

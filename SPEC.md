@@ -2031,6 +2031,7 @@ KiB and `content-type: application/json`. The relay answers each with JSON.
 | 404 | `not_found` | the relay takes no CI senders (an older relay answers 404 too) |
 | 413 | `too_large` | the body is over 32 KiB |
 | 429 | `limited` | the source address is over the relay's limit for it, or over its CI budget in the mesh, or the mesh holds as many live `jti`s as it may (below); with `Retry-After` in seconds |
+| 503 | `unavailable` | the relay could not store the notice; it kept nothing of it |
 
 Every refusal in the 403 row gets the same answer, so a caller learns nothing about which check
 failed.

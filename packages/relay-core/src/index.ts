@@ -30,7 +30,7 @@ export {
 } from "./host.ts";
 export { MemoryStore } from "./memory-store.ts";
 export { Rendezvous, type RdvGetAnswer, type RdvOutcome, type RdvPut } from "./rdv.ts";
-export { dropMesh, meshCount, migrate, SCHEMA_VERSION, SqlStore, type SqlDb, type SqlValue } from "./sql-store.ts";
+export { dropMesh, meshCount, migrate, repair, SCHEMA_VERSION, SqlStore, type SqlDb, type SqlValue } from "./sql-store.ts";
 export type {
   BucketRow,
   ExpiryRow,

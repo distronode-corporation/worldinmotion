@@ -99,6 +99,12 @@ body line with a bracket.
   more than that are left, a new fork is not stored. It is then only logged, up to the limit for a
   device's reports; past that limit it is neither. Clients need no change (SPEC section 4, SECURITY-MODEL
   section 6.4).
+- **A relay you host that stops in the middle of its work loses no message and blocks no room.** After a
+  crash or a power cut at the wrong moment, a later message to a session could vanish though the sender saw
+  `queued`, a room could take nothing more, and a mesh that had just revoked a device could refuse every
+  sign-in. What one request changes is now stored as a whole, and answers go out after that. The relay repairs
+  such a database when it starts and logs `repaired`. If it cannot store something, it closes that connection
+  and the client tries again. The hosted relay did not have this fault.
 
 ### Security
 

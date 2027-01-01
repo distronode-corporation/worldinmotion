@@ -222,15 +222,68 @@ export function meshCount(db: SqlDb): number {
   return Number(db.one("SELECT COUNT(*) AS n FROM rosters WHERE seq = 1")!["n"]);
 }
 
-/**
- * Deletes every row of one mesh, from every table that has a `mesh` column (relay-core's, and a
- * host's own tables keyed the same way). The schema stays.
- */
+/** Every table that has a `mesh` column: relay-core's, and a host's own tables keyed the same way. */
+function meshTables(db: SqlDb): string[] {
+  return db
+    .all("SELECT m.name AS name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'mesh')")
+    .map((t) => `"${String(t["name"])}"`);
+}
+
+/** Deletes every row of one mesh, from every table that has a `mesh` column. The schema stays. */
 export function dropMesh(db: SqlDb, mesh: string): void {
-  const tables = db.all(
-    "SELECT m.name AS name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'mesh')",
-  );
-  for (const t of tables) db.exec(`DELETE FROM "${String(t["name"])}" WHERE mesh = ?`, mesh);
+  for (const t of meshTables(db)) db.exec(`DELETE FROM ${t} WHERE mesh = ?`, mesh);
+}
+
+/** The devices each mesh's newest roster revokes, for a statement that reads `gone (mesh, device)`. */
+const GONE = `WITH head AS (SELECT mesh, json, MAX(seq) FROM rosters GROUP BY mesh),
+  gone AS (SELECT head.mesh AS mesh, r.value AS device FROM head, json_each(head.json, '$.revoked') r)`;
+/** The columns that name a session, by table. */
+const SID_COLUMNS = [["queue", "sid"], ["idle", "sub"], ["idle", "target"], ["room_members", "sid"], ["leases", "holder"], ["lease_waiters", "sid"], ["lease_watches", "sid"], ["cards", "sid"]] as const;
+
+/**
+ * Puts right what a relay up to 2.3 left in its database when it stopped in the middle of an event:
+ * it committed each statement on its own. A host that commits each event as a whole needs this once
+ * per start, for such a database; it changes nothing in one that is whole. Returns how many rows it
+ * changed. In order:
+ *
+ * - a mesh being deleted: what is left of it goes;
+ * - a device being revoked: its sessions, and what it stored, go;
+ * - a session being forgotten, or moved to another sid: rows that name a session that is not there
+ *   go (queued mail among them: whose it was is not recorded);
+ * - a CI notice queued without its message row: it gets one, as the sweep expects;
+ * - a cursor given out but not counted: a session's or room's next one is past every one in use, and
+ *   mail queued at a cursor its session had acknowledged before gets a new one, so it is delivered.
+ */
+export function repair(db: SqlDb, now: number): number {
+  let changed = 0;
+  const run = (sql: string, ...params: SqlValue[]): void => {
+    db.exec(sql, ...params);
+    changed += num(db.one("SELECT changes() AS n")!["n"]);
+  };
+  db.transaction(() => {
+    for (const t of meshTables(db)) run(`DELETE FROM ${t} WHERE mesh NOT IN (SELECT mesh FROM rosters WHERE seq = 1)`);
+
+    run(`${GONE} INSERT OR IGNORE INTO retired_sids (mesh, sid, device, at) SELECT mesh, sid, device, ? FROM sessions WHERE (mesh, device) IN gone`, now);
+    run(`${GONE} DELETE FROM joins WHERE (mesh, invite) IN (SELECT mesh, id FROM invites WHERE (mesh, device) IN gone)`);
+    for (const t of ["sessions", "expiry_notices", "chunks", "ci_rules", "invites"]) run(`${GONE} DELETE FROM ${t} WHERE (mesh, device) IN gone`);
+    run(`${GONE} DELETE FROM queue WHERE (mesh, fromDevice) IN gone`);
+
+    for (const [t, sid] of SID_COLUMNS) run(`DELETE FROM ${t} WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.mesh = ${t}.mesh AND s.sid = ${t}.${sid})`);
+
+    run("INSERT OR IGNORE INTO messages (mesh, id, sender, at) SELECT mesh, id, '', queuedAt FROM queue WHERE kind = 'ci'");
+
+    run(`UPDATE sessions SET nextCursor = 1 + MAX(acked, delivered, (SELECT COALESCE(MAX(cur), 0) FROM queue q WHERE q.mesh = sessions.mesh AND q.sid = sessions.sid))
+      WHERE nextCursor <= MAX(acked, delivered, (SELECT COALESCE(MAX(cur), 0) FROM queue q WHERE q.mesh = sessions.mesh AND q.sid = sessions.sid))`);
+    const missed = db.all("SELECT q.mesh AS mesh, q.sid AS sid, q.cur AS cur FROM queue q JOIN sessions s ON s.mesh = q.mesh AND s.sid = q.sid WHERE q.cur <= s.acked ORDER BY q.mesh, q.sid, q.cur");
+    for (const m of missed) {
+      const at = [m["mesh"]!, m["sid"]!] as const;
+      run("UPDATE queue SET cur = (SELECT nextCursor FROM sessions WHERE mesh = ? AND sid = ?) WHERE mesh = ? AND sid = ? AND cur = ?", ...at, ...at, m["cur"]!);
+      run("UPDATE sessions SET nextCursor = nextCursor + 1 WHERE mesh = ? AND sid = ?", ...at);
+    }
+    run(`UPDATE rooms SET nextCursor = (SELECT MAX(cur) + 1 FROM room_history h WHERE h.mesh = rooms.mesh AND h.room = rooms.room)
+      WHERE EXISTS (SELECT 1 FROM room_history h WHERE h.mesh = rooms.mesh AND h.room = rooms.room AND h.cur >= rooms.nextCursor)`);
+  });
+  return changed;
 }
 
 const str = (v: SqlValue | undefined): string => v as string;

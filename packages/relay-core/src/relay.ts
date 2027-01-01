@@ -106,6 +106,11 @@ export type RelayConfig = {
   ci?: boolean;
 };
 
+/**
+ * A host commits what one call of the relay (`onOpen`, `onMessage`, `onClose`, `tick`, `ci`) changes
+ * in the store as a whole or not at all, and lets what it sends out only after that commit:
+ * one event writes more than once (a message and its cursor, a roster and the sessions it revokes).
+ */
 export type RelayHost = {
   store: MeshStore;
   now(): number;
@@ -184,9 +189,9 @@ type Target = { to: string; session: SessionRow };
 
 /**
  * A relay's answer to a CI sender's HTTP request (SPEC section 18): the status, the JSON body,
- * and for 429 the seconds to wait.
+ * and for 429 the seconds to wait. 503 is the host's, when the event could not be committed.
  */
-export type CiAnswer = { status: 200 | 400 | 403 | 404 | 413 | 429; body: Record<string, unknown>; retryAfter?: number };
+export type CiAnswer = { status: 200 | 400 | 403 | 404 | 413 | 429 | 503; body: Record<string, unknown>; retryAfter?: number };
 
 /** What a relay that takes no CI senders answers (an older relay answers 404 too). */
 export const CI_NOT_FOUND: CiAnswer = { status: 404, body: { t: "error", code: "not_found", message: "this relay takes no CI senders" } };
