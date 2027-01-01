@@ -154,7 +154,7 @@ describe("a session whose key is known", () => {
     expect(await named(w)).toBe(w.old.sid);
     const [line, ...more] = await notices(s);
     expect([line, more]).toEqual([expect.stringContaining(`goes on as one-key@one from a second copy of its state: ${w.old.files.statePath} was ${why}`), []]);
-    expect(line).toContain(why === "gone" ? "was gone. " : `is kept as ${w.old.files.statePath}.damaged`);
+    expect(line).toContain(why === "gone" ? `${w.old.files.statePath} was gone.` : `is kept as ${w.old.files.statePath}.damaged`);
     expect(await fs.readFile(`${w.old.files.statePath}.damaged`, "utf8").catch(() => "none")).toBe(why === "gone" ? "none" : '{"v":1,');
     // Said once.
     await s.stop();
@@ -371,12 +371,13 @@ describe("a session whose key is known", () => {
   }, 30_000);
 
   it.each([
-    ["session.json is from a newer version", '{"v":2}', undefined],
-    ["its copy is", undefined, '{"v":2}'],
-    ["session.json is lost and its copy is", "{", '{"v":2}'],
-    ["session.json cannot be read", "EIO", undefined],
-    ["session.json is lost and its copy cannot be read", "{", "EIO"],
-  ] as const)("opens nothing, and touches nothing, when %s", async (_what, state, copy) => {
+    ["session.json is from a newer version", '{"v":2}', undefined, "session.json was written by a newer version of wim"],
+    ["its copy is", undefined, '{"v":2}', "session.copy.json was written by a newer version of wim"],
+    ["session.json is damaged and its copy is", "{", '{"v":2}', "session.copy.json was written by a newer version of wim"],
+    ["both are", '{"v":2}', '{"v":2}', "session.json was written by a newer version of wim"],
+    ["session.json cannot be read", "EIO", undefined, "EIO"],
+    ["session.json is damaged and its copy cannot be read", "{", "EIO", "EIO"],
+  ] as const)("opens nothing, touches nothing and names the file when %s", async (_what, state, copy, says) => {
     const w = await world("key");
     const paths = [[w.old.files.statePath, state], [w.old.files.copyPath, copy]] as const;
     for (const [path, text] of paths) if (text !== undefined && text !== "EIO") await fs.writeFile(path, text);
@@ -387,7 +388,7 @@ describe("a session whose key is known", () => {
       if (paths.some(([p, text]) => p === path && text === "EIO")) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
       return read(path);
     });
-    await expect(w.open()).rejects.toThrow(state === "EIO" || copy === "EIO" ? "EIO" : "was written by a newer version of wim");
+    await expect(w.open()).rejects.toThrow(says);
     vi.restoreAllMocks();
     expect(await w.old.files.holds()).toBe(false);
     expect(await named(w)).toBe(w.old.sid);

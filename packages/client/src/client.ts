@@ -456,7 +456,7 @@ export function resumedLine(address: string, from: string, c: TakenCounts): stri
 
 /** What is said once when a session goes on from the copy of its state. `file`: the state file. */
 export function restoredLine(address: string, why: "gone" | "damaged", file: string): string {
-  return `this session goes on as ${address} from a second copy of its state: ${file} was ${why}${why === "gone" ? "" : `, and is kept as ${file}.damaged`}. Nothing that it was sent is lost by that.`;
+  return `this session goes on as ${address} from a second copy of its state: ${file} was ${why}${why === "gone" ? "" : `, and is kept as ${file}.damaged`}.`;
 }
 
 /** What is said once when a new session took the place of one whose state and its copy are both lost, in `dir`. `earlier`: that one's address, when the relay still lists it. */

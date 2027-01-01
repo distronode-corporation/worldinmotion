@@ -322,8 +322,9 @@ export class SessionFiles {
   async toOpen(): Promise<Found | undefined> {
     const s = await this.look();
     // A copy that cannot be read is no reason to refuse a whole session.json: it is written anew.
-    const newer = "state" in s ? (await this.readState(this.copyPath).catch(() => undefined)) === "newer" && this.copyPath : s.none === "newer" && this.statePath;
-    if (newer !== false) throw new SetupError(`${newer} was written by a newer version of wim than this one, which cannot go on with that session: update wim here`);
+    const newer = "state" in s ? await this.readState(this.copyPath).catch(() => undefined) : s.none;
+    // That one is the copy, unless session.json is such a file itself.
+    if (newer === "newer") throw new SetupError(`${"none" in s && (await this.readState(this.statePath)) === "newer" ? this.statePath : this.copyPath} was written by a newer version of wim than this one, which cannot go on with that session: update wim here`);
     return "state" in s ? s : undefined;
   }
 
