@@ -202,15 +202,23 @@ export class Spool {
    * handed out and taken past it: it comes first on a later call.
    */
   async unread(): Promise<SpoolItem[]> {
+    return (await this.unreadNow()).items;
+  }
+
+  /**
+   * `unread`, and whether the list is `whole`: it did not stop before a busy item. That is told by the
+   * files there are, not by `highest`: a number whose write failed has no file, and none comes.
+   */
+  async unreadNow(): Promise<{ items: SpoolItem[]; whole: boolean }> {
     const after = await this.cursor();
-    const out: SpoolItem[] = [];
+    const items: SpoolItem[] = [];
     for (const name of await this.names()) {
       if (Number(NAME.exec(name)![1]) <= after) continue;
       const item = await this.read(join(this.dir, name));
-      if (item === BUSY) break;
-      if (item !== undefined) out.push(item);
+      if (item === BUSY) return { items, whole: false };
+      if (item !== undefined) items.push(item);
     }
-    return out;
+    return { items, whole: true };
   }
 
   /**

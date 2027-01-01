@@ -109190,15 +109190,22 @@ var Spool = class _Spool {
    * handed out and taken past it: it comes first on a later call.
    */
   async unread() {
+    return (await this.unreadNow()).items;
+  }
+  /**
+   * `unread`, and whether the list is `whole`: it did not stop before a busy item. That is told by the
+   * files there are, not by `highest`: a number whose write failed has no file, and none comes.
+   */
+  async unreadNow() {
     const after = await this.cursor();
-    const out = [];
+    const items = [];
     for (const name of await this.names()) {
       if (Number(NAME2.exec(name)[1]) <= after) continue;
       const item = await this.read(join12(this.dir, name));
-      if (item === BUSY) break;
-      if (item !== void 0) out.push(item);
+      if (item === BUSY) return { items, whole: false };
+      if (item !== void 0) items.push(item);
     }
-    return out;
+    return { items, whole: true };
   }
   /**
    * One item file: the item, undefined when it is gone or does not parse as one, or BUSY when
@@ -112725,10 +112732,10 @@ var MeshSession = class _MeshSession extends EventEmitter {
    */
   async pushKept() {
     const push = this.push;
-    if (push === void 0 || this.cutShort === 0 && this.unpushed === void 0 || !await this.reaches(await this.spool.unread(), this.spool.highest)) return;
+    if (push === void 0 || this.cutShort === 0 && this.unpushed === void 0 || !(await this.spool.unreadNow()).whole) return;
     const run2 = this.delivering.then(async () => {
-      const unread = await this.spool.unread();
-      if (!await this.reaches(unread, this.spool.highest)) return;
+      const { items: unread, whole } = await this.spool.unreadNow();
+      if (!whole) return;
       this.cutShort = 0;
       for (const item of unread) {
         if (!mayStartTurn(item)) continue;
@@ -152593,11 +152600,16 @@ function alertLevel(text2) {
   const words2 = metric !== null ? [metric[1]] : head.startsWith("[TRIGGERED] Sentry issue alert, ") ? [/^ {2}level (\S+?)(?:,|$)/.exec(lines[1] ?? "")?.[1]] : lines.filter((l4) => l4.startsWith("- FIRING ")).map((l4) => / \(([^()]+)\)$/.exec(l4.split(LABELS, 1)[0])?.[1]);
   return SEVERITIES[Math.max(-1, ...words2.map((w) => SEVERITIES.indexOf(severityOf(w))))];
 }
+var CI_OUTCOME = / (?:finished(?:: ([\w-]+))?|(passed|failed))\. https?:\/\/\S+\s*$/;
+function ciFailed(text2) {
+  const own2 = CI_OUTCOME.exec(text2);
+  return /\bfail(ed|ure)\b/i.test(own2 === null ? text2 : own2[1] ?? own2[2] ?? "");
+}
 function arrivalOf(i6) {
   const text2 = textOf2(i6.rendered);
   const name = i6.from.split("@")[0];
   const group4 = i6.device === "" || name === "ci" ? "ci" : name === "alerts" ? "alert" : "other";
-  const level = group4 === "alert" ? alertLevel(text2) : group4 === "ci" && /\bfail(ed|ure)\b/i.test(text2) ? "critical" : void 0;
+  const level = group4 === "alert" ? alertLevel(text2) : group4 === "ci" && ciFailed(text2) ? "critical" : void 0;
   return { id: i6.id, group: group4, ...level === void 0 ? {} : { level } };
 }
 async function arrivalsFor(mesh, name, env4, now) {

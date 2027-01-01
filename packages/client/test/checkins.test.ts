@@ -7,7 +7,7 @@
 
 import { parseSentry, RELAYED_LINE, renderSentry, renderWebhook, WebhookSchema } from "@worldinmotion/alerts";
 import { frameCiForAgent, frameForAgent, ulid } from "@worldinmotion/protocol";
-import { promises as fs } from "node:fs";
+import { promises as fs, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { arrivalOf, arrivalsFor } from "../src/checkins.ts";
@@ -15,6 +15,9 @@ import type { MeshSession } from "../src/client.ts";
 import { setDevicePolicy } from "../src/mesh.ts";
 import { itemName, Spool, type SpoolItem } from "../src/spool.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, spooled } from "./helpers.ts";
+
+/** The GitHub action's own text. */
+const { defaultText } = (await import(new URL("../../../packaging/github-action/notify.mjs", import.meta.url).href)) as { defaultText: (env: Record<string, string>, status: string) => string };
 
 const open: MeshSession[] = [];
 afterEach(async () => {
@@ -80,6 +83,33 @@ describe("what a relayed item is", () => {
     expect(arrivalOf(ci("deployed"))).toEqual({ id: base.id, group: "ci" });
     expect(arrivalOf(from("ci", "pipeline 5 failed"))).toMatchObject({ group: "ci", level: "critical" });
     expect(arrivalOf({ ...ci("x"), rendered: "failed" })).toEqual({ id: base.id, group: "ci" });
+  });
+});
+
+describe("how a CI run went, by the texts the GitHub action and the GitLab component send", () => {
+  const ci = (text: string) => arrivalOf({ ...base, from: "ci", device: "", rendered: frameCiForAgent({ id: base.id, at: 1, text, label: { via: "github", repo: "acme/app", ref: "refs/heads/main" } }) }).level;
+  const github = (status: string, ref = "main", workflow = "CI", repo = "acme/app") =>
+    defaultText({ GITHUB_REPOSITORY: repo, GITHUB_WORKFLOW: workflow, GITHUB_RUN_NUMBER: "3", GITHUB_RUN_ATTEMPT: "2", GITHUB_REF_NAME: ref, GITHUB_RUN_ID: "99" }, status);
+  // As packaging/gitlab-component/templates/notify.yml has them, with the variables filled in.
+  const template = readFileSync(new URL("../../../packaging/gitlab-component/templates/notify.yml", import.meta.url), "utf8");
+  const gitlab = (outcome: "success" | "failure", ref = "main", project = "acme/app") => {
+    const text = new RegExp(`${outcome}_text:[^"]*default: "([^"]+)"`).exec(template)![1]!;
+    const vars: Record<string, string> = { CI_PROJECT_PATH: project, CI_PIPELINE_IID: "12", CI_COMMIT_REF_NAME: ref, CI_PIPELINE_URL: `https://gitlab.example/${project}/-/pipelines/7` };
+    return text.replace(/\$(\w+)/g, (_, name: string) => vars[name]!);
+  };
+  const names = ["main", "fix-failed-login", "fix/failure-toast", "x finished: success.", "x finished: failure.", "x passed.", "x failed.", "x failed. https://a.example/1", "x passed. https://a.example/1"];
+
+  it.each(names)("reads it from its own place, with %s as the name of a branch or a workflow", (name) => {
+    expect(github("success", name)).toContain(" finished: success. https://");
+    expect(gitlab("failure", name)).toMatch(/ failed\. https:\S+$/);
+    for (const text of [github("success", name), github("success", "main", name), github("cancelled", name), github("", name), gitlab("success", name)]) expect(ci(text), text).toBeUndefined();
+    for (const text of [github("failure", name), github("failure", "main", name), gitlab("failure", name)]) expect(ci(text), text).toBe("critical");
+  });
+
+  it("reads it past a project's name too, and searches only a text of another form", () => {
+    expect([ci(github("success", "main", "CI", "acme/failed")), ci(gitlab("success", "main", "acme/failed-jobs"))]).toEqual([undefined, undefined]);
+    expect([ci(github("failure", "main", "CI", "acme/passed")), ci(gitlab("failure", "main", "acme/passed"))]).toEqual(["critical", "critical"]);
+    expect([ci("the deploy failed"), ci("passed. Then the deploy failed"), ci("the deploy passed")]).toEqual(["critical", "critical", undefined]);
   });
 });
 

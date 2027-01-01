@@ -37,13 +37,26 @@ function alertLevel(text: string): Severity | undefined {
   return SEVERITIES[Math.max(-1, ...words.map((w) => SEVERITIES.indexOf(severityOf(w)!)))];
 }
 
+/**
+ * Where the texts that the GitHub action and the GitLab component send say how the run went: the last
+ * words before the URL that ends them (packaging/github-action/notify.mjs, packaging/gitlab-component).
+ * The names of a branch, a workflow or a project come before that, whatever they hold.
+ */
+const CI_OUTCOME = / (?:finished(?:: ([\w-]+))?|(passed|failed))\. https?:\/\/\S+\s*$/;
+
+/** Whether a CI notice says that the run failed; a text of another form is searched for the word. */
+function ciFailed(text: string): boolean {
+  const own = CI_OUTCOME.exec(text);
+  return /\bfail(ed|ure)\b/i.test(own === null ? text : (own[1] ?? own[2] ?? ""));
+}
+
 /** What one relayed item is. A CI notice that says it failed counts as critical; only an alert has another severity. */
 export function arrivalOf(i: SpoolItem): Arrival {
   const text = textOf(i.rendered);
   const name = i.from.split("@")[0];
   // A signed CI notice comes from no device; `wim ci` and `wim alerts` run as these names unless told otherwise.
   const group = i.device === "" || name === "ci" ? "ci" : name === "alerts" ? "alert" : "other";
-  const level = group === "alert" ? alertLevel(text) : group === "ci" && /\bfail(ed|ure)\b/i.test(text) ? "critical" : undefined;
+  const level = group === "alert" ? alertLevel(text) : group === "ci" && ciFailed(text) ? "critical" : undefined;
   return { id: i.id, group, ...(level === undefined ? {} : { level }) };
 }
 

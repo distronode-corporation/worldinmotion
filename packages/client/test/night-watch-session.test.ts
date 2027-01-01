@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { deliverDrop, disable, enable, watchDir, type WatchDraft } from "@worldinmotion/nightwatch";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, promises as fs, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { plaintextSchema, ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -267,7 +267,7 @@ describe("a session takes night watch drops", () => {
     expect(t.pushed).toEqual(["hello no. 1", "hello no. 2", "watch"]);
     expect((await t.s.spool.unread()).map((i) => i.rendered)).toEqual(["quiet"]);
     // It is over: the next pass looks no more.
-    const look = vi.spyOn(t.s.spool, "unread");
+    const look = vi.spyOn(t.s.spool, "unreadNow");
     await pass(t.s);
     expect(look).not.toHaveBeenCalled();
   }, 40_000);
@@ -279,9 +279,9 @@ describe("a session takes night watch drops", () => {
     await t.s.settled();
     t.release();
     // Busy again between the look and the turn of the queue.
-    const unread = t.s.spool.unread.bind(t.s.spool);
+    const unread = t.s.spool.unreadNow.bind(t.s.spool);
     let looks = 0;
-    const look = vi.spyOn(t.s.spool, "unread").mockImplementation(async () => (++looks === 2 ? [] : unread()));
+    const look = vi.spyOn(t.s.spool, "unreadNow").mockImplementation(async () => (++looks === 2 ? { items: [], whole: false } : unread()));
     await pass(t.s);
     expect(t.pushed).toEqual(["hello no. 1"]);
     look.mockRestore();
@@ -381,13 +381,45 @@ describe("a session takes night watch drops", () => {
     const [item] = await s.spool.unread();
     await s.take(item!.cursor);
     full = false;
-    const look = vi.spyOn(s.spool, "unread");
+    const look = vi.spyOn(s.spool, "unreadNow");
     await pass(s);
     expect(look).toHaveBeenCalled();
     look.mockClear();
     await pass(s);
     expect(look).not.toHaveBeenCalled();
     expect(pushed).toEqual(["watch"]);
+  });
+
+  it.each(["could not be written", "is damaged"])("pushes a check-in once when the push and the disk work again, though a later item %s and no other comes", async (what) => {
+    const policy = "[every 15]";
+    const { s, dir } = await setup();
+    const pushed: string[] = [];
+    let full = true;
+    s.push = async (item) => {
+      if (full) throw new Error("disk full");
+      pushed.push(item.kind);
+    };
+    await enable(dir, "oncall", Date.now(), undefined, { policy, perHour: 5, perDay: 5 });
+    expect(await dropAndPass(s, dir, undefined, { event: "checkin", entries: [], more: 0, config: "/c/nw.json", checkin: { policy, sid: s.files.sid, ci: 1, failed: 0, alerts: 0, other: 0, held: 0 } })).toBe("turn");
+    const before = s.spool.highest;
+    const deliver = (s as unknown as { deliver: (item: object, entry: undefined) => Promise<unknown> }).deliver.bind(s);
+    const notice = { kind: "notice", from: "peer@two", device: "", id: ulid(), at: 1, rendered: "x", quiet: true };
+    if (what === "is damaged") {
+      await deliver(notice, undefined);
+      writeFileSync(join(s.spool.dir, itemName(before + 1)), "{");
+    } else {
+      const real = fs.writeFile;
+      const write = vi.spyOn(fs, "writeFile").mockImplementation(((path: string, ...rest: [string]) => (String(path).startsWith(join(s.spool.dir, itemName(before + 1))) ? Promise.reject(Object.assign(new Error("no space left"), { code: "ENOSPC" })) : real(path, ...rest))) as typeof fs.writeFile);
+      await expect(deliver(notice, undefined)).rejects.toThrow("no space left");
+      write.mockRestore();
+    }
+    // The number is used up, and no item can be read under it.
+    expect(s.spool.highest).toBe(before + 1);
+    full = false;
+    await pass(s);
+    await pass(s);
+    expect(pushed).toEqual(["watch"]);
+    expect(await s.spool.unread()).toEqual([]);
   });
 
   it("never shows a drop whose grant was withdrawn: it is removed, and no receipt leaves it to the call", async () => {

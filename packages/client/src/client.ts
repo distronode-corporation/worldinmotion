@@ -2693,10 +2693,10 @@ export class MeshSession extends EventEmitter {
    */
   private async pushKept(): Promise<void> {
     const push = this.push;
-    if (push === undefined || (this.cutShort === 0 && this.unpushed === undefined) || !(await this.reaches(await this.spool.unread(), this.spool.highest))) return;
+    if (push === undefined || (this.cutShort === 0 && this.unpushed === undefined) || !(await this.spool.unreadNow()).whole) return;
     const run = this.delivering.then(async () => {
-      const unread = await this.spool.unread();
-      if (!(await this.reaches(unread, this.spool.highest))) return;
+      const { items: unread, whole } = await this.spool.unreadNow();
+      if (!whole) return;
       // One whose push fails is left to the next message, as any other, but for a check-in that was never pushed.
       this.cutShort = 0;
       for (const item of unread) {
