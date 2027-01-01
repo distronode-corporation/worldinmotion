@@ -711,7 +711,7 @@ async function decrypt(ctx: AgentCtx): Promise<number> {
   await sealedFile(ctx);
   const passphrase = await readPassphrase(ctx, PROMPT);
   const drop = async (n: number): Promise<boolean> =>
-    (await ctx.io.prompt(`${unopened(n)} so messages still on their way that were sealed to ${n === 1 ? "it" : "them"} can never be read. Type yes to decrypt without ${n === 1 ? "it" : "them"}: `)).trim() === "yes";
+    (await ctx.io.prompt(`${unopened(n)} so a message still on its way that needs such a secret can never be read. Type yes to decrypt all the same: `)).trim() === "yes";
   await decryptDevice(ctx.home, passphrase, { drop, now: ctx.io.now() });
   ctx.io.out(`Decrypted ${ctx.home.devicePath}: the keys are in the clear again, and sessions read them without a signer.`);
   return 0;
