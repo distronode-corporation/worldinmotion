@@ -764,6 +764,8 @@ describe("receiving edge cases", () => {
     const late = await a.ask(b.address, "question", 0);
     expect(late.pending).toBe(true);
     await until(async () => (await a.spool.unread()).some((i) => i.kind === "result"), 3000, "the late result");
+    // It is in the spool before its history line: that one is still to be written here.
+    await a.settled();
     // A history that cannot be written keeps nobody waiting.
     gate = Promise.reject(new Error("disk full"));
     gate.catch(() => undefined);
