@@ -175,11 +175,8 @@ describe("runJob", () => {
 
   it("times out a child that never got a pid", async () => {
     const child = Object.assign(new EventEmitter(), { pid: undefined, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
-    const spec = await stub("", { timeoutMs: 10 });
-    const p = runJob(spec, req, { spawn: () => child as unknown as ChildProcess, killGroup: () => expect.unreachable() });
-    await new Promise((r) => setTimeout(r, 30));
-    child.emit("close", null, null);
-    expect(await p).toEqual({ kind: "timeout" });
+    const spec = await stub("", { timeoutMs: 10, killGraceMs: 10 });
+    expect(await runJob(spec, req, { spawn: () => child as unknown as ChildProcess, killGroup: () => expect.unreachable() })).toEqual({ kind: "timeout" });
   });
 
   it("refuses a request over 64 KiB before starting anything", async () => {
