@@ -101,6 +101,7 @@ function harness(o: { config?: Record<string, unknown>; scenarios?: Step[][]; re
     stateDir: dir,
     state: o.state ?? emptyState(),
     now: clock.now,
+    steady: clock.steady,
     sleep: clock.sleep,
     log: (l) => lines.push(l),
     fetch: fetchFn,

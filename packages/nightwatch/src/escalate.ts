@@ -73,8 +73,8 @@ export type Outcome = "acknowledged" | "stopped" | "machine" | "no-answer" | "bu
 
 export type EscalateDeps = {
   provider: PhoneProvider;
-  /** Milliseconds, monotonic enough for the schedule. */
-  now: () => number;
+  /** Milliseconds on a clock that never goes back: every wait here is measured with it. */
+  steady: () => number;
   /** Waits `ms`; rejects once `signal` is aborted. */
   sleep: (ms: number) => Promise<void>;
   log: (line: string) => void;
@@ -127,7 +127,7 @@ async function attemptCall(req: EscalateRequest, deps: EscalateDeps, attempt: nu
     amdTimeoutSeconds: req.call.amdTimeoutSeconds,
   });
   log(`attempt ${attempt}/${req.call.attempts}: call ${ref.id} created (${first})`);
-  const t0 = deps.now();
+  const t0 = deps.steady();
   let status = first;
   let answeredAt: number | undefined;
   let last = "";
@@ -153,20 +153,20 @@ async function attemptCall(req: EscalateRequest, deps: EscalateDeps, attempt: nu
       halt(deps);
       if (TERMINAL.has(status)) return status === "completed" ? "hung-up" : (status as Outcome);
       if (status !== "in-progress") {
-        if (deps.now() - t0 > req.call.ringSeconds * 1000 + RING_GRACE_MS) {
+        if (deps.steady() - t0 > req.call.ringSeconds * 1000 + RING_GRACE_MS) {
           log(`attempt ${attempt}: still ${status} after ${req.call.ringSeconds + RING_GRACE_MS / 1000}s; ending it`);
           await provider.endCall(ref, status);
           return "ring-timeout";
         }
         continue;
       }
-      answeredAt ??= deps.now();
+      answeredAt ??= deps.steady();
       if (isMachine(state.answeredBy)) {
         log(`attempt ${attempt}: answered by ${state.answeredBy}, not a person; hanging up`);
         await provider.endCall(ref, status);
         return "machine";
       }
-      if (deps.now() - answeredAt > req.call.pressWindowSeconds * 1000) {
+      if (deps.steady() - answeredAt > req.call.pressWindowSeconds * 1000) {
         log(`attempt ${attempt}: no key press within ${req.call.pressWindowSeconds}s of the answer; hanging up`);
         await provider.endCall(ref, status);
         return "no-press";
@@ -200,7 +200,7 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
     halt(deps);
     deps.onAttempt?.(attempt);
     if (deps.summary !== undefined) req = { ...req, summary: deps.summary() };
-    const begin = deps.now();
+    const begin = deps.steady();
     let outcome: Outcome;
     try {
       outcome = await attemptCall(req, deps, attempt);
@@ -222,7 +222,7 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
     }
     if (outcome === "stopped") return { acknowledged: false, stopped: true, attempts: attempt, outcomes };
     if (attempt === req.call.attempts) break;
-    let wait = Math.max(begin + req.call.intervalSeconds * 1000 - deps.now(), MIN_GAP_MS);
+    let wait = Math.max(begin + req.call.intervalSeconds * 1000 - deps.steady(), MIN_GAP_MS);
     log(`next attempt in ${Math.round(wait / 1000)}s`);
     const step = deps.pollMs ?? POLL_MS;
     while (wait > 0) {

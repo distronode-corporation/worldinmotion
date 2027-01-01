@@ -19,7 +19,7 @@ function harness(scenarios: Step[][], createErrors: Array<Error | undefined> = [
   const clock = new Clock();
   const provider = new FakeProvider(scenarios, createErrors, clock);
   const lines: string[] = [];
-  const deps = { provider, now: clock.now, sleep: clock.sleep, log: (l: string) => lines.push(l) };
+  const deps = { provider, steady: clock.steady, sleep: clock.sleep, log: (l: string) => lines.push(l) };
   return { clock, provider, lines, deps };
 }
 
@@ -204,6 +204,34 @@ describe("one attempt", () => {
     const early = harness([[PRESSED]]);
     await expect(escalate(req(), { ...early.deps, signal: AbortSignal.abort() })).rejects.toBeInstanceOf(Interrupted);
     expect(early.provider.calls).toEqual([]);
+  });
+});
+
+describe("the computer's clock set back or forward during a call", () => {
+  const HOUR = 3_600_000;
+  /** Moves the wall clock by `by` once, at the third sleep: the call rings, or waits for the key, by then. */
+  const jump = (clock: Clock, by: number): void => {
+    clock.onSleep = (c) => {
+      if (c.sleeps === 3) c.t += by;
+    };
+  };
+
+  it.each([-HOUR, HOUR])("leaves the ring time, the press window and the redial gap as they are (%i ms)", async (by) => {
+    const ring = harness([[RINGING]]);
+    jump(ring.clock, by);
+    expect((await escalate(req({ attempts: 1, finalSms: false }), ring.deps)).outcomes).toEqual(["ring-timeout"]);
+    expect(ring.clock.steady()).toBe(45_000 + 30_000 + 1000);
+
+    const press = harness([[HUMAN]]);
+    jump(press.clock, by);
+    expect((await escalate(req({ attempts: 1, finalSms: false }), press.deps)).outcomes).toEqual(["no-press"]);
+    // Answered at the first read; ended on the first read past 120 s after it.
+    expect(press.clock.steady()).toBe(POLL_MS + 120_000 + POLL_MS);
+
+    const redial = harness([[RINGING, RINGING, RINGING, MACHINE], [PRESSED]]);
+    jump(redial.clock, by);
+    expect((await escalate(req(), redial.deps)).outcomes).toEqual(["machine", "acknowledged"]);
+    expect(redial.lines).toContain("next attempt in 112s");
   });
 });
 

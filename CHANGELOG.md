@@ -62,6 +62,8 @@ body line with a bracket.
   forgot that it had pushed the message, and pushed it again once the file was free.
 - **A night watch alert that no session takes is phoned on time when the computer's clock is set back.** The
   wait for the session went by that clock, so setting it back by an hour could delay the call by as much.
+  How long the phone rings, how long the call waits for a key press and the gap before the next call
+  no longer depend on that clock either.
 - **A device that joins again after a refused join gets its answer.** `wim join` with a second invite
   now finishes as soon as an admin admits the device. Before, it could wait until that invite expired
   and then fail, although the device was in the mesh. So could a device that was admitted already and
