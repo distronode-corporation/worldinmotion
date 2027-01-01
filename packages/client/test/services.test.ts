@@ -69,9 +69,9 @@ describe("a service", () => {
     const real = Budget.open.bind(Budget);
     vi.spyOn(Budget, "open").mockImplementation(async (o) => (await sleep(slowly), real(o)));
     const again = start(w.devices[0]!, w.relay, which, config);
-    await until(async () => (await peer.spool.unread()).some((i) => i.kind === "result"), 5000, "an answer");
-    const answer = (await peer.spool.unread()).find((i) => i.kind === "result")!.rendered;
-    if (which === "bot") expect(answer).toContain(MODEL_FAILED);
+    // What a service writes is relayed text, which the peer's device holds for its person.
+    await until(async () => (await peer.held.count()) === 1, 5000, "an answer");
+    expect((await peer.held.list())[0]!.entry).toMatchObject({ kind: "result", reply_to: sent.id, ...(which === "bot" ? { text: MODEL_FAILED } : {}) });
     again.t.stop.abort();
     expect(await again.done).toBe(0);
   }, 20_000);
