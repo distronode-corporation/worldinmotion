@@ -2177,7 +2177,9 @@ export class MeshSession extends EventEmitter {
     if (!result.ok && result.reason === "gap" && this.link !== undefined) await this.walk(this.link, chain.at(-1)!.seq);
     else await this.rosterRefused(result, this.link);
     if (this.roster.revoked.includes(this.device.id)) this.emit("fatal", "this device was revoked from the mesh");
-    await this.retryParked();
+    // Every page comes here too, also one that was asked for. With nothing newer in it all were looked at already,
+    // and looking again would ask for the next page, without end. What waits for more than a roster has its own retries.
+    if (this.parkedSeen !== this.roster.seq) await this.retryParked();
   }
 
   // ---- receiving ----

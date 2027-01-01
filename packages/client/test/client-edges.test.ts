@@ -604,6 +604,27 @@ describe("a file that cannot be read for now", () => {
     expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
   });
 
+  it("parked behind a roster that nobody has, asks the relay once when its answer brings nothing newer, and again when a roster comes", async () => {
+    const { a, b, relay } = await pair(true, { tickMs: 3_600_000 });
+    const chain = rosters(a, 2);
+    const msg = seal(a, b, { roster: chain[1]!, sid: ulid(), seq: 1, id: ulid() });
+    const from = relay.sentByClients.length;
+    const asked = (): number => relay.sentByClients.slice(from).filter((t) => t.startsWith('{"t":"roster.get"')).length;
+    expect(await b.receive(msg)).toBe("behind");
+    await sleep(300);
+    await b.settled();
+    // Once as it came, before it was parked, and once for all parked ones.
+    expect(asked()).toBeLessThanOrEqual(2);
+    const before = asked();
+    await retry(b);
+    await sleep(100);
+    await b.settled();
+    expect(asked()).toBe(before + 1);
+    const inner = b as unknown as { onRosterPush(chain: Roster[]): Promise<void> };
+    await inner.onRosterPush(chain);
+    expect((await unread(b)).map((i) => i.id)).toEqual([msg.id]);
+  });
+
   it("or any other, waits for the next try when the roster changes at every look, and is not let go", async () => {
     const { a, b } = await pair(true, { tickMs: 3_600_000 });
     const chain = rosters(a, 12);
