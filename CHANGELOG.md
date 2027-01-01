@@ -105,6 +105,10 @@ body line with a bracket.
   sign-in. What one request changes is now stored as a whole, and answers go out after that. The relay repairs
   such a database when it starts and logs `repaired`. If it cannot store something, it closes that connection
   and the client tries again. The hosted relay did not have this fault.
+- **Mail sent to `name-2` is not lost when `name` becomes free.** A session that had been given `name-2` and
+  went offline got `name` back when it returned, and then refused the messages that waited for `name-2`. It
+  now keeps `name-2` until it has read them and is `name` again at its next start. The fix is in the relay,
+  so older clients are helped too, and a relay you host needs the update.
 
 ### Security
 

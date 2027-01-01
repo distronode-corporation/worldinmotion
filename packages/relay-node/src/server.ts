@@ -110,8 +110,6 @@ type Mesh = { relay?: MeshRelay | undefined; sockets: Map<string, Socket>; idle?
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
-/** How a socket is closed whose frame could not be handled (RFC 6455: an unexpected condition). */
-const FAILED = 1011;
 
 const STATUS_TEXT = { 400: "Bad Request", 404: "Not Found", 429: "Too Many Requests" } as const;
 
@@ -522,7 +520,7 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
       // again. No later frame of its is taken on this socket, or that one would then be out of order.
       const failed = (): void => {
         ws.removeAllListeners("message");
-        ws.close(FAILED, "relay error");
+        ws.close(CLOSE.failed, "relay error");
       };
       ws.on("message", (data: Buffer, isBinary: boolean) => {
         if (isBinary) ws.close(CLOSE.textOnly, "text frames only");
