@@ -42,7 +42,6 @@ body line with a bracket.
   with senders you would give those files to. `units` prints everything the setup needs. Without `--mode`,
   nothing changes. It was not yet tried with a real Codex
   ([docs/peers.md](docs/peers.md#answering-with-no-panel-open)).
-
 - **`wim night-watch` can wake a session on a schedule when CI notices or alerts wait.** Add `checkin`
   to its config, with one interval for the day and one for your quiet hours. The agent is told how many
   new items wait, and nothing happens when there are none. If you set `immediateAt`, a critical alert or a failed
@@ -62,13 +61,16 @@ body line with a bracket.
 
 ### Fixed
 
-- **`wim bot`, `wim a2a`, `wim ci` and `wim alerts` end with an error once the relay refuses them for good,** for a
-  revoked device for one. Before, they kept running and did nothing.
-- **`wim bot` and `wim a2a` no longer miss what waited for them.** A message that came while they still read their
-  ledger or certificate was never answered.
-- **A rename no longer loses mail that is on its way.** A message or CI notice sent to the old name just before was
-  refused and gone. It now arrives, also after two renames or a restart. What is sent to the name later goes to
-  whoever has it then.
+- **`wim agent serve`, `wim bot`, `wim a2a`, `wim ci` and `wim alerts` end with an error once the relay refuses them
+  for good,** for example when the device was revoked. Before, they kept running and did nothing, so the service
+  that runs them never showed it.
+- **`wim agent serve`, `wim bot` and `wim a2a` no longer miss what waited for them.** A task or message sent while
+  they were offline could arrive before they listened, and was then never run or answered.
+- **A session that gets another name no longer loses the mail sent to the one it had.** A message or CI notice sent
+  just before a rename was refused and gone, and so was what waited for `name-2` when that session came back as
+  `name`. It now arrives, also after two renames or a restart. What is sent to the old name later goes to whoever
+  has it then. An updated relay also keeps `name-2` for a session until it has read what waits there, which helps
+  older clients when they come back, but not when they rename.
 - **VS Code: five repairs.** A second window shows and announces its own messages, not those of the first. A send that
   every recipient refused is a warning, not "sent". A device that replaces a removed one under the same name
   stays listed. The unread count no longer counts messages that are not kept. After a setting that cannot work,
@@ -89,7 +91,7 @@ body line with a bracket.
   finished by running it again, and `decrypt` asks before it gives up a key that does not open.
 - **More files that cannot be read for a moment are no longer taken as empty.** wim could then forget other tasks
   to answer, leases' names, running pauses or how to take a session back, or use up your approval of a held
-  message. `wim signer decrypt` stops instead of losing the keys of messages on their way.
+  message.
 - **A very long branch or folder name with an emoji no longer hides the whole session card** from other devices.
 - **`wim test` passes in a temporary directory with a space in its name.**
 - **Ctrl-C ends `wim run` also when the agent ignores it.** Before, it could wait for ever.
@@ -153,14 +155,6 @@ body line with a bracket.
   and the client tries again. The relay on Cloudflare had the same fault when an error, such as a full
   database, came up halfway through a request, and is changed in the same way. It repairs each mesh once,
   when the mesh is next used.
-- **Mail sent to `name-2` is not lost when `name` becomes free.** A session that had been given `name-2` and
-  went offline got `name` back when it returned, and then refused the messages that waited for `name-2`. It
-  now keeps `name-2` until it has read them and is `name` again at its next start. The fix is in the relay,
-  so older clients are helped too, and a relay you host needs the update.
-- **`wim agent serve` no longer loses a task that waited for it.** A task sent while the worker was offline
-  could arrive before the worker listened, and was then acknowledged and never run.
-- **`wim agent serve` ends with an error once the relay refuses it for good,** for example when its device was
-  revoked. It went on running without a connection, so its service never showed it.
 - **A job past its time limit no longer blocks a worker for good.** A process the job had started and that
   left its group could hold the output open, and the worker then waited for it and ran nothing more.
 - **A worker starts no task after its deadline.** When writing the day's count took long, or the computer
