@@ -1001,11 +1001,21 @@ test('a cursor that cannot be written is written later, with no new mail and not
   await clock.advance(1000)
   await clock.settle()
   expect(w.files.has(`${SPOOL}/cursor`)).toBe(false)
+  // Tried at each poll, and said once.
+  const said = (): number => w.logs.filter(line => line.includes('delivery failed')).length
+  expect(said()).toBe(1)
   isDenied = false
   await clock.advance(250)
   await clock.settle()
   expect(w.files.get(`${SPOOL}/cursor`)).toBe('000000000001.json')
   expect(w.submitted).toHaveLength(1)
+
+  // One that comes after it worked again is said again.
+  isDenied = true
+  w.files.set(...item(2, 'twice'))
+  await clock.advance(1000)
+  await clock.settle()
+  expect(said()).toBe(2)
 })
 
 test('while busy, items are appended, and the cursor moves', async ($, on) => {

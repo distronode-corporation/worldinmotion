@@ -171,6 +171,8 @@ const panel = atom({ plugin: 'worldinmotion', key: 'panel' } as const, EMPTY_PAN
 })
 
 // Guards one delivery pass at a time. A reload drops the timer with it.
+/** The failure tick() logged last, until a pass works again: one that lasts is not logged at every poll. */
+let saidFailure = ''
 let isTicking = false
 // A submit found presence unwritable and kept what it carried: the idle tick
 // retries the hand-over, so delivery does not wait for a turn end that may never
@@ -1019,8 +1021,11 @@ async function tick($: EngineInterface): Promise<void> {
       await handOverKept($)
     }
     await deliverSpool($)
+    saidFailure = ''
   } catch (error) {
-    $.ui.log(`worldinmotion: delivery failed: ${String(error)}`)
+    const failure = String(error)
+    if (failure !== saidFailure) $.ui.log(`worldinmotion: delivery failed: ${failure}`)
+    saidFailure = failure
   } finally {
     isTicking = false
   }
