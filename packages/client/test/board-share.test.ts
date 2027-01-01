@@ -73,6 +73,8 @@ describe("another device's session", () => {
     // A card made after the change, or whose state began after it, is the newer word.
     expect(at({}, { at: NOW - 6 * MIN })).toMatchObject({ state: "unknown" });
     expect(at({}, { since: NOW - 6 * MIN })).toMatchObject({ state: "unknown" });
+    // With no time of the card's own, its state's counts.
+    expect(at({}, { at: undefined })).toMatchObject({ state: "idle" });
     // A card that says something keeps its say.
     expect(at({}, { why: "turn_ended" })).toMatchObject({ state: "unknown", why: "turn_ended" });
     expect(at({}, { state: "dreaming" })).toMatchObject({ state: "unknown" });
