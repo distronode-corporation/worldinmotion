@@ -3207,8 +3207,6 @@ export class MeshSession extends EventEmitter {
       if (this.spool.stuck) await this.spool.unreadNow();
     } catch (error) {
       this.log(`wim: housekeeping: ${(error as Error).message}`);
-      // An item that cannot be read is looked at until it can be, or is given up.
-      if (this.spool.stuck) await this.spool.unreadNow();
     } finally {
       this.ticking = false;
     }
