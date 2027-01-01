@@ -19,10 +19,15 @@ interface Exchange {
   assistant: string;
 }
 
+/** Told apart by the object, since two may have the same text. */
+export interface Note {
+  text: string;
+}
+
 interface Thread {
   exchanges: Exchange[];
   /** Things seen in the thread that need no reply (results), shown with the next message. */
-  notes: string[];
+  notes: Note[];
   lastActive: number;
 }
 
@@ -42,10 +47,17 @@ export class Conversations {
     this.options = options;
   }
 
-  /** The transcript to send: as much recent history as fits, then the new user turn. */
-  context(threadId: string, text: string): { messages: ChatTurn[]; userText: string } {
+  /**
+   * The transcript to send: as much recent history as fits, then the new user turn with the newest
+   * notes that fit before it (`notes`, for `commit`). Undefined when the new text alone does not fit.
+   */
+  context(threadId: string, text: string): { messages: ChatTurn[]; userText: string; notes: readonly Note[] } | undefined {
+    if (text.length > this.options.maxChars) return undefined;
     const thread = this.thread(threadId);
-    const userText = thread.notes.length === 0 ? text : `${thread.notes.join("\n")}\n\n${text}`;
+    const withNotes = (notes: readonly Note[]): string => (notes.length === 0 ? text : `${notes.map((n) => n.text).join("\n")}\n\n${text}`);
+    let notes: readonly Note[] = [...thread.notes];
+    while (withNotes(notes).length > this.options.maxChars) notes = notes.slice(1);
+    const userText = withNotes(notes);
     let turns = 1;
     let chars = userText.length;
     const kept: Exchange[] = [];
@@ -62,13 +74,13 @@ export class Conversations {
       messages.push({ role: "user", text: ex.user }, { role: "assistant", text: ex.assistant });
     }
     messages.push({ role: "user", text: userText });
-    return { messages, userText };
+    return { messages, userText, notes };
   }
 
-  /** Stores a completed exchange; the notes it carried are now part of history. */
-  commit(threadId: string, userText: string, assistantText: string): void {
+  /** Stores a completed exchange; the notes it carried are now part of history. One that came meanwhile waits for the next. */
+  commit(threadId: string, userText: string, assistantText: string, notes: readonly Note[] = []): void {
     const thread = this.thread(threadId);
-    thread.notes = [];
+    thread.notes = thread.notes.filter((n) => !notes.includes(n));
     thread.exchanges.push({ user: userText, assistant: assistantText });
     let chars = 0;
     for (const ex of thread.exchanges) chars += ex.user.length + ex.assistant.length;
@@ -84,8 +96,13 @@ export class Conversations {
 
   note(threadId: string, text: string): void {
     const thread = this.thread(threadId);
-    thread.notes.push(text.slice(0, MAX_NOTE_CHARS));
+    thread.notes.push({ text: text.slice(0, MAX_NOTE_CHARS) });
     if (thread.notes.length > MAX_NOTES) thread.notes.shift();
+  }
+
+  /** Most characters the new message may have. */
+  get maxChars(): number {
+    return this.options.maxChars;
   }
 
   get size(): number {

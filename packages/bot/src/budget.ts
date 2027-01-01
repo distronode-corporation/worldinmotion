@@ -37,6 +37,8 @@ export interface DayTotals {
 /** An amount held back while a call is in flight, so concurrent calls cannot overspend together. */
 export interface Reservation {
   readonly usage: ChatUsage;
+  /** The UTC day it was made, which the ledger charges should the bot die before it is settled. */
+  readonly day: string;
 }
 
 const Ledger = z.object({
@@ -147,10 +149,21 @@ export class Budget {
     return true;
   }
 
-  reserve(estimate: ChatUsage): Reservation | null {
+  /**
+   * Holds `estimate` back for a call, or null when it does not fit. The ledger on disk has it as spent
+   * before this resolves, so a bot that dies during the call does not spend it again. Rejects, with
+   * nothing held, when the ledger cannot be written: the call must then not be made.
+   */
+  async reserve(estimate: ChatUsage): Promise<Reservation | null> {
     if (!this.canSpend(estimate)) return null;
-    const r: Reservation = { usage: estimate };
+    const r: Reservation = { usage: estimate, day: utcDay(this.options.now()) };
     this.pending.add(r);
+    try {
+      await this.persist();
+    } catch (err) {
+      this.pending.delete(r);
+      throw err;
+    }
     return r;
   }
 
@@ -161,30 +174,27 @@ export class Budget {
   }
 
   record(usage: ChatUsage): Promise<void> {
-    const day = this.day();
+    this.charge(this.day(this.ledger), usage);
+    return this.persist();
+  }
+
+  private charge(day: DayTotals, usage: ChatUsage): void {
     day.inputTokens += usage.inputTokens;
     day.outputTokens += usage.outputTokens;
     day.usd += this.cost(usage);
-    return this.persist();
   }
 
   /** True the first time a sender is told today; the bot stays silent after that. */
   async markNotified(sender: string): Promise<boolean> {
-    const day = this.day();
+    const day = this.day(this.ledger);
     if (day.notified.includes(sender)) return false;
     day.notified.push(sender);
     await this.persist();
     return true;
   }
 
-  private day(): DayTotals {
-    const key = utcDay(this.options.now());
-    let day = this.ledger.days[key];
-    if (day === undefined) {
-      day = { inputTokens: 0, outputTokens: 0, usd: 0, notified: [] };
-      this.ledger.days[key] = day;
-    }
-    return day;
+  private day(ledger: Ledger, key = utcDay(this.options.now())): DayTotals {
+    return (ledger.days[key] ??= { inputTokens: 0, outputTokens: 0, usd: 0, notified: [] });
   }
 
   /** Writes are chained so an older snapshot can never be renamed over a newer one. */
@@ -202,7 +212,10 @@ export class Budget {
     const path = this.options.path;
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     const tmp = `${path}.${randomUUID()}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(this.ledger, null, 2)}\n`, { mode: 0o600 });
+    // With the calls in flight as spent: only this process knows that they are not settled yet.
+    const ledger = structuredClone(this.ledger);
+    for (const r of this.pending) this.charge(this.day(ledger, r.day), r.usage);
+    await writeFile(tmp, `${JSON.stringify(ledger, null, 2)}\n`, { mode: 0o600 });
     await rename(tmp, path);
   }
 }

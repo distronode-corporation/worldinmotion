@@ -62,6 +62,10 @@ body line with a bracket.
 
 ### Fixed
 
+- **A restart of `wim bot` no longer resets what a cut-short call may have cost.** The cost of a call is written
+  down before it is made. After a crash the highest it could have cost stays charged to that day.
+- **`wim bot` keeps a result that arrives while the model answers,** and keeps `maxChars` also for the new message: a
+  longer one is declined.
 - **A CI notice is not lost when the provider's answer breaks off.** GitHub's or GitLab's keys count as fetched
   only once they were read whole. Until then the notice is kept and checked again.
 - **`wim ci notify` no longer says more than it knows.** Its line in the job's log said "delivered now" for a notice
