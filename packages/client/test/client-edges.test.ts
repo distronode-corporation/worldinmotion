@@ -340,6 +340,41 @@ describe("a file that cannot be read for now", () => {
     expect(await fs.readdir(b.files.behindDir)).toEqual([]);
   });
 
+  it("or a folder of parked ones that cannot be listed, holds back what comes after for 10 minutes, and no longer", async () => {
+    const logs: string[] = [];
+    const { a, b } = await pair(true, { log: (l) => void logs.push(l) });
+    const sid = ulid();
+    const sent = [1, 2, 3, 4].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
+    await park(b, sent[0]!);
+    const dir = b.files.behindDir;
+    const away = async (): Promise<() => Promise<void>> => {
+      await fs.rename(dir, `${dir}.away`);
+      await fs.writeFile(dir, "");
+      return async () => {
+        await fs.rm(dir);
+        await fs.rename(`${dir}.away`, dir);
+      };
+    };
+    let back = await away();
+    await retry(b);
+    await expect(b.receive(sent[1]!)).rejects.toThrow("ENOTDIR");
+    await back();
+    expect(await b.receive(sent[1]!)).toBe("accepted");
+    expect((await unread(b)).map((i) => i.id)).toEqual([sent[0]!.id, sent[1]!.id]);
+    back = await away();
+    await retry(b);
+    await pass(9 * MINUTE, () => retry(b));
+    await expect(b.receive(sent[2]!)).rejects.toThrow("ENOTDIR");
+    await pass(2 * MINUTE, () => retry(b));
+    expect(await b.receive(sent[2]!)).toBe("accepted");
+    await retry(b);
+    expect(logs.filter((l) => l.includes("gave up"))).toEqual([expect.stringContaining(dir)]);
+    expect(logs.filter((l) => l.includes("kept for the next retry"))).toHaveLength(2);
+    await back();
+    await retry(b);
+    expect(await b.receive(sent[3]!)).toBe("accepted");
+  });
+
   it("parked, is tried again by housekeeping, also after a signer that did not answer", async () => {
     const { a, b } = await pair();
     const sid = ulid();
@@ -354,6 +389,20 @@ describe("a file that cannot be read for now", () => {
     await b.tick();
     await until(async () => (await unread(b)).length === 2);
     expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+  });
+
+  it("nor removed: a parked one that is done with stays, and that is logged", async () => {
+    const logs: string[] = [];
+    const { a, b } = await pair(true, { log: (l) => void logs.push(l) });
+    const path = await park(b, seal(a, b));
+    fsOps.rm = (p) => (p === path ? Promise.reject(Object.assign(new Error("EROFS: read-only file system"), { code: "EROFS" })) : realRm(p));
+    (b as unknown as { retryParkedLater(): void }).retryParkedLater();
+    await until(() => logs.includes("wim: parked: EROFS: read-only file system"));
+    fsOps.rm = realRm;
+    await retry(b);
+    // Taken once: the copy is dropped as seen.
+    expect(await unread(b)).toHaveLength(1);
+    expect(await fs.readdir(b.files.behindDir)).toEqual([]);
   });
 
   it("parked, is given up after 10 minutes, once: the log names it, and the mail after it comes", async () => {

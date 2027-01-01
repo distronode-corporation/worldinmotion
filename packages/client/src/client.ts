@@ -2346,8 +2346,22 @@ export class MeshSession extends EventEmitter {
    * once a later message of its sender is taken it is refused, should it ever be read: a lost message.
    */
   private async retryParked(): Promise<void> {
-    this.parkedStuck = undefined;
-    for (const name of (await listDir(this.files.behindDir)).sort()) {
+    const dir = this.files.behindDir;
+    let names: string[] = [];
+    let stuck: unknown;
+    try {
+      names = (await listDir(dir)).sort();
+      this.parkedFailedReads.worked(dir);
+    } catch (error) {
+      // What waits in there is not known, so it holds back as one of them that cannot be read does.
+      const how = this.parkedFailedReads.failed(dir);
+      if (how === "waits") this.parkedFailed("messages", (stuck = error));
+      if (how === "gives_up") this.log(`wim: gave up on the messages that wait for a roster: their folder could not be read for 10 minutes, and newer messages are taken without them: ${dir} (${(error as Error).message})`);
+    }
+    // Not before: until the folder was read, nothing passes.
+    this.parkedStuck = stuck;
+    if (stuck !== undefined) return;
+    for (const name of names) {
       const path = join(this.files.behindDir, name);
       let msg: SendFrame | undefined;
       try {
@@ -2356,14 +2370,14 @@ export class MeshSession extends EventEmitter {
       } catch (error) {
         const how = this.parkedFailedReads.failed(path);
         if (how === "waits") {
-          this.parkedFailed(name, error);
+          this.parkedFailed(`message ${name}`, error);
           this.parkedStuck = error;
           return;
         }
         if (how === "gives_up") this.log(`wim: gave up on a message that waits for a roster: its file could not be read for 10 minutes, and newer messages are taken without it: ${path} (${(error as Error).message})`);
         continue;
       }
-      const outcome = msg === undefined ? "dropped" : await this.check(msg, true).catch((e: unknown) => this.parkedFailed(name, e));
+      const outcome = msg === undefined ? "dropped" : await this.check(msg, true).catch((e: unknown) => this.parkedFailed(`message ${name}`, e));
       // Anything that is this computer's fault holds back what comes after it, as above.
       if (this.parkedStuck !== undefined) return;
       // Checked again on a later retry if it cannot be removed yet; a repeat is dropped as seen.
@@ -2373,9 +2387,9 @@ export class MeshSession extends EventEmitter {
   }
 
   /** A parked message that could not be checked now: logged, and left parked ("behind") for the next retry. */
-  private parkedFailed(name: string, error: unknown): "behind" {
-    const said = `${name} ${(error as Error).message}`;
-    if (said !== this.parkedSaid) this.notOpened(`parked message ${name} kept for the next retry`, error);
+  private parkedFailed(what: string, error: unknown): "behind" {
+    const said = `${what} ${(error as Error).message}`;
+    if (said !== this.parkedSaid) this.notOpened(`parked ${what} kept for the next retry`, error);
     this.parkedSaid = said;
     if (localFault(error) || (error instanceof SignerError && error.transient)) this.parkedStuck = error;
     return "behind";
@@ -3586,21 +3600,39 @@ export class MeshSession extends EventEmitter {
       this.log(`wim: a decision file for held messages: ${d}; nothing changed`);
       return;
     }
+    // Read before the decision is used up: while one it covers cannot be read, it waits for the next
+    // pass, and after 10 minutes it is carried out without that one.
+    const mine = new Map<string, HeldItem>();
+    const without: string[] = [];
+    for (const { id } of d.items) {
+      try {
+        const item = await this.held.get(id);
+        this.heldFailedReads.worked(id);
+        if (item !== undefined && covers(d, item)) mine.set(id, item);
+      } catch (error) {
+        if (this.heldFailedReads.failed(id) === "waits") return this.held.leaveDecision(d);
+        without.push(`wim: gave up on held message ${id}: it could not be read for 10 minutes (${(error as Error).message}), so the decision on it is not carried out and it stays held: decide it again once it can be read`);
+      }
+    }
     const first = await this.firstUse(d).catch((error: unknown) => (error as Error).message);
     if (first !== true) {
       this.log(`wim: a decision file for held messages: ${first === false ? `decision ${d.n} was acted on already (a copy)` : first}; nothing changed`);
       return;
     }
-    const mine = new Set((await this.held.list()).filter((item) => covers(d, item)).map((i) => i.id));
+    for (const line of without) this.log(line);
     // A resume releases only breaker holds (the signer signs no other for one).
-    if (d.verdict === "resume") await this.resumeNow(d.peer!, "person", mine, d.at);
-    else for (const id of mine) await this.decideEach(id, d.verdict, "person");
+    if (d.verdict === "resume") await this.resumeNow(d.peer!, "person", new Set(mine.keys()), d.at);
+    else for (const item of mine.values()) await this.decideEach(item, d.verdict, "person");
   }
 
-  /** decideNow for one item of several: a failure is logged, and the rest are still decided. */
-  private async decideEach(id: string, verdict: Verdict, by: DecidedBy): Promise<boolean> {
+  /** Held items that a signed decision covers and that cannot be read now, by id. */
+  private readonly heldFailedReads = new FailedReads();
+
+  /** decideNow for one item of several, by its id or as just read: a failure is logged, and the rest are still decided. */
+  private async decideEach(which: string | HeldItem, verdict: Verdict, by: DecidedBy): Promise<boolean> {
+    const id = typeof which === "string" ? which : which.id;
     try {
-      await this.decideNow(id, verdict, by);
+      await (typeof which === "string" ? this.decideNow(which, verdict, by) : this.decideItem(which, verdict, by));
       return true;
     } catch (error) {
       this.log(`wim: held message ${id}: ${(error as Error).message}; it stays held`);

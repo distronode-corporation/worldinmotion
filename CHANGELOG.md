@@ -88,10 +88,13 @@ body line with a bracket.
   that was only handed over, and told a GitLab job that the session was offline, which the relay never says.
 - **`wim signer encrypt` and `decrypt` convert every mesh or change nothing.** A file that could not be read was
   skipped, and after `decrypt` the messages it was needed for could never be read. A run that was cut short is
-  finished by running it again, and `decrypt` asks before it gives up a key that does not open.
+  finished by running it again, and `decrypt` asks before it gives up a key that does not open. Two at the same
+  time no longer lose keys: the second waits for the first, then says what it found. A signer that is starting
+  meanwhile does not go on with the old key file.
 - **More files that cannot be read for a moment are no longer taken as empty.** wim could then forget other tasks
-  to answer, leases' names, running pauses or how to take a session back, or use up your approval of a held
-  message.
+  to answer, leases' names, running pauses or how to take a session back.
+- **Your signed approval is not used up while the held message cannot be read.** It waits up to 10 minutes. After
+  that the message stays held, and the log says to decide it again.
 - **A very long branch or folder name with an emoji no longer hides the whole session card** from other devices.
 - **`wim test` passes in a temporary directory with a space in its name.**
 - **Ctrl-C ends `wim run` also when the agent ignores it.** Before, it could wait for ever.
@@ -109,7 +112,8 @@ body line with a bracket.
 - **A message is no longer lost when this computer fails to read a file for a moment.** An unread message whose
   file could not be read was passed over, deleted and reported as delivered, and one that waited for a new
   roster, or was sealed to a key another session had just made, was dropped. They now wait and are tried again.
-  A file that cannot be read for 10 minutes on end no longer holds back what came after it, and the log names it.
+  The same holds while the folder of those that wait for a roster cannot be read. What cannot be read for 10
+  minutes on end no longer holds back what came after it, and the log names it.
 - **A reloaded Codex or Antigravity panel that gets another address is told which one it may have had.** Its
   first notice names the sessions of that folder that were renamed and are offline, with their unread
   messages, and how to take one back. Before, it said so only when there were two or more.
