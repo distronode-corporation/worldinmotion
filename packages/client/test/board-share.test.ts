@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { BOARD_FILE, boardCommand, busyText, groups, otherRows, readBoardSettings, RELAY_AGAIN_MS, SHARE_FILE, sharesWork, shareTerms } from "../src/board.ts";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
+import { listSessions, SessionFiles } from "../src/session.ts";
 import { runEvents } from "../src/events.ts";
 import { WimMcp } from "../src/mcp.ts";
 import { createMesh, decideJoin, issueInvite, joinMesh, revokeDevice } from "../src/admin.ts";
@@ -841,8 +842,9 @@ describe("wim board with other devices", () => {
     expect(await run(t, "board", "--watch", "--json")).toBe(0);
     expect(scopes()).toEqual(["computer", "devices", "computer", "devices"]);
     expect(new Set(early).size).toBe(1);
-    // The one connection that was made is closed once, for good.
-    expect(stops.mock.calls.filter(([o]) => o?.ended === true)).toHaveLength(1);
+    // The try that reached nobody and the one connection that was made are each closed once, for good.
+    const ended = stops.mock.contexts.filter((_, i) => stops.mock.calls[i]![0]?.ended === true);
+    expect([ended.length, new Set(ended).size]).toEqual([2, 2]);
   });
 
   it("--watch has a name of its own: `cli` is free beside it, and its mail is read there", async () => {
@@ -868,6 +870,37 @@ describe("wim board with other devices", () => {
     }, { WIM_NAME: "cli" });
     expect(await run(t, "board", "--watch", "--json")).toBe(0);
     expect(seen).toEqual(["board@two"]);
+  });
+
+  it("with the relay unreachable, no try leaves a session behind, here or in another command that needs none of its own", async () => {
+    const w = await three();
+    let ahead = 0;
+    const stop = new AbortController();
+    let looks = 0;
+    const gone = { isTTY: false, connectMs: 30, dialer: () => Promise.reject(new Error("no route")) };
+    const t = term(w.two.root, w.relay, {
+      ...gone,
+      now: () => Date.now() + ahead,
+      signal: stop.signal,
+      delay: async () => {
+        ahead += RELAY_AGAIN_MS;
+        if (++looks === 4) stop.abort();
+      },
+    });
+    expect(await run(t, "board", "--watch", "--json")).toBe(0);
+    expect(await run(term(w.two.root, w.relay, gone), "ping", "--all")).toBe(1);
+    expect(await listSessions(w.files(w.two))).toEqual([]);
+    // One that did connect, if late, may have been given something: it stays, ended.
+    const ready = MeshSession.prototype.ready;
+    const late = vi.spyOn(MeshSession.prototype, "ready").mockImplementationOnce(async function (this: MeshSession, ms) {
+      await ready.call(this, ms);
+      throw new Error("too late");
+    });
+    cleanup.push(async () => late.mockRestore());
+    expect(await run(term(w.two.root, w.relay, { isTTY: false }), "ping", "--all")).toBe(1);
+    const [sid, ...more] = await listSessions(w.files(w.two));
+    expect(more).toEqual([]);
+    expect((await new SessionFiles(w.files(w.two), sid!, FS).load())?.ended).toBe(true);
   });
 
   it("closes the connection when the relay does not say who is there, and says when it is down", async () => {

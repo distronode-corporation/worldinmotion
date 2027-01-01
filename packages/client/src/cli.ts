@@ -488,7 +488,7 @@ class Ctx {
       await this.connect(s, heard, opts.connectMs);
       if (opts.keyed !== false) await checkName(s, kept !== undefined, base.mesh, name, opts.own === true, keys, this.fsEnv);
       return this.saysFatal(s);
-    });
+    }, opts.keyed === false);
   }
 
   /** Says a refusal for good later, while a long command runs. */
@@ -755,12 +755,18 @@ async function putAside(keys: SessionKeys, name: string, s: { sid: string; resum
   await keys.forget(`cli:${name}`, s.sid);
 }
 
-/** What `use` gives; when it fails, `s` is stopped (never ended), so that it is not left busy in a process that lives on (the waker). */
-async function orStop<T>(s: MeshSession, use: () => Promise<T>): Promise<T> {
+/**
+ * What `use` gives; when it fails, `s` is stopped, so that it is not left busy in a process that lives on
+ * (the waker). Ended only when it is `its` own, a session of one command: no later one goes on with that.
+ * If it never had a `ready`, nobody can have sent it anything, and its directory goes too: a command that
+ * tries again and again (`wim board --watch` with no network) would leave one each time.
+ */
+async function orStop<T>(s: MeshSession, use: () => Promise<T>, its = false): Promise<T> {
   try {
     return await use();
   } catch (error) {
-    await s.stop().catch(() => undefined);
+    await s.stop({ ended: its }).catch(() => undefined);
+    if (its && s.state.address === undefined) await fs.rm(s.files.dir, { recursive: true, force: true }).catch(() => undefined);
     throw error;
   }
 }
