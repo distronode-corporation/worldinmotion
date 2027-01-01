@@ -151,7 +151,8 @@ export class Spool {
     const here = new Set(names);
     // One that cannot be removed is harmless, as no item gets that number again: the session opens all the same.
     for (const name of marks) if (!here.has(name)) await tryRemove(join(spool.pushedDir, name), env).catch(() => false);
-    const onDisk = names.map((n) => Number(NAME.exec(n)![1]));
+    // The relayed box too: an item that was set aside keeps its number, and another of that number would be swept over it.
+    const onDisk = [...names, ...(await spool.names(spool.relayedDir))].map((n) => Number(NAME.exec(n)![1]));
     spool.last = Math.max(last, await spool.cursor(), ...onDisk);
     return spool;
   }
@@ -160,8 +161,9 @@ export class Spool {
     return this.last;
   }
 
-  private async names(): Promise<string[]> {
-    return (await listDir(this.dir)).filter((n) => NAME.test(n)).sort();
+  /** The item files in the spool, or in the relayed box. */
+  private async names(dir = this.dir): Promise<string[]> {
+    return (await listDir(dir)).filter((n) => NAME.test(n)).sort();
   }
 
   /** The highest cursor this process has taken, without reading the file. */
@@ -368,7 +370,7 @@ export class Spool {
   private async box(): Promise<{ items: SpoolItem[]; busy: boolean }> {
     const items: SpoolItem[] = [];
     let busy = false;
-    for (const name of (await listDir(this.relayedDir)).filter((n) => NAME.test(n)).sort()) {
+    for (const name of await this.names(this.relayedDir)) {
       const item = await this.read(join(this.relayedDir, name));
       if (item === BUSY) busy = true;
       else if (item !== undefined) items.push(item);

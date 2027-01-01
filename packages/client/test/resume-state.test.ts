@@ -16,6 +16,7 @@ import { HeldBox } from "../src/held.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { decideHeld, listAllHeld } from "../src/offline.ts";
 import { countAbove, parseSessionState, SessionFiles, SessionKeys, type SessionState } from "../src/session.ts";
+import { itemName } from "../src/spool.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, sessionOpts, until } from "./helpers.ts";
 
 const cleanup: Array<() => unknown> = [];
@@ -297,6 +298,22 @@ describe("a session whose key is known", () => {
     await back.listPeers();
     await back.settled();
     expect((await back.inbox(true)).map((i) => i.id)).not.toContain(id);
+  }, 30_000);
+
+  it.each([["spool", "relayed"], ["relayed", "spool"]] as const)("gives an item the number after the highest one in the %s box, though its state names an older one", async (high, low) => {
+    const w = await world("key");
+    const dirs = { spool: w.old.files.spoolDir, relayed: join(w.old.files.dir, "relayed") };
+    const item = (n: number) => JSON.stringify({ cursor: n, id: ulid(), at: 1, from: "peer@two", kind: "msg", rendered: `ITEM ${n}`, relayed: true });
+    for (const [dir, n] of [[dirs[high], 7], [dirs[low], 5]] as const) {
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(join(dir, itemName(n)), item(n));
+    }
+    await fs.rm(w.old.files.statePath);
+    const s = await ready(await w.open());
+    await w.peer.send(s.address, "THE NEXT ONE");
+    await comes(s, "THE NEXT ONE");
+    const all = await s.spool.onDisk();
+    expect(Math.min(...all.filter((i) => !i.rendered.startsWith("ITEM")).map((i) => i.cursor))).toBe(8);
   }, 30_000);
 
   it("counts on above every number used when the state is lost again with the clock set back", async () => {
