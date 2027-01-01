@@ -326,6 +326,12 @@ test('a session the desktop app has not started yet says so, and links with its 
   const w = world(on, { connectError: () => (parked ? 'this session is parked until a host claims it' : undefined) })
   await $.session.start(START)
   expect(w.statuses).toEqual(['this session has not started yet. Send a first message, and it links by itself.'])
+  expect((await $.command.run({ ...WIM, args: 'status' })).text).toBe('This session has not started yet. Send a first message, and it links by itself.')
+  await $.command.run(WIM)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /has not started yet/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /is not running/ })).toBeUndefined()
+  await ui.unmount()
   expect(w.calls).toHaveLength(0)
 
   parked = false

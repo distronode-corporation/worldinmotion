@@ -623,6 +623,10 @@ async function tellMode($: EngineInterface): Promise<void> {
   if (answer === undefined || answer.isError === true) $.ui.log('worldinmotion: could not tell the client the permission mode; tried again when the next turn starts')
 }
 
+/** The desktop app starts a new session's servers with its first message, and turn.start links it then. Until then connect() says it is parked. */
+const isParked = (message: string): boolean => /\bparked until\b/.test(message)
+const NOT_STARTED = 'this session has not started yet. Send a first message, and it links by itself.'
+
 /** Inside a hook dispatch only: an MCP call from a timer raises a permission prompt. */
 async function linkHandshake($: EngineInterface): Promise<boolean> {
   let server = await $.mcp.connect(SERVER)
@@ -631,9 +635,8 @@ async function linkHandshake($: EngineInterface): Promise<boolean> {
   if (!server.isConnected && /\bCONNECT_TIMEOUT\b/.test(server.message)) {
     server = await $.mcp.connect(SERVER)
   }
-  // The desktop app starts a new session's servers with its first message; turn.start links it then.
-  if (!server.isConnected && /\bparked until\b/.test(server.message)) {
-    await unlinked($, 'this session has not started yet. Send a first message, and it links by itself.')
+  if (!server.isConnected && isParked(server.message)) {
+    await unlinked($, NOT_STARTED)
     return false
   }
   if (!server.isConnected) {
@@ -1098,7 +1101,7 @@ const STATE_COLOR: Readonly<Record<string, 'warning' | 'error' | 'success'>> = {
 async function refreshPanel($: EngineInterface, note: string): Promise<void> {
   const server = await $.mcp.connect(SERVER)
   if (!server.isConnected) {
-    await update($, panel, value => ({ ...value, note: `The plugin's client (its MCP server) is not running: ${sentence(server.message)}` }))
+    await update($, panel, value => ({ ...value, note: isParked(server.message) ? '' : `The plugin's client (its MCP server) is not running: ${sentence(server.message)}` }))
     return
   }
   // forPane: card fields of untrusted devices are for the person's eyes only.
@@ -1337,6 +1340,7 @@ async function selfTest($: EngineInterface, words: string[]): Promise<string> {
 /** /wim status: what the client says about this tab, or why there is no client to ask. */
 async function statusText($: EngineInterface): Promise<string> {
   const server = await $.mcp.connect(SERVER)
+  if (!server.isConnected && isParked(server.message)) return `T${NOT_STARTED.slice(1)}`
   if (!server.isConnected) return `The plugin's client (its MCP server) is not running: ${sentence(server.message)}`
   if ((await read($, link)) === null) await linkHandshake($)
   const linked = await read($, link)
