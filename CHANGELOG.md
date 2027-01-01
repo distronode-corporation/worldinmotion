@@ -119,6 +119,7 @@ body line with a bracket.
   slept meanwhile, a task could start late and with more time than was left.
 - **A job stopped while it starts makes no model call.** The built-in runner missed a stop that came while it
   read its config or key, and went on to start the model.
+- **`wim agent doctor` no longer asks for the Claude Agent SDK on a Codex or Antigravity worker.**
 
 ### Security
 

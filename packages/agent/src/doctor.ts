@@ -113,7 +113,7 @@ export function privilegedRunner(config: WorkerConfig, launcher: string): boolea
   return command === launcher || ((command === "sudo" || command.endsWith("/sudo")) && args.includes(launcher));
 }
 
-/** Whether the runner is one of this package's own, which load the Agent SDK. */
+/** Whether the runner is one of this package's own. All but those with `--cli` load the Agent SDK. */
 export function builtInRunner(config: WorkerConfig, launcher: string): boolean {
   const { command, args } = config.runner;
   // `wim agent runner`, from the bundle (node wim.mjs agent runner) or an installed wim.
@@ -182,7 +182,10 @@ export async function runDoctor(input: DoctorInput, deps: DoctorDeps, emit: (c: 
     await direct(config, deps, peer, as, noMetadata, asRoot, say);
   }
 
-  if (builtInRunner(config, input.launcherPath)) sdk(deps, say);
+  const { args } = config.runner;
+  const ours = builtInRunner(config, input.launcherPath);
+  if (ours && args.includes("--cli")) say(info(`runner ${args[args.indexOf("--cli") + 1]} starts that CLI: the Agent SDK check is skipped`));
+  else if (ours) sdk(deps, say);
   else say(info(`runner ${config.runner.command} is your own: the Agent SDK check is skipped`));
   return problems;
 }
