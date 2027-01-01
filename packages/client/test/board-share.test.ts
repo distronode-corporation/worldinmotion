@@ -902,17 +902,78 @@ describe("wim board with other devices", () => {
     const files = new SessionFiles(w.files(w.two), left!, FS);
     expect((await files.load())?.ended).toBe(true);
     await fs.rm(files.dir, { recursive: true });
-    // One that did connect, if late, may have been given something: it stays, ended.
+    // One that did connect, if late, stays when it was given something, ended.
+    const web = await w.open(w.one, "web");
     const ready = MeshSession.prototype.ready;
-    const late = vi.spyOn(MeshSession.prototype, "ready").mockImplementationOnce(async function (this: MeshSession, ms) {
-      await ready.call(this, ms);
-      throw new Error("too late");
-    });
+    const late = vi.spyOn(MeshSession.prototype, "ready");
     cleanup.push(async () => late.mockRestore());
-    expect(await run(term(w.two.root, w.relay, { isTTY: false }), "ping", "--all")).toBe(1);
+    for (const mail of [false, true]) {
+      late.mockImplementationOnce(async function (this: MeshSession, ms) {
+        await ready.call(this, ms);
+        if (mail) await until(async () => (await web.send(this.address, "x")).results[0]!.status === "routed" && (await this.spool.unread()).length > 0);
+        throw new Error("too late");
+      });
+      expect(await run(term(w.two.root, w.relay, { isTTY: false }), "ping", "--all")).toBe(1);
+      expect(await listSessions(w.files(w.two))).toHaveLength(mail ? 1 : 0);
+    }
     const [sid, ...more] = await listSessions(w.files(w.two));
     expect(more).toEqual([]);
     expect((await new SessionFiles(w.files(w.two), sid!, FS).load())?.ended).toBe(true);
+  });
+
+  it("one look after another leaves no session behind, unless it was given something or its directory cannot be removed", async () => {
+    const w = await three();
+    const files = w.files(w.two);
+    const web = await w.open(w.one, "web", { tickMs: 3_600_000 });
+    await cardsSent(web);
+    const look = async (): Promise<ReturnType<typeof term>> => {
+      const t = term(w.two.root, w.relay, { isTTY: false });
+      expect(await run(t, "board", "--json")).toBe(0);
+      expect(JSON.parse(t.out[0]!)).toMatchObject({ scope: "devices" });
+      return t;
+    };
+    const kept = await openSession(w.two, w.mesh, w.relay, { name: "kept" });
+    await kept.stop();
+    for (let i = 0; i < 3; i++) await look();
+    // Also beside another of that name, which gets a notice that it is `board-2`.
+    const other = await openSession(w.two, w.mesh, w.relay, { name: "board" });
+    await look();
+    await other.stop();
+    await fs.rm(other.files.dir, { recursive: true });
+    // Nor does one that the relay does not answer.
+    const list = vi.spyOn(MeshSession.prototype, "listPeers").mockRejectedValueOnce(new Error("no answer"));
+    cleanup.push(async () => list.mockRestore());
+    expect(await run(term(w.two.root, w.relay, { isTTY: false }), "board")).toBe(0);
+    expect(await listSessions(files)).toEqual([kept.sid]);
+
+    const rest = async (): Promise<SessionFiles> => {
+      const [sid, ...more] = (await listSessions(files)).filter((x) => x !== kept.sid);
+      expect(more).toEqual([]);
+      const of = new SessionFiles(files, sid!, FS);
+      expect((await of.load())?.ended).toBe(true);
+      return of;
+    };
+    // Its directory in use: it stays, ended, and the output is as ever.
+    const rm = fs.rm.bind(fs);
+    const stuck = vi.spyOn(fs, "rm").mockImplementation((path, o) => (o?.recursive === true ? Promise.reject(Object.assign(new Error("in use"), { code: "EBUSY" })) : rm(path, o)));
+    const t = await look();
+    stuck.mockRestore();
+    expect(t.err).toEqual([]);
+    await fs.rm((await rest()).dir, { recursive: true });
+    // What it has cannot be told: it stays.
+    const unsure = vi.spyOn(MeshSession.prototype, "holdsNothing").mockRejectedValueOnce(new Error("EIO"));
+    await look();
+    unsure.mockRestore();
+    await fs.rm((await rest()).dir, { recursive: true });
+    // A message came for it meanwhile.
+    const real = MeshSession.prototype.listPeers;
+    list.mockImplementationOnce(async function (this: MeshSession, o) {
+      await until(async () => (await web.send(this.address, "for the board")).results[0]!.status === "routed");
+      await until(async () => (await this.spool.unread()).length > 0);
+      return real.call(this, o);
+    });
+    await look();
+    expect(await fs.readdir((await rest()).spoolDir)).not.toEqual([]);
   });
 
   it("closes the connection when the relay does not say who is there, and says when it is down", async () => {

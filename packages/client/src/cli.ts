@@ -756,17 +756,25 @@ async function putAside(keys: SessionKeys, name: string, s: { sid: string; resum
 }
 
 /**
+ * Ends a command's own session for good, and removes its directory when nothing was given to it and it sent
+ * nothing: no later command goes on with it, and each one left is read by every command that looks through
+ * them all. One that has something, or of which that cannot be told, stays as it is, ended.
+ */
+async function endOwn(s: MeshSession): Promise<void> {
+  await s.stop({ ended: true });
+  // Asked once it is stopped: nothing comes after that.
+  if (s.isNew && s.state.cursor === 0 && (await s.holdsNothing().catch(() => false))) await fs.rm(s.files.dir, { recursive: true, force: true }).catch(() => undefined);
+}
+
+/**
  * What `use` gives; when it fails, `s` is stopped, so that it is not left busy in a process that lives on
- * (the waker). Ended only when it is `its` own, a session of one command: no later one goes on with that.
- * If it never had a `ready`, nobody can have sent it anything, and its directory goes too: a command that
- * tries again and again (`wim board --watch` with no network) would leave one each time.
+ * (the waker). Ended only when it is `its` own, a session of one command (endOwn).
  */
 async function orStop<T>(s: MeshSession, use: () => Promise<T>, its = false): Promise<T> {
   try {
     return await use();
   } catch (error) {
-    await s.stop({ ended: its }).catch(() => undefined);
-    if (its && s.state.address === undefined) await fs.rm(s.files.dir, { recursive: true, force: true }).catch(() => undefined);
+    await (its ? endOwn(s) : s.stop()).catch(() => undefined);
     throw error;
   }
 }
@@ -965,7 +973,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
             const s = await ctx.session("board", { keyed: false, connectMs: Math.min(io.connectMs ?? BOARD_CONNECT_MS, BOARD_CONNECT_MS) });
             // An agent that runs this sees the cards of trusted devices only, as in its own peer list.
             const forPane = agentEnv(env) === undefined;
-            const stop = (): Promise<void> => s.stop({ ended: true });
+            const stop = (): Promise<void> => endOwn(s);
             await s.listPeers().catch(async (error: unknown) => {
               await stop();
               throw error;
