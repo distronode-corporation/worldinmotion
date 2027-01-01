@@ -62,6 +62,7 @@ body line with a bracket.
 
 ### Fixed
 
+- **Ctrl-C ends `wim run` also when the agent ignores it.** Before, it could wait for ever.
 - **A dead connection is noticed within 90 seconds also after the computer's clock was set back.**
 - **The board keeps its settings when their file cannot be read.** `wim board on`, `off`, `lang` and `slots`
   now say so and change nothing. Before, they could write over the saved slot counts.

@@ -418,6 +418,8 @@ class Hosted {
       if (this.inFlight === undefined) return;
       this.o.err(`wim run: ${this.o.agent.title} did not end the cancelled turn within ${CANCEL_MS / 1000} seconds, so wim stopped it`);
       this.proc.kill();
+      // An agent that ignores that too would leave the turn open: closed here, the run goes on to `shutdown`.
+      this.rpc.close();
     });
   }
 
