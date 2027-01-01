@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession, resumedLine, strandedLine } from "../src/client.ts";
 import { WimMcp } from "../src/mcp.ts";
 import { parseSessionState, SessionFiles } from "../src/session.ts";
-import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, sessionOpts, spooled, until, type TestDevice } from "./helpers.ts";
+import { FS, knowsPrekey, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, sessionOpts, sleep, spooled, until, type TestDevice } from "./helpers.ts";
 
 const open: Array<{ stop(): Promise<unknown> }> = [];
 afterEach(async () => {
@@ -61,6 +61,34 @@ async function edit(s: MeshSession, change: (state: Record<string, unknown>) => 
   change(state);
   await fs.writeFile(s.files.statePath, JSON.stringify(state));
 }
+
+describe("a rename right after the connect", () => {
+  it.each(["goes out first", "does not get done"] as const)("with its card still being made: the card %s, and the rename is asked for once", async (how) => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    let made!: () => void;
+    const making = new Promise<boolean>((resolve) => (made = () => resolve(false)));
+    const s = await live(devices[0]!, mesh, relay, { name: "proj", sharesWork: () => making, ...(how === "goes out first" ? {} : { answerMs: 200 }) });
+    const from = relay.sentByClients.length;
+    const sent = (): string[] => relay.sentByClients.slice(from).map((t) => (JSON.parse(t) as { t: string }).t).filter((t) => t === "card.set" || t === "rename");
+    const renamed = s.rename("other");
+    if (how === "goes out first") {
+      await sleep(100);
+      expect(sent()).toEqual([]);
+      made();
+    }
+    expect(await renamed).toBe("other@one");
+    // One that takes longer than an answer may holds up no rename.
+    expect(sent()).toEqual(how === "goes out first" ? ["card.set", "rename"] : ["rename"]);
+    made();
+    if (how !== "goes out first") return;
+    // The relay took it, so another device can send to this one at once, also when it stopped right away.
+    await s.stop();
+    const peer = await live(devices[1]!, mesh, relay, { name: "peer" });
+    await until(() => knowsPrekey(peer, devices[0]!.device.id));
+    expect((await peer.send("other@one", "waits for it")).results).toEqual([{ to: "other@one", status: "queued" }]);
+  });
+});
 
 describe("a reloaded panel takes back the session it renamed", () => {
   it("a Codex session: its renamed address, queue, rooms and lease, and one notice that counts them", async () => {

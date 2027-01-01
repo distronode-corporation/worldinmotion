@@ -5109,6 +5109,8 @@ export class MeshSession extends EventEmitter {
           throw error;
         });
       }
+      // A card under way carries the name it has now, which the relay refuses once it gave the new one: it goes first.
+      await overWithin(this.carding, this.answerMs);
       const answer = await this.askInTurn(link, { t: "rename", name }, (f) => f.t === "peer" && f.peer.sid === this.sid && f.peer.address === want);
       if (answer.t === "error") {
         if (isNew) await undo();
