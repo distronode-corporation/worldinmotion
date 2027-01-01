@@ -215,7 +215,9 @@ describe("session state", () => {
   it("parses only well-formed state", () => {
     const s = newSessionState("agent", "mcp");
     expect(parseSessionState(s)).toEqual(s);
-    expect(parseSessionState({ ...s, cursor: -1, rooms: "x", leases: null, seq: 1.5, address: "a@b" })).toMatchObject({ cursor: 0, rooms: [], leases: {}, seq: 0, address: "a@b" });
+    expect(parseSessionState({ ...s, cursor: -1, leases: null, address: "a@b" })).toMatchObject({ cursor: 0, leases: {}, seq: 0, address: "a@b" });
+    // A count that starts over, or rooms that are forgotten, lose messages: such a state is none.
+    for (const bad of [{ seq: 1.5 }, { seq: undefined }, { rooms: "x" }]) expect(parseSessionState({ ...s, ...bad })).toBeUndefined();
     expect(parseSessionState({ ...s, rooms: ["#a", 3] })?.rooms).toEqual(["#a"]);
     expect(parseSessionState({ ...s, sid: "x" })).toBeUndefined();
     expect(parseSessionState(undefined)).toBeUndefined();

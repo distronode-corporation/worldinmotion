@@ -168,6 +168,19 @@ describe("a session whose key is known", () => {
     expect(await fs.readFile(w.old.files.statePath, "utf8")).toBe(text);
   }, 30_000);
 
+  it.each([{ seq: undefined }, { seq: null }, { seq: -1 }, { seq: "1" }, { seq: 1.5 }, { rooms: undefined }, { rooms: "#ops" }])("counts a state with %j as damaged, and its next message arrives", async (bad) => {
+    const w = await world("key");
+    const texts = async () => JSON.stringify(await w.peer.spool.unread());
+    await until(async () => (await texts()).includes("FIRST"), 5000, "the first message");
+    await fs.writeFile(w.old.files.statePath, JSON.stringify({ ...(await w.old.files.load())!, ...bad }));
+    expect(await w.old.files.look()).toBe("damaged");
+    const s = await w.open();
+    s.start();
+    await s.ready(5000);
+    await s.send("peer@two", "SECOND");
+    await until(async () => (await texts()).includes("SECOND"), 5000, "the next message");
+  }, 30_000);
+
   it.each(['null', '"text"', '{"v":"2"}', '{"v":1}', '{"v":1,"v":2}', ""])("counts a state file with %j as damaged", async (text) => {
     const files = new SessionFiles(new MeshFiles(await scratch("look"), FS), ulid(), FS);
     expect(await files.look()).toBe("gone");

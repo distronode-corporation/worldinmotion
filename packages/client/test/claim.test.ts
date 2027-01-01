@@ -271,7 +271,7 @@ describe("the requested name is saved beside the assigned one", () => {
   });
 
   it("parses `asked` only when it is a name, and a rename sets it", async () => {
-    const base = { v: 1, sid: "01J0000000000000000000000A", name: "a-2", kind: "mcp", resume: "x" };
+    const base = { v: 1, sid: "01J0000000000000000000000A", name: "a-2", kind: "mcp", resume: "x", rooms: [], seq: 0 };
     expect(parseSessionState({ ...base, asked: "a" })?.asked).toBe("a");
     expect(parseSessionState({ ...base, asked: "Not A Name" })?.asked).toBeUndefined();
     const relay = new RelayHarness();

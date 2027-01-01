@@ -451,7 +451,7 @@ describe("a reloaded panel takes back the session it renamed", () => {
   });
 
   it("parses `origin` only when it is a name", () => {
-    const base = { v: 1, sid: "01J0000000000000000000000A", name: "a", kind: "codex", resume: "x" };
+    const base = { v: 1, sid: "01J0000000000000000000000A", name: "a", kind: "codex", resume: "x", rooms: [], seq: 0 };
     expect(parseSessionState({ ...base, origin: "proj" })?.origin).toBe("proj");
     expect(parseSessionState({ ...base, origin: "Not A Name" })?.origin).toBeUndefined();
     expect(parseSessionState({ ...base, origin: 7 })).not.toHaveProperty("origin");

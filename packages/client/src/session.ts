@@ -129,6 +129,9 @@ export function parseSessionState(raw: unknown): SessionState | undefined {
   const s = raw as Partial<SessionState> | undefined;
   if (s?.v !== 1 || !isUlid(s.sid) || !isName(s.name) || !isName(s.kind) || typeof s.resume !== "string") return undefined;
   const int = (n: unknown): number => (Number.isSafeInteger(n) && (n as number) >= 0 ? (n as number) : 0);
+  // No default for these two: from 0 on, peers would drop the next messages as seen, and with no rooms this
+  // session would drop, and acknowledge, what waits for it in one. The others are learned again, or only hint.
+  if (int(s.seq) !== s.seq || !Array.isArray(s.rooms)) return undefined;
   return {
     v: 1,
     sid: s.sid,
@@ -136,8 +139,8 @@ export function parseSessionState(raw: unknown): SessionState | undefined {
     kind: s.kind,
     resume: s.resume,
     cursor: int(s.cursor),
-    rooms: Array.isArray(s.rooms) ? s.rooms.filter((r) => typeof r === "string") : [],
-    seq: int(s.seq),
+    rooms: s.rooms.filter((r) => typeof r === "string"),
+    seq: s.seq,
     spool: int(s.spool),
     leases: typeof s.leases === "object" && s.leases !== null ? s.leases : {},
     ...(typeof s.leaseUntil === "object" && s.leaseUntil !== null ? { leaseUntil: s.leaseUntil } : {}),
