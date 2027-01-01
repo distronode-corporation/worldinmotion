@@ -204,6 +204,16 @@ const RDV_REFUSALS: Record<Exclude<RdvOutcome, "stored">, [string, string]> = {
 type LeaseStatus = "granted" | "held" | "released" | "expired" | "renewed" | "refused";
 
 /**
+ * What a connection may still do for a session that is offline and may have been another's since (`owns`):
+ * send what it sent, say what it received, read, and use its device's own rights. Nothing in here
+ * changes the session, its queue, rooms, leases, card or notices, and a frame that is not in here is not taken.
+ */
+const LATE_FRAMES: ReadonlySet<string> = new Set<ClientFrame["t"]>([
+  "send", "receipt", "blob.put", "blob.get", "peers", "cards.get", "room.history", "lease.list",
+  "roster.get", "roster.publish", "roster.fork", "invite.create", "rdv.put", "mesh.delete", "ping", "auth", "create", "join",
+]);
+
+/**
  * The relay for one mesh: a state machine with no I/O. The host feeds it connection events and a
  * clock and gives it a store; it answers by calling `send` and `close` on connections.
  */
@@ -224,6 +234,12 @@ export class MeshRelay {
    * mesh makes the next upload read the store again. No upload sums every chunk.
    */
   private blobUsed: number | undefined;
+  /**
+   * The connections that were missing when this instance was built, by the session they had (reconcile).
+   * A host that rebuilds the relay for a closing connection's last frame finds that connection's socket
+   * gone already: it still has its session, until another connection signs in for it.
+   */
+  private readonly missing = new Map<string, string>();
 
   constructor(config: RelayConfig, host: RelayHost) {
     if (config.relayUrls.length === 0) throw new TypeError("MeshRelay: at least one relay URL");
@@ -291,19 +307,26 @@ export class MeshRelay {
     this.host.setState(conn, { ...st, phase: "closed" });
     // A disconnect is not an end: the session keeps its name, queue, rooms and leases.
     if (st.phase !== "authed") return;
-    const s = this.holds(conn, st);
+    const s = this.speaksFor(conn, st);
     if (s !== undefined) this.goOffline(s);
   }
 
   /**
-   * The session an authenticated connection speaks for, or undefined once it has none: another
-   * connection has it, or it ended or was forgotten, before the host told of this one's close (see
-   * `claim`). A row with no connection counts as its own: an instance built after the socket went
-   * marked it so (reconcile) and told nobody, which the close then does.
+   * The session an authenticated connection may still speak for, or undefined once it has none:
+   * another connection has it, or it ended or was forgotten, before the host told of this one's close
+   * (see `claim`). With no connection in the row, whether it still has it is for `owns` to say.
    */
-  private holds(conn: Conn, st: ConnState): SessionRow | undefined {
+  private speaksFor(conn: Conn, st: ConnState): SessionRow | undefined {
     const s = this.store.getSession(st.sid!);
     return s !== undefined && s.ended === null && (s.conn === null || s.conn === conn.id) ? s : undefined;
+  }
+
+  /**
+   * Whether `s` is still this connection's, so that it may change it. Else another one may have had it
+   * since and left it offline, and what it holds (queued mail, leases, rooms) is for the next.
+   */
+  private owns(conn: Conn, s: SessionRow): boolean {
+    return (s.conn ?? this.missing.get(s.sid)) === conn.id;
   }
 
   /**
@@ -554,6 +577,7 @@ export class MeshRelay {
     row.kind = f.session.kind;
     row.resume = hash(f.session.resume);
     row.conn = conn.id;
+    this.missing.delete(row.sid);
     row.status = "idle";
     row.since = now;
     // A resume cursor acknowledges what the client already holds, never more than was delivered.
@@ -761,9 +785,15 @@ export class MeshRelay {
     }
     const f: ClientFrame = parsed.value;
     if (f.t === "card.set" && !fitsUtf8(text, this.limits.cardFrameBytes)) return this.error(conn, "too_large", "card is too large", f.t);
-    const s = this.holds(conn, st);
+    const s = this.speaksFor(conn, st);
     if (s === undefined) return;
     const now = this.host.now();
+    if (!this.owns(conn, s) && !LATE_FRAMES.has(f.t)) {
+      // Its `bye`, whatever it says, is only the end of that connection.
+      if (f.t !== "bye") return;
+      this.shut(conn, st, CLOSE.bye, "bye");
+      return this.goOffline(s);
+    }
     switch (f.t) {
       case "auth":
       case "create":
@@ -1120,9 +1150,10 @@ export class MeshRelay {
     this.pushPeers();
   }
 
+  /** Marks a session offline and tells the others. One marked so already (reconcile) has only to be told. */
   private goOffline(s: SessionRow): void {
-    const row = { ...s, conn: null, since: this.host.now() };
-    this.store.putSession(row);
+    const row = s.conn === null ? s : { ...s, conn: null, since: this.host.now() };
+    if (row !== s) this.store.putSession(row);
     this.pushPeer(row);
   }
 
@@ -1748,7 +1779,9 @@ export class MeshRelay {
     const open = new Set<string>();
     for (const c of this.host.connections()) open.add(c.id);
     for (const s of this.store.sessions()) {
-      if (s.conn !== null && !open.has(s.conn)) this.store.putSession({ ...s, conn: null, since: this.host.now() });
+      if (s.conn === null || open.has(s.conn)) continue;
+      this.missing.set(s.sid, s.conn);
+      this.store.putSession({ ...s, conn: null, since: this.host.now() });
     }
   }
 
