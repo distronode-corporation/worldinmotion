@@ -32,6 +32,21 @@ const PANE = {
   },
 } as const
 
+const FOLDS = ['offline', 'relayed', 'quiet', 'leases', 'peers']
+
+/** The label of one of the pane's folds, or undefined when its section is empty and so not drawn. */
+const foldLabel = async (ui: { find: (q: never) => Promise<unknown> }, key: string) => {
+  const found = (await ui.find({ key: `fold:${key}` } as never)) as { text?: string } | undefined
+  return found?.text
+}
+
+/** The pane with every fold opened by a press, as a person opens them. */
+async function mountOpen($: Engine, surface: 'terminal' | 'desktop') {
+  const ui = await $.ui.mount({ ...PANE, surface })
+  for (const key of FOLDS) if ((await foldLabel(ui, key))?.startsWith('▸')) await ui.press({ key: `fold:${key}` })
+  return ui
+}
+
 type Call = { tool: string; args: Record<string, unknown> }
 type Responder = (args: Record<string, unknown>) => McpToolResult
 
@@ -107,6 +122,10 @@ function world(
     dropWhen?: (text: string) => string | undefined
     /** What the engine waits on before it answers a submit (starting the turn takes a while). */
     beforeSubmit?: () => Promise<void>
+    /** Whether the person has the pane open; not, when left out. */
+    isPaneShown?: () => boolean
+    /** Ops the client takes and never answers. */
+    isHanging?: (op: string) => boolean
     /** The engine's release (`$.session.version()`), or 'throws' for one that cannot say. */
     engine?: string
   } = {},
@@ -168,6 +187,7 @@ function world(
     }
     const { op, args = {}, token } = e.args as { op: string; args?: Record<string, unknown>; token?: string }
     const name = `_${op}`
+    if (options.isHanging?.(op) === true) return new Promise<never>(() => undefined)
     w.calls.push({ tool: name, args: { ...args, ...(token === undefined ? {} : { token }) } })
     // As the client: `status` answers without the token, so a tab that cannot link learns why.
     if (op !== 'hello' && op !== 'status' && token !== w.token) return { value: fail('worldinmotion: internal operations need the token from hello') }
@@ -195,7 +215,7 @@ function world(
     return { value: undefined }
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.panes', () => ({ value: [] }))
+  on('ui.panes', () => ({ value: options.isPaneShown?.() === true ? [{ id: 'wim', isPlaced: true } as never] : [] }))
   on('agent.list', () => ({
     value: w.agents.map(agent => ({ description: '', type: 'teammate', status: 'idle' as const, ...agent })),
   }))
@@ -1336,7 +1356,7 @@ test('the pane lists peers, pauses and the held queue, and its buttons write app
   expect(ran.text).toContain('opened')
 
   for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ ...PANE, surface })
+    const ui = await mountOpen($, surface)
     expect((await ui.find({ type: 'Text', text: /reviewer@laptop/ }))?.text).toBe(
       'reviewer@laptop  claude-code  idle  #ci  cwd=/src/app branch=main',
     )
@@ -1370,6 +1390,7 @@ test('the pane lists peers, pauses and the held queue, and its buttons write app
   expect(w.files.get(`${HELD_DIR}/${h2}.refuse`)).toBe('')
   expect([...w.files.keys()].filter(path => path.startsWith(`${HELD_DIR}/`))).toHaveLength(3)
   expect(w.wire.length).toBe(before)
+  // Nothing is held any more; the pause still stands.
   expect(await ui.find({ type: 'Text', text: /Held for your approval \(0\)/ })).toBeDefined()
   await ui.unmount()
 })
@@ -1417,7 +1438,7 @@ test('the pane shows a set per sending device and Approve all marks exactly the 
   expect(w.files.get(`${HELD_DIR}/${p1}.refuse`)).toBe('')
   await ui.press({ key: 'refuseSet:device:D3' })
   expect(w.files.get(`${HELD_DIR}/${c1}.refuse`)).toBe('')
-  expect(await ui.find({ type: 'Text', text: /Held for your approval \(0\)/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Held for your approval/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -1493,6 +1514,250 @@ test('a held id that is not a ULID, or a client that names no held directory, wr
   expect([...w.files.keys()].some(path => /\.(approve|refuse)$/.test(path))).toBe(false)
 })
 
+/** One row as the client's `board` op answers it. */
+const boardRow = (address: string, state: string, says: string, words = '', extra: object = {}) => ({ address, device: address.split('@')[1], kind: 'claude-code', state, says, words, needs_person: ['needs_you', 'no_news', 'stopped'].includes(state), ...extra })
+const NEEDS = [boardRow('api@desktop', 'needs_you', 'Waiting for you, 6 min', 'asks to run a command', { folder: 'billing', branch: 'fix' }), boardRow('tests@desktop', 'no_news', 'No news for 14 min')]
+const RUNS = [boardRow('web@desktop', 'working', 'Working', 'Agent says "Fixing the login test" (3 min ago)'), boardRow('docs@desktop', 'idle', 'Idle, 25 min')]
+const boardOf = (rows: object[], extra: object = {}) => json({ need: '', rows, devices: [{ device: 'desktop', busy: '2 of 4 busy' }], scope: '', ...extra })
+type Drawn = { type?: string; props?: Record<string, unknown>; children?: unknown }
+/**
+ * The drawn tree as plain text, `width` characters wide: Boxes as rows and columns with their gaps,
+ * widths and indents, a Text cut or wrapped at its room, a Button as its label, with brackets unless it is plain.
+ */
+function picture(node: unknown, width: number): string[] {
+  if (Array.isArray(node)) return node.flatMap(one => picture(one, width))
+  if (typeof node === 'string' || typeof node === 'number') return [String(node)]
+  if (typeof node !== 'object' || node === null) return []
+  const { type, props = {}, children } = node as Drawn
+  const kids = (Array.isArray(children) ? children : [children]).filter(one => one !== null && one !== undefined && typeof one !== 'boolean')
+  if (type === 'Button') return [props.plain === true ? String(props.label) : `[ ${String(props.label)} ]`]
+  if (type === 'Text') {
+    const text = kids.join('')
+    if (text.length <= width) return [text]
+    if (props.wrap === 'end') return [`${text.slice(0, width - 1)}…`]
+    return text.match(new RegExp(`.{1,${width}}(?: |$)`, 'g')) ?? [text]
+  }
+  const [gap, pad, own] = [Number(props.gap ?? 0), Number(props.paddingLeft ?? 0), Number(props.width ?? width)]
+  if (props.flexDirection === 'column') {
+    const blocks = kids.map(one => picture(one, own - pad)).filter(block => block.length > 0)
+    return blocks.flatMap((block, n) => [...(n > 0 ? Array<string>(gap).fill('') : []), ...block]).map(line => (line === '' ? '' : ' '.repeat(pad) + line))
+  }
+  let line = ''
+  for (const one of kids) {
+    const at = line === '' ? 0 : line.length + gap
+    const room = Number((one as Drawn).props?.width ?? own - pad - at)
+    line = line.padEnd(at) + (picture(one, room)[0] ?? '').padEnd((one as Drawn).props?.width === undefined ? 0 : room)
+  }
+  return [' '.repeat(pad) + line.trimEnd()]
+}
+
+/** The pane at a width, as plain text. */
+async function paneAt($: Engine, columns: number, placement: 'dock' | 'inline' | 'widget' = 'dock') {
+  const ui = await $.ui.mount({ ...PANE, surface: placement === 'widget' ? 'desktop' : 'terminal', props: { ...PANE.props, bodyColumns: columns, placement } } as never)
+  const lines = async () => picture(await (ui as unknown as { drawn: () => Promise<unknown> }).drawn(), columns)
+  return { ui: ui as unknown as Awaited<ReturnType<typeof mountOpen>>, lines }
+}
+
+test('the pane starts with the board: what needs the person, then what is held, then the rest, in both forms', async ($, on) => {
+  const gone = Array.from({ length: 50 }, (_, n) => boardRow(`old${n}@desktop`, 'offline', 'Offline, 3 h'))
+  const more = Array.from({ length: 8 }, (_, n) => boardRow(`run${n}@desktop`, 'working', 'Working', 'editing files'))
+  const held = [{ id: ulidOf(950), from: 'ci@build', kind: 'msg', at: 0, preview: 'the nightly build is red', set: 'device:D9', set_title: 'device build' }]
+  const w = world(on, {
+    tools: {
+      _board: () => boardOf([...NEEDS, ...RUNS, ...more, ...gone], { need: '2 need you' }),
+      _held: () => json({ held }),
+      _peers: () => json({ peers: [{ address: 'web@desktop', kind: 'claude-code', status: 'busy', rooms: [] }, { address: 'term@desktop', kind: 'cli', status: 'idle', rooms: [] }] }),
+      _leases: () => json({ leases: [{ name: 'deploy', holder: 'web@desktop', expires_at: 60_000 }] }),
+    },
+  })
+  mock.clock(on)
+  await $.session.start(START)
+  await $.command.run(WIM)
+  // At the top: who needs the person, then what is held for them. All of it shows without scrolling.
+  const wide = await paneAt($, 100)
+  expect(await wide.lines()).toEqual([
+    '2 need you',
+    '! api@desktop           Waiting for you, 6 min      asks to run a command',
+    '! tests@desktop         No news for 14 min',
+    '',
+    'Held for your approval (1)',
+    'From device build: 1 message, 0s ago. Read them together: they are decided as one.',
+    '1 of 1  ci@build  msg  0s ago: the nightly build is red',
+    '[ Approve only this one ][ Refuse only this one ]',
+    '[ Approve all 1 ][ Refuse all 1 ]',
+    '',
+    '  web@desktop           Working                     Agent says "Fixing the login test" (3 min ago)',
+    '  docs@desktop          Idle, 25 min',
+    ...more.map((_, n) => `  run${n}@desktop          Working                     editing files`),
+    '',
+    '▸ 50 offline',
+    '▸ Leases (1)',
+    '▸ Other peers (1)',
+    '',
+    '[ Refresh ]  This session: builder@desk',
+  ])
+  await wide.ui.unmount()
+  const narrow = await paneAt($, 60, 'inline')
+  expect((await narrow.lines()).slice(0, 18)).toEqual([
+    '2 need you',
+    '! api@desktop  Waiting for you, 6 min',
+    '    asks to run a command',
+    '! tests@desktop  No news for 14 min',
+    '',
+    'Held for your approval (1)',
+    'From device build: 1 message, 0s ago. Read them together: ',
+    'they are decided as one.',
+    '1 of 1  ci@build  msg  0s ago: the nightly build is red',
+    '[ Approve only this one ][ Refuse only this one ]',
+    '[ Approve all 1 ][ Refuse all 1 ]',
+    '',
+    '  web@desktop  Working',
+    '    Agent says "Fixing the login test" (3 min ago)',
+    '  docs@desktop  Idle, 25 min',
+    '  run0@desktop  Working',
+    '    editing files',
+    '  run1@desktop  Working',
+  ])
+  await narrow.ui.unmount()
+  // The small form of a minimized pane: what needs the person, and nothing to press but the names.
+  const small = await paneAt($, 40, 'widget')
+  expect(await small.lines()).toEqual(['2 need you', '! api@desktop  Waiting for you, 6 min', '    asks to run a command', '! tests@desktop  No news for 14 min'])
+  await small.ui.unmount()
+  // Only the client works anything out: it was asked once, with the room the words have.
+  expect(w.calls.filter(c => c.tool === '_board').map(c => c.args.columns)).toEqual([56])
+})
+
+test('a press on a row shows its program, folder and branch, a press on a fold what is in it, and the board decides nothing', async ($, on) => {
+  const long = boardRow('a-very-long-session-name-indeed@desktop', 'idle', 'Idle, 2 h')
+  const w = world(on, { tools: { _board: () => boardOf([...NEEDS, long, boardRow('old@desktop', 'offline', 'Offline, 3 h', 'Agent says "Done" (3 h ago)')], { need: '2 need you' }) } })
+  const clock = mock.clock(on)
+  await $.session.start(START)
+  await $.command.run(WIM)
+  const { ui, lines } = await paneAt($, 100)
+  const all = async () => (await lines()).join('\n')
+  expect(await all()).not.toMatch(/billing|old@desktop|program/)
+  // Shortened in the middle: its start and its device still tell it apart. One line each.
+  expect(await lines()).toContain('  a-very-lon…d@desktop  Idle, 2 h')
+  await ui.press({ key: 'row:api@desktop' })
+  expect(await lines()).toContain('    program claude-code, folder billing, branch fix')
+  await ui.press({ key: 'fold:offline' })
+  expect(await all()).toMatch(/▾ 1 offline\n {4}old@desktop +Offline, 3 h +Agent says "Done" \(3 h ago\)/)
+  await ui.press({ key: 'row:api@desktop' })
+  await ui.press({ key: 'fold:offline' })
+  expect(await all()).not.toMatch(/billing|old@desktop/)
+  // What was delivered keeps to one line each too.
+  w.files.set(...item(1, `a long message ${'and more '.repeat(20)}`))
+  await clock.advance(250)
+  await clock.settle()
+  const recent = await lines()
+  expect(recent.slice(recent.indexOf('Recent') + 1)).toEqual([expect.stringMatching(/^reviewer@laptop {2}msg .*…$/), '', '▸ 1 offline', '', '[ Refresh ]  This session: builder@desk'])
+  // Names, one fold and Refresh: nothing that approves, answers or starts anything.
+  const buttons = (await (ui as unknown as { findAll: (q: object) => Promise<{ key?: string }[]> }).findAll({ type: 'Button' })).map(one => one.key)
+  expect(buttons).toEqual(['row:api@desktop', 'row:tests@desktop', 'row:a-very-long-session-name-indeed@desktop', 'fold:offline', 'refresh'])
+  expect([...w.files.keys()].filter(path => path.startsWith(HELD_DIR))).toEqual([])
+  await ui.unmount()
+})
+
+test('sessions of several devices stand under their device, as in wim board, and an empty board says so', async ($, on) => {
+  const far = boardRow('build@server', 'working', 'Working', 'not shared')
+  let answer = boardOf([NEEDS[0]!, far, ...RUNS], { need: '1 needs you', devices: [{ device: 'desktop', busy: '1 of 4 busy' }, { device: 'server', busy: '1 of 1 busy' }, { device: 'attic', busy: '' }], scope: 'This computer only: the connection to the relay is down. It is tried again.' })
+  world(on, { tools: { _board: () => answer } })
+  mock.clock(on)
+  await $.session.start(START)
+  await $.command.run(WIM)
+  const { ui, lines } = await paneAt($, 100)
+  expect((await lines()).slice(0, 12)).toEqual([
+    '1 needs you',
+    '! api@desktop           Waiting for you, 6 min      asks to run a command',
+    '',
+    'desktop  1 of 4 busy',
+    '  web@desktop           Working                     Agent says "Fixing the login test" (3 min ago)',
+    '  docs@desktop          Idle, 25 min',
+    '',
+    'server  1 of 1 busy',
+    '  build@server          Working                     not shared',
+    '',
+    'This computer only: the connection to the relay is down. It is tried again.',
+    '',
+  ])
+  answer = boardOf(RUNS)
+  await ui.press({ key: 'refresh' })
+  expect((await lines())[0]).toBe('No session needs you')
+  answer = boardOf([])
+  await ui.press({ key: 'refresh' })
+  expect(await lines()).toEqual(['No agent session.', '', '[ Refresh ]  This session: builder@desk'])
+  await ui.unmount()
+})
+
+test('a board that cannot be read says why, keeps the other parts, and is never shown as it was', async ($, on) => {
+  const clock = mock.clock(on)
+  let answer: () => McpToolResult = () => boardOf(NEEDS, { need: '2 need you' })
+  world(on, { isPaneShown: () => true, tools: { _board: () => answer(), _leases: () => json({ leases: [{ name: 'deploy', holder: 'a@b', expires_at: 60_000 }] }) } })
+  await $.session.start(START)
+  await $.command.run(WIM)
+  const { ui, lines } = await paneAt($, 100)
+  const top = async () => (await lines())[0]
+  expect(await top()).toBe('2 need you')
+  const rest = ['', '▸ Leases (1)', '', '[ Refresh ]  This session: builder@desk']
+  for (const [bad, why] of [
+    [() => ({ content: [{ type: 'text', text: "EACCES: permission denied, scandir 'sessions'." }], isError: true }), "EACCES: permission denied, scandir 'sessions'"],
+    [() => json({ rows: 'x' }), 'the client answered something else'],
+  ] as [() => McpToolResult, string][]) {
+    answer = bad
+    await clock.advance(4000)
+    expect(await lines(), why).toEqual([`The board cannot be read: ${why}.`, ...rest])
+  }
+  answer = () => boardOf(NEEDS, { need: '2 need you' })
+  await clock.advance(4000)
+  expect(await top()).toBe('2 need you')
+  await ui.unmount()
+})
+
+test('a board that no answer came for, or that is from before the pane was closed, is not drawn', async ($, on) => {
+  const clock = mock.clock(on)
+  let isShown = true
+  let isHanging = false
+  const w = world(on, { isPaneShown: () => isShown, isHanging: op => isHanging && op === 'board', tools: { _board: () => boardOf(NEEDS, { need: '2 need you' }) } })
+  await $.session.start(START)
+  await $.command.run(WIM)
+  const asked = () => w.calls.filter(c => c.tool === '_board').length
+  const { ui } = await paneAt($, 100)
+  // Open: asked again every 4 seconds, so what shows is never 5 seconds old.
+  expect(asked()).toBe(1)
+  await clock.advance(12_000)
+  expect(asked()).toBe(4)
+  // Closed: nothing is asked. Open again: not what it was then.
+  isShown = false
+  await clock.advance(60_000)
+  expect(asked()).toBe(4)
+  await ui.unmount()
+  const again = await paneAt($, 100)
+  expect((await again.lines())[0]).toBe('Reading the board...')
+  isShown = true
+  await clock.advance(4000)
+  expect((await again.lines())[0]).toBe('2 need you')
+  // The client takes the question and says nothing: one period later the old answer is gone.
+  isHanging = true
+  await clock.advance(8000)
+  expect((await again.lines())[0]).toBe('The board cannot be read: the client has not answered yet.')
+  // None of it was a turn, a message or anything the model reads.
+  expect(w.submitted).toEqual([])
+  expect(w.toasts).toEqual([])
+  await again.ui.unmount()
+})
+
+test('a Claude Code that would ask about each read is not asked to', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on, { isPaneShown: () => true, engine: '2.1.312', tools: { _board: () => boardOf(NEEDS) } })
+  await $.session.start(START)
+  await $.command.run(WIM)
+  await clock.advance(20_000)
+  const { ui, lines } = await paneAt($, 100)
+  expect((await lines())[0]).toBe('The board cannot be read: it needs Claude Code 2.1.321 or later.')
+  expect(w.calls.some(c => c.tool === '_board')).toBe(false)
+  await ui.unmount()
+})
+
 test('a mark that cannot be written is reported, not claimed', async ($, on) => {
   world(on, {
     tools: { _peers: () => json({ peers: [] }), _held: () => json({ held: [{ id: ulidOf(904), from: 'a@b', kind: 'msg', at: 0, preview: 'y' }] }), _leases: () => json({ leases: [] }) },
@@ -1544,7 +1809,7 @@ test('a relayed item never starts a turn: it waits in the pane until the person 
   expect(w.toasts).toEqual(['worldinmotion: 1 relayed item in the inbox (/wim)'])
   expect(w.files.get(`${SPOOL}/cursor`)).toBe('000000000004.json')
 
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await mountOpen($, 'terminal')
   expect(await ui.find({ type: 'Text', text: /pipeline 812 failed/ })).toBeDefined()
   await ui.press({ key: 'deliver:000000000004.json' })
   await clock.settle()
@@ -1626,14 +1891,14 @@ test('quiet notices never start a turn while idle: an untrusted or over-limit de
   expect(w.submitted).toHaveLength(0)
 
   // Shown in the pane, in a section of its own (not labelled relayed), the notice line without its frame.
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: 'Relayed by bots and gateways (0 not shown to Claude)' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'Quiet notices: they start no turn (6 not shown to Claude)' })).toBeDefined()
+  const ui = await mountOpen($, 'terminal')
+  expect(await foldLabel(ui, 'relayed')).toBeUndefined()
+  expect(await foldLabel(ui, 'quiet')).toBe('▾ Quiet notices: they start no turn (6 not shown to Claude)')
   expect(await ui.find({ type: 'Text', text: /bob@laptop-b {2}\d+s: no idle notice came for bob@laptop-b within 12 hours/ })).toBeDefined()
   // Dismiss tells the client, as for a relayed item.
   await ui.press({ key: 'dismiss:000000000004.json' })
   expect([...w.files.keys()].filter(path => path.startsWith(`${DISMISS_DIR}/`))).toEqual([`${DISMISS_DIR}/${ulidOf(4)}.dismiss`])
-  expect(await ui.find({ type: 'Text', text: 'Quiet notices: they start no turn (5 not shown to Claude)' })).toBeDefined()
+  expect(await foldLabel(ui, 'quiet')).toBe('▾ Quiet notices: they start no turn (5 not shown to Claude)')
   expect(w.submitted).toHaveLength(0)
   await ui.unmount()
 })
@@ -1666,8 +1931,8 @@ test('a quiet notice is appended while busy, and never submitted then or at the 
   // Not named as a late item either: no turn is started for it at all.
   expect(w.submitted).toHaveLength(0)
 
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: 'Quiet notices: they start no turn (0 not shown to Claude)' })).toBeDefined()
+  const ui = await mountOpen($, 'terminal')
+  expect(await foldLabel(ui, 'quiet')).toBe('▾ Quiet notices: they start no turn (0 not shown to Claude)')
   expect(await ui.find({ type: 'Text', text: /the watch lapsed.* {2}\(shown\)$/ })).toBeDefined()
   expect(await ui.find({ key: 'deliver:000000000004.json' })).toBeUndefined()
   await ui.unmount()
@@ -1821,8 +2086,8 @@ test('a notice that names no watch never starts a turn, whatever it says: an all
   await clock.settle()
   expect(w.submitted).toHaveLength(0)
 
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: 'Quiet notices: they start no turn (5 not shown to Claude)' })).toBeDefined()
+  const ui = await mountOpen($, 'terminal')
+  expect(await foldLabel(ui, 'quiet')).toBe('▾ Quiet notices: they start no turn (5 not shown to Claude)')
   expect(await ui.find({ type: 'Text', text: /^anything-goes@laptop-b {2}\d+s: A message from anything-goes@laptop-b could not be read/ })).toBeDefined()
   await ui.unmount()
 })
@@ -1921,8 +2186,8 @@ test('a quiet notice behind a message in the same idle pass waits for a later pa
   await clock.settle()
   expect(w.submitted).toHaveLength(1)
   expect(w.files.get(`${SPOOL}/cursor`)).toBe('000000000004.json')
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: 'Quiet notices: they start no turn (1 not shown to Claude)' })).toBeDefined()
+  const ui = await mountOpen($, 'terminal')
+  expect(await foldLabel(ui, 'quiet')).toBe('▾ Quiet notices: they start no turn (1 not shown to Claude)')
   await ui.unmount()
 })
 
@@ -1934,7 +2199,7 @@ test("Give to Claude on a quiet notice writes busy-mesh first, and starts nothin
   w.files.set(...LAPSE)
   await clock.advance(250)
   await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await mountOpen($, 'terminal')
 
   isDenied = true
   await ui.press({ key: 'deliver:000000000004.json' })
@@ -2122,9 +2387,9 @@ test('a relayed item stored before the upgrade (no isQuiet) is still a relayed i
   // The module reloads: what it stored stands, read by the new code.
   await $.session.start(START)
   await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: 'Relayed by bots and gateways (1 not shown to Claude)' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'Quiet notices: they start no turn (0 not shown to Claude)' })).toBeDefined()
+  const ui = await mountOpen($, 'terminal')
+  expect(await foldLabel(ui, 'relayed')).toBe('▾ Relayed by bots and gateways (1 not shown to Claude)')
+  expect(await foldLabel(ui, 'quiet')).toBeUndefined()
   await ui.press({ key: 'deliver:000000000004.json' })
   await clock.settle()
   expect(w.submitted).toHaveLength(1)
@@ -2575,7 +2840,7 @@ test('a relayed item behind a kept message waits in the spool until the kept one
   // passes it, and a dismiss before that would be lost.
   expect(session.appended()).toHaveLength(0)
   expect(w.toasts).toHaveLength(0)
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await mountOpen($, 'terminal')
   expect(await ui.find({ key: 'dismiss:000000000002.json' })).toBeUndefined()
   await ui.unmount()
 
@@ -2587,7 +2852,7 @@ test('a relayed item behind a kept message waits in the spool until the kept one
   expect(w.submitted[0]).not.toContain('pipeline 812 failed')
   expect(w.toasts).toEqual(['worldinmotion: 1 relayed item in the inbox (/wim)'])
   expect(w.files.get(`${SPOOL}/cursor`)).toBe('000000000002.json')
-  const after = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const after = await mountOpen($, 'terminal')
   expect(await after.find({ key: 'dismiss:000000000002.json' })).toBeDefined()
   await after.unmount()
 })
@@ -2601,7 +2866,7 @@ test("a relayed item the person hands over while a Stop stands gets its button b
   await clock.advance(250)
   await clock.settle()
   isStopped = true
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await mountOpen($, 'terminal')
   await ui.press({ key: 'deliver:000000000004.json' })
   await clock.settle()
   expect(w.dropped).toHaveLength(1)
@@ -3109,7 +3374,7 @@ test('no read mark for a dropped turn until it is handed over, for a relayed ite
   await clock.advance(250)
   await clock.settle()
   expect(readMarks(w)).toEqual([`${ulidOf(1)}.read`])
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await mountOpen($, 'terminal')
   await ui.press({ key: 'deliver:000000000002.json' })
   await clock.settle()
   expect(readMarks(w)).toEqual([`${ulidOf(1)}.read`, `${ulidOf(2)}.read`])

@@ -465,6 +465,7 @@ block of JSON):
 | `held` | `{}` | `{ held: [{ id, from, kind, at, preview }] }` |
 | `confirm` | `{ ids }` | `{ approved: [id] }`: has Claude Code ask the person, in its own form, whether to approve these held items, and approves on a yes those that did not change meanwhile. The form has each item's text, at most 4,000 characters of it with the cut said, and items that do not fit one form together are asked about in several. Refused when the keys are in the signer, whose decision it takes then. For a task held because the session does not ask (SECURITY-MODEL section 7.2); the model cannot answer the form |
 | `leases` | `{}` | `{ leases: [{ name, holder, expires_at }] }` (`expires_at` in ms; `name` is the plain name when this device knows it, else the key) |
+| `board` | `{ columns? }` (how many a row's words get) | `{ need, rows: [{ address, device, kind, state, says, words, needs_person, folder?, branch? }], devices: [{ device, busy }], scope }`: the board in finished words, from the same function and in the same order as `wim board`, for the pane, which only draws it. It reads files and what the session already knows of its peers, and asks the relay nothing |
 | `status` | `{}` | `{ address, device, mesh, relay, signer, held, state_dir, state_dir_why }` for an open session (`relay` is `connected` or `connecting`; `signer` says whether the keys are in the signer), else `{ problem, state_dir, state_dir_why }`. `/wim status` prints it |
 | `permit` | `{ tool, input, cwd }` (`input`: the tool's input as JSON text) | the output of a `PermissionRequest` hook: `{ hookSpecificOutput: { hookEventName, decision } }` once the person decided at the device they chose, else `{}`, which decides nothing. Called by the plugin's hook in `hooks.json`, not by the mod, so it carries no token; it answers only about the call it is given |
 | `permit-done` | `{ tool, input }` | `{ ok: true }`: that call was decided here, so the open request for it is closed at the other device; of several same calls, none is before all of them were decided |
@@ -900,8 +901,10 @@ receipt from it arrives.
   and answers `{ isDelivered }` with the relay's status. Other sends pass to the engine.
 - **ListAgents.** A `tool.call` hook on `ListAgents` appends the mesh's peers to the result, marked
   `kind: worldinmotion`.
-- **Pane.** `/wim` opens a pane: peers (status, rooms), the last messages, the held queue with
-  approve and refuse, and current leases.
+- **Pane.** `/wim` opens a pane: the board (the `board` op), the held queue with approve and refuse
+  right after the sessions that need the person, the last messages, and folded: offline sessions, relayed and
+  quiet items, leases, other peers. While it is open, a timer asks for the board every 4 seconds. A
+  failed, late or old answer is never left standing: the pane says that the board cannot be read.
 - **Remote approvals.** `hooks.json` has a `PermissionRequest` hook of type `mcp_tool` that calls
   `_internal` `permit`. Claude Code runs it beside its own dialog and takes the first answer; when
   the person answers here it aborts the hook on a plain no or Escape, and on neither a yes nor a no with

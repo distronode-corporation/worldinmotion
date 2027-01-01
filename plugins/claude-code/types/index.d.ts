@@ -129,6 +129,32 @@ export type WimHeldSet = { key: string; title: string; items: WimHeld[]; first: 
 /** A loop breaker pause the client reports: who tripped it, the rule with its numbers, and how it ends. */
 export type WimPaused = { from: string; why: string; ends: string }
 
+/** One session on the board, in the client's words (`wim board`): the pane works out none of them. */
+export type WimBoardRow = {
+  address: string
+  device: string
+  kind: string
+  /** The state's own word, which only picks a color: `says` tells it. */
+  state: string
+  says: string
+  words: string
+  needsPerson: boolean
+  folder?: string
+  branch?: string
+}
+
+/** The board as the client answered it: rows in the order of `wim board`, and the headings of several devices. */
+export type WimBoard = {
+  need: string
+  rows: WimBoardRow[]
+  devices: { device: string; busy: string }[]
+  /** Why other devices are missing; '' when none is. */
+  scope: string
+}
+
+/** When the board was last asked for, and what came: the board, or why there is none. */
+export type WimBoardSeen = { at: number; board?: WimBoard; why?: string }
+
 export type WimLease = { name: string; holder: string; expiresAt: number }
 
 /** What the pane draws besides the delivered items. */
@@ -171,6 +197,9 @@ declare module 'claude-code' {
       handed: Shaped<string[]>
       recent: Shaped<WimItem[]>
       panel: Shaped<WimPanel>
+      boardSeen: Shaped<WimBoardSeen | null>
+      /** The pane's folds and board rows the person opened. */
+      unfolded: Shaped<string[]>
       relayed: Shaped<WimRelayed[]>
       /** This session was told its Claude Code is older than 2.1.321. */
       engineWarned: boolean

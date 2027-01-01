@@ -270,14 +270,14 @@ describe("wim board", () => {
 describe("the board tool", () => {
   async function server(o: Partial<McpOptions> = {}) {
     const { device, mesh, relay } = await place();
-    const s = new WimMcp({ channel: false, internalTools: true, version: "test", session: sessionOpts(device, mesh.dir.split(/[\\/]/).at(-1)!, relay, { name: "web", kind: "claude-code" }), ...o });
+    const s = new WimMcp({ channel: false, internalTools: true, version: "test", session: sessionOpts(device, mesh.dir.split(/[\\/]/).at(-1)!, relay, { name: "web", kind: "claude-code" }), stateDir: { path: device.root, why: "test" }, ...o });
     cleanup.push(() => s.close());
     const session = (await s.start())!;
     const call = async (name: string, args: Record<string, unknown>) => {
       const r = await s.call(name, args, undefined, async () => undefined);
       return { error: r.isError === true, text: (r.content as { text: string }[]).map((c) => c.text).join("\n"), json: r.structuredContent };
     };
-    return { s, session, call, mesh };
+    return { s, session, call, mesh, device, relay };
   }
 
   it("writes the agent's line, and refuses one with a secret with no way around it", async () => {
@@ -296,6 +296,37 @@ describe("the board tool", () => {
     expect((await call("board", { action: "add", text: "x" })).error).toBe(true);
     expect(await readSaid(session.files)).toMatchObject({ text: "Which database?" });
     expect((await call("_internal", { op: "hello", args: { claudeSessionId: "c1" } })).json).toMatchObject({ board: true });
+  });
+
+  it("gives the plugin's pane the board in the words and the order of wim board, this session included", async () => {
+    const { session, call, mesh, device, relay } = await server({});
+    const { token } = (await call("_internal", { op: "hello", args: { claudeSessionId: "c1" } })).json as { token: string };
+    const board = async (args: object = {}) => await call("_internal", { op: "board", args, token });
+    await turnBegan(session.files, Date.now(), FS, false);
+    await say(session.files, "Fixing the login test, which takes a while to explain in full", false, Date.now(), FS);
+    await put(mesh, { name: "api", work: { state: "needs_you", why: "permission", doing: "command", since: Date.now() - 6 * MIN } });
+    await put(mesh, { name: "old", work: { state: "idle" }, live: false });
+    const seen = (await board()).json as { need: string; rows: Array<Record<string, unknown>>; devices: unknown[]; scope: string };
+    // This process runs "web" itself, and does not take it for offline.
+    expect(seen.rows.map((r) => [r["address"], r["says"], r["words"], r["needs_person"]])).toEqual([
+      ["api@desktop", "Waiting for you, 6 min", "asks to run a command", true],
+      ["web@desktop", "Working", 'Agent says "Fixing the login test, which takes a while to explain in full" (under 1 min ago)', false],
+      ["old@desktop", expect.stringMatching(/^Offline, /), "", false],
+    ]);
+    expect(seen).toMatchObject({ need: "1 needs you", devices: [{ device: "desktop", busy: "1 of 2 busy" }], scope: "" });
+    // Word for word what the command prints.
+    const t = term(device.root, relay, { now: Date.now });
+    expect(await run(t, "board")).toBe(0);
+    for (const r of seen.rows) for (const key of ["address", "says", "words"]) expect(said(t)).toContain(r[key]);
+    expect(said(t)).toContain("SESSIONS  1 needs you");
+    // Cut to the room the pane has; none of it is asked without the token, and a directory that cannot be read is an error.
+    expect(((await board({ columns: 50 })).json as typeof seen).rows[1]!["words"]).toMatch(/^Agent says "Fixing .*…" \(under 1 min ago\)$/);
+    expect((await call("_internal", { op: "board", args: {} })).error).toBe(true);
+    await fs.rename(mesh.sessionsDir, `${mesh.sessionsDir}.aside`);
+    await fs.writeFile(mesh.sessionsDir, "");
+    expect((await board()).error).toBe(true);
+    await fs.rm(mesh.sessionsDir);
+    await fs.rename(`${mesh.sessionsDir}.aside`, mesh.sessionsDir);
   });
 
   it("a session opens although its status cannot be written", async () => {

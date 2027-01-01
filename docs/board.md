@@ -26,6 +26,52 @@ life.
   your mesh has other devices it asks the relay for those too, and says so when it cannot reach it.
 - Nothing about your sessions leaves the computer until you turn sharing on (below).
 
+## In Claude Code: the `/wim` pane
+
+`/wim` opens the plugin's pane with the board at the top. It works in the terminal and in local
+sessions of the Code tab of the Claude Desktop app, docked beside the conversation or above the prompt. The
+app's ordinary chat loads no such plugin, so there is no pane there.
+
+```
+2 need you
+! api@desktop           Waiting for you, 6 min      asks to run a command
+! tests@desktop         No news for 14 min
+
+Held for your approval (1)
+From device build: 1 message, 2 min ago. Read them together: they are decided as one.
+1 of 1  ci@build  msg  2 min ago: the nightly build is red
+[ Approve only this one ][ Refuse only this one ]
+[ Approve all 1 ][ Refuse all 1 ]
+
+  web@desktop           Working                     Agent says "Fixing the login test" (3 min ago)
+  docs@desktop          Idle, 25 min
+
+▸ 50 offline
+▸ Leases (1)
+
+[ Refresh ]  This session: web@desktop
+```
+
+In a narrow pane the words go under the name:
+
+```
+2 need you
+! api@desktop  Waiting for you, 6 min
+    asks to run a command
+! tests@desktop  No news for 14 min
+
+  web@desktop  Working
+    Agent says "Fixing the login test" (3 min ago)
+```
+
+- What needs you comes first, then messages held for your approval, then everything else. Sessions of several
+  devices stand under their device.
+- A press on a name shows its program, folder and branch. A press on a line with `▸` opens it.
+- While the pane is open, the board is never older than 5 seconds. Reading it starts no turn and puts
+  nothing into the conversation. While the pane is closed, nothing is read for it.
+- When the board cannot be read, the pane says so instead of showing an old one.
+- Nothing in the board approves, answers or starts anything.
+
 ## What the states mean
 
 | state | meaning |

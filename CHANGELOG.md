@@ -25,6 +25,10 @@ body line with a bracket.
   on its own. What your sessions do is
   then encrypted for the devices you trust, and the other devices of the mesh no longer see these
   sessions' folder and branch. `wim board slots` sets how many sessions a device's heading counts of.
+- **The `/wim` pane in Claude Code starts with the board.** Sessions that need you are at the top, then messages
+  held for your approval, then the sessions that run. Offline sessions, leases and quiet notices are one line
+  each that opens with a press. While the pane is open, the board is never older than 5 seconds, and reading it
+  starts no turn. It works in the terminal and in the Code tab of the Claude Desktop app.
 - **`wim codex desktop-wake` wakes a chat in the ChatGPT desktop app, on macOS and Linux
   (experimental).** You choose one chat by its id. When a message from a device you trust waits, wim
   queues one fixed notice for that chat with the app's own `codex queue` and opens its wake link. The

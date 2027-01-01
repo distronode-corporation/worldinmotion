@@ -1274,9 +1274,10 @@ readable by this user account alone, since the directory is (mode 0700; on Windo
   and when. `wim mcp` writes it, after the secret filter a message goes through; that filter cannot know every
   private detail.
 
-`wim board` and `wim events`, and so VS Code, read them; nothing of them is sent. They are only shown and decide
-nothing. Any program that runs as the person, an agent included, can read them, and can write them and so
-show a false state.
+`wim board`, `wim events` (and so VS Code) and the plugin's `/wim` pane read them. Nothing of them is sent
+until the person turns sharing on (`wim board share on`, above). They are only shown and decide nothing.
+Any program that runs as the person, an agent included, can read them, and can write them and so show a
+false state.
 
 The VS Code extension can also start a turn in an idle Antigravity agent panel, behind an
 experimental setting that is off by default (`worldinmotion.experimental.agyWake`,

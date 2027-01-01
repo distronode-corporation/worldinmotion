@@ -14,10 +14,11 @@ import { z } from "zod";
 import { BOARD_FILE, boardCommand, busyText, groups, otherRows, readBoardSettings, RELAY_AGAIN_MS, SHARE_FILE, sharesWork, shareTerms } from "../src/board.ts";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { runEvents } from "../src/events.ts";
+import { WimMcp } from "../src/mcp.ts";
 import { createMesh, decideJoin, issueInvite, joinMesh, revokeDevice } from "../src/admin.ts";
 import { MeshFiles, type Policy } from "../src/mesh.ts";
 import { beatDue, CARD_BEAT_MS, cardWork, sameWork, say, sayRefusal, SILENT_COMMAND_MS, SILENT_MS, theirWork, turnBegan, WORK_FILE, type Shown, type Work } from "../src/work.ts";
-import { cardsSent, FS, knowsPrekey, makeMesh, newDevice, openSession, RELAY, RelayHarness, run, said, sleep, term, until, windowOpen, type TestDevice } from "./helpers.ts";
+import { cardsSent, FS, knowsPrekey, makeMesh, newDevice, openSession, RELAY, RelayHarness, run, said, sessionOpts, sleep, term, until, windowOpen, type TestDevice } from "./helpers.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -415,6 +416,7 @@ describe("sharing between real sessions", () => {
     const row = () => near.knownPeers().find((p) => p.address === "web@one");
     const refused = (): boolean => (web as unknown as { myCard: unknown }).myCard === undefined;
     await write(web, working({ state: "needs_you", why: "permission" }));
+    await fs.writeFile(web.files.presencePath, "busy");
     refusing = true;
     await pass(61_000);
     const sent = count();
@@ -425,7 +427,8 @@ describe("sharing between real sessions", () => {
     expect(count()).toBe(sent);
     await pass(31_000);
     expect(count()).toBe(sent + 1);
-    await until(() => row()?.work?.why !== "not_shared", 5000, "the state after all");
+    await until(() => row()?.work?.state === "needs_you", 5000, "the permission request after all");
+    expect(row()?.work).toMatchObject({ state: "needs_you", why: "permission", needs_person: true });
     // The same for sharing turned off: what was shared does not stand because of one refusal.
     share = false;
     refusing = true;
@@ -564,6 +567,28 @@ describe("wim board with other devices", () => {
     expect(await run(down, "board")).toBe(0);
     expect(said(down)).toMatch(/This computer only: .*relay/);
     expect(JSON.parse((await (async () => { const d = term(w.two.root, w.relay, { dialer: () => Promise.reject(new Error("no route")), connectMs: 50 }); await run(d, "board", "--json"); return d; })()).out[0]!)).toMatchObject({ scope: "computer" });
+  });
+
+  it("gives the plugin's pane the other devices too, of untrusted ones as well, and says when the relay is away", async () => {
+    const w = await three();
+    const s = new WimMcp({ channel: false, internalTools: true, version: "test", stateDir: { path: w.two.root, why: "test" }, session: sessionOpts(w.two, w.mesh, w.relay, { name: "mine", kind: "claude-code" }) });
+    cleanup.push(() => s.close());
+    const session = (await s.start())!;
+    const op = async (name: string, args: object, token?: string) => (await s.call("_internal", { op: name, args, ...(token === undefined ? {} : { token }) }, undefined, async () => undefined)).structuredContent as Record<string, unknown>;
+    const { token } = (await op("hello", { claudeSessionId: "c1" })) as { token: string };
+    await w.trust(w.two, w.one, "hold");
+    await w.open(w.one, "web", { cwd: w.one.root });
+    type Seen = { rows: Array<Record<string, unknown>>; devices: Array<Record<string, unknown>>; scope: string };
+    const board = async (): Promise<Seen> => (await op("board", {}, token)) as Seen;
+    await until(async () => (await board()).rows.some((r) => r["address"] === "web@one" && r["folder"] !== undefined), 5000, "its row, with its folder for the person");
+    const seen = await board();
+    expect(seen.devices.map((d) => d["device"])).toEqual(["two", "one"]);
+    expect(seen.rows.find((r) => r["address"] === "web@one")).toMatchObject({ device: "one", words: "not shared" });
+    expect(seen.scope).toBe("");
+    w.relay.down = true;
+    w.relay.dropAll();
+    await until(() => session.link === undefined, 5000, "the drop");
+    expect(await board()).toMatchObject({ rows: [{ address: "mine@two" }], scope: "This computer only: the connection to the relay is down. It is tried again." });
   });
 
   it("share is the person's, says what it means, and stays off where cards are off", async () => {

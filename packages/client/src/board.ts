@@ -86,7 +86,8 @@ async function localRow(mesh: MeshFiles, sid: string, device: string, env: FsEnv
   if (state === undefined || state.ended === true) return undefined;
   const [work, said] = await Promise.all([readWork(files), readSaid(files)]);
   if (work === undefined) return undefined;
-  const live = await files.isLiveElsewhere();
+  // Another process runs it, or this one (`wim mcp`, which the pane asks).
+  const live = (await files.isLiveElsewhere()) || (await files.holds());
   // Its files say when it was last there: every item it took and every state it wrote touches one.
   const saved = await fs.stat(files.statePath).then((s) => s.mtimeMs, () => 0);
   const gone = Math.min(now, Math.max(work.seen, said?.at ?? 0, Math.floor(saved)));
@@ -158,6 +159,40 @@ export function groups(rows: readonly BoardRow[], here: string, slots: Readonly<
     const busy = own.filter((r) => r.work.state === "working" || r.work.state === "no_news").length;
     return { device, rows: own, busy, of: (Object.hasOwn(slots, device) ? slots[device] : undefined) ?? own.filter((r) => r.work.state !== "offline").length };
   });
+}
+
+/** What every view starts from: all rows by device, how many long-offline ones of this computer were left out, and the person's settings. */
+export type Board = { all: BoardGroup[]; hidden: number; settings: BoardSettings; slots: Record<string, number> };
+
+/** What the board is read from. `peers`: the other devices' rows; none while nobody can say them. */
+export type BoardSource = { root: string; files: MeshFiles; device: string; devices: ReadonlyArray<{ id: string; name: string }>; peers: readonly PeerRow[] | undefined; env: FsEnv; now: number; home?: string };
+
+/** The board now. */
+export async function readBoard(o: BoardSource): Promise<Board> {
+  const settings = await readBoardSettings(o.root);
+  const { rows: own, hidden } = await localBoard(o.files, o.device, o.env, o.now, o.home);
+  const forgotten = await new ForgottenList(o.files.forgottenPath, o.env, Date.now).read();
+  const slots = Object.fromEntries(o.devices.flatMap((x) => (settings.slots[x.id] === undefined ? [] : [[x.name, settings.slots[x.id]!]])));
+  return { all: groups([...own, ...otherRows(o.peers ?? [], forgotten, o.now)], o.device, slots), hidden, settings, slots };
+}
+
+/** Said of a board without the other devices' rows while their connection is down. */
+export const RELAY_DOWN = "This computer only: the connection to the relay is down. It is tried again.";
+
+/**
+ * The board in finished words, for a view that only draws it (the plugin's /wim pane). `rows` are in
+ * the order of every view; `devices` says under which headings they stand. `room`: how many columns the words get.
+ */
+export async function boardWords(o: BoardSource, room?: number): Promise<Record<string, unknown>> {
+  const { all } = await readBoard(o);
+  const rows = byNeed(all.flatMap((g) => g.rows));
+  const text = (x: string | undefined): string | undefined => (x === undefined ? undefined : sanitizeForDisplay(x));
+  return {
+    need: needText(rows.filter((r) => r.work.needs_person).length),
+    rows: rows.map((r) => ({ address: sanitizeForDisplay(r.address), device: sanitizeForDisplay(deviceOf(r.address)), kind: sanitizeForDisplay(r.kind), state: r.work.state, says: stateText(r.work, o.now), words: wordsText(r.work, o.now, room), needs_person: r.work.needs_person, folder: text(r.folder), branch: text(r.branch) })),
+    devices: all.map((g) => ({ device: sanitizeForDisplay(g.device), busy: busyText(g) })),
+    scope: o.devices.length > 1 && o.peers === undefined ? RELAY_DOWN : "",
+  };
 }
 
 /** `2 of 3 busy`; empty for a device where nothing runs and that has no slots. */
@@ -271,14 +306,9 @@ async function show(d: BoardDeps, files: MeshFiles, device: string, devices: Rea
 async function look(d: BoardDeps, files: MeshFiles, device: string, devices: ReadonlyArray<{ id: string; name: string }>, others: Others | undefined, why: string, last: string): Promise<string> {
   // While the connection is down its rows are of the past: they are left out, as when it never came up. It comes back by itself.
   const peers = others?.isOpen() === true ? others.rows() : undefined;
-  const scope = peers !== undefined ? "This computer, and what your other devices share with it." : `This computer only: ${others === undefined ? why : "the connection to the relay is down. It is tried again."}`;
+  const scope = peers !== undefined ? "This computer, and what your other devices share with it." : others === undefined ? `This computer only: ${why}` : RELAY_DOWN;
   const now = d.now();
-  const settings = await readBoardSettings(d.root);
-  const { rows: own, hidden } = await localBoard(files, device, d.fsEnv, now, d.homedir);
-  const forgotten = await new ForgottenList(files.forgottenPath, d.fsEnv, Date.now).read();
-  const theirs = peers === undefined ? [] : otherRows(peers, forgotten, now);
-  const slots = Object.fromEntries(devices.flatMap((x) => (settings.slots[x.id] === undefined ? [] : [[x.name, settings.slots[x.id]!]])));
-  const all = groups([...own, ...theirs], device, slots);
+  const { all, hidden, settings, slots } = await readBoard({ root: d.root, files, device, devices, peers, env: d.fsEnv, now, home: d.homedir });
   if (d.flags.has("json")) {
     const sessions = byNeed(all.flatMap((g) => g.rows));
     // The last sign of life moves all the time: with `--watch` it alone is no change to print.
