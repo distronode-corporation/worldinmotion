@@ -176,7 +176,10 @@ describe("a session whose key is known", () => {
     await s.settled();
     expect([s.sid === w.old.sid, s.address, waits()]).toEqual([false, "one-key-2@one", 2]);
     expect(await texts(s)).not.toContain("WAITED");
-    expect((await notices(s)).filter((n) => n.includes("is a new session"))).toEqual([expect.stringContaining(`(${w.old.files.dir}). What waits for that one at the relay, where its address is one-key@one, cannot be had here any more.`)]);
+    // Written beside the answers of the relay, not before them.
+    const said = async () => (await notices(s)).filter((n) => n.includes("is a new session"));
+    await until(async () => (await said()).length > 0);
+    expect(await said()).toEqual([expect.stringContaining(`(${w.old.files.dir}). What waits for that one at the relay, where its address is one-key@one, cannot be had here any more.`)]);
     expect(await named(w)).toBe(s.sid);
     await s.stop();
     expect((await ready(await w.open())).sid).toBe(s.sid);

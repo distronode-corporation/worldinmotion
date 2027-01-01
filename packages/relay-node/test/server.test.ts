@@ -570,11 +570,11 @@ describe("relay-node", () => {
     expect(seen.most).toBeLessThan(BACKLOG.preAuthBytes + 1024);
   });
 
-  /** A member's session with the largest file the relay takes stored: 100 chunks. */
-  const withFile = async (r: RunningRelay) => {
+  /** A member's session with a file stored: the largest one the relay takes, 100 chunks, unless `bytes` says less. */
+  const withFile = async (r: RunningRelay, bytes: number = LIMITS.blobFileBytes) => {
     const { member, roster } = await mesh(r.relayUrls[0]!);
     const s = await session(r.relayUrls[0]!, member, roster, "reader");
-    const file = new Uint8Array(LIMITS.blobFileBytes).fill(7);
+    const file = new Uint8Array(bytes).fill(7);
     const sealed = sealBlob(file);
     for (const c of sealed.chunks) s.c.send({ t: "blob.put", blob: sealed.blob, index: c.index, last: c.last, n: c.n, data: c.data });
     for (const _ of sealed.chunks) await s.c.nextOf("blob.stored");
@@ -601,7 +601,8 @@ describe("relay-node", () => {
 
   it("drops a signed-in client whose waiting requests pile up", { timeout: 60_000 }, async () => {
     const r = await relay();
-    const { s, sealed } = await withFile(r);
+    // One chunk is enough, as it is asked for again and again: storing 25 MiB takes a slow machine most of the time limit.
+    const { s, sealed } = await withFile(r, 200 * 1024);
     const seen = watchRelay();
     s.c.ws.pause();
     for (let i = 0; i < 2000; i++) s.c.send({ t: "blob.get", blob: sealed.blob, index: 0 });
