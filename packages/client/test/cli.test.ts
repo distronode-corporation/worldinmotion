@@ -20,6 +20,11 @@ describe("argument parsing", () => {
   it("parses flags, durations and names", () => {
     expect(parseArgs(["a", "--name", "x", "--auto", "--exp=2h", "--", "--not"])).toEqual({ positional: ["a", "--not"], flags: new Map<string, string | true>([["name", "x"], ["auto", true], ["exp", "2h"]]) });
     expect(() => parseArgs(["--name"])).toThrow(/needs a value/);
+    // A session and a mesh are named once: a rule that allows a command by its first words counts on it.
+    expect(() => parseArgs(["inbox", "--as", "a", "--mesh", "m", "--as", "b"])).toThrow("--as is given twice");
+    expect(() => parseArgs(["inbox", "--mesh", "m", "--mesh=n"])).toThrow("--mesh is given twice");
+    expect(() => parseArgs(["send", "--as=a", "--as"])).toThrow("--as is given twice");
+    expect(parseArgs(["send", "--as", "a", "--", "--as", "b"])).toEqual({ positional: ["send", "--as", "b"], flags: new Map([["as", "a"]]) });
     // A missing value is never the flag after it, so a dry run cannot become a summary.
     expect(() => parseArgs(["test-call", "nw.json", "--summary", "--dry-run"])).toThrow("--summary needs a value (to give one that starts with -, write --summary=<value>)");
     expect(() => parseArgs(["--text", "--name=x"])).toThrow(/--text needs a value/);

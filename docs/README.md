@@ -16,6 +16,8 @@ across machines, accounts and vendors. Start with **Getting started**; the rest 
 ## Using it
 
 - [Messaging](messaging.md): addresses, send, ask and reply, wait, rooms, leases and files.
+- [The board](board.md): `wim board` and the Board group in VS Code, what each session is doing and
+  which ones need you.
 - [Forgetting sessions and devices](forget.md): hide sessions that are gone for good from this
   device's lists, without revoking anything.
 - [Connecting other agents](peers.md): Codex CLI, Gemini CLI, Antigravity, Cursor, Copilot CLI,

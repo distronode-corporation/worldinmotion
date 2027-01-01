@@ -8,6 +8,7 @@
 
 import * as vscode from "vscode";
 import { clock, deviceOf, duration, nameOf, noIcons, oneLine, size, stamp, visible } from "./display.ts";
+import { boardDetails, boardRows, needText, STATE, stateText, wordsText, type BoardSession } from "./board.ts";
 import type { Policy, SessionRow } from "./protocol.ts";
 import { heldKey, heldSetKey, presenceOf, type HeldSet, type Store } from "./state.ts";
 
@@ -23,7 +24,11 @@ export type HeldNode = { kind: "held"; session: string; id: string };
 export type HeldSetNode = { kind: "heldSet"; key: string };
 /** One CI rule (`ci-list`), by its id. */
 export type CiRuleNode = { kind: "ciRule"; id: string };
-export type Node = DeviceNode | SessionNode | OfflineNode | RoomNode | MemberNode | LeaseNode | HeldNode | HeldSetNode | CiRuleNode;
+/** The Board group, first in the Mesh view, one session on it, and one line of that session's details. */
+export type BoardNode = { kind: "board" };
+export type BoardRowNode = { kind: "boardRow"; address: string };
+export type BoardLineNode = { kind: "boardLine"; address: string; line: number };
+export type Node = BoardNode | BoardRowNode | BoardLineNode | DeviceNode | SessionNode | OfflineNode | RoomNode | MemberNode | LeaseNode | HeldNode | HeldSetNode | CiRuleNode;
 
 /**
  * Every node handed to VS Code comes from here, and the same key always gives the same object.
@@ -44,6 +49,15 @@ export class Nodes {
     return n as N;
   }
 
+  board(): BoardNode {
+    return this.get("b", () => ({ kind: "board" }));
+  }
+  boardRow(address: string): BoardRowNode {
+    return this.get(`br\n${address}`, () => ({ kind: "boardRow", address }));
+  }
+  boardLine(address: string, line: number): BoardLineNode {
+    return this.get(`bl\n${line}\n${address}`, () => ({ kind: "boardLine", address, line }));
+  }
   device(name: string): DeviceNode {
     return this.get(`d\n${name}`, () => ({ kind: "device", name }));
   }
@@ -71,6 +85,11 @@ export class Nodes {
   }
   ciRule(id: string): CiRuleNode {
     return this.get(`ci\n${id}`, () => ({ kind: "ciRule", id }));
+  }
+
+  /** Forgets the board nodes of sessions no longer on it, so that a window open for weeks keeps none for each that ended. */
+  keepBoard(addresses: ReadonlySet<string>): void {
+    for (const [key, n] of this.byKey) if ((n.kind === "boardRow" || n.kind === "boardLine") && !addresses.has(n.address)) this.byKey.delete(key);
   }
 
   /** `x` if it is a node this extension issued with the given kind. */
@@ -133,7 +152,8 @@ abstract class View implements vscode.TreeDataProvider<Node> {
 export const HIDE_OFFLINE_AFTER_DAYS = 7;
 
 /**
- * Under each device, its live sessions, then one collapsed "Offline (n)" row holding the sessions
+ * First the Board, when the client knows what any session does: each such session with its state and
+ * its agent's line, those that need the person first (board.ts). Then, under each device, its live sessions, then one collapsed "Offline (n)" row holding the sessions
  * that are offline. An offline session not seen for `days()` days (the setting; 0 keeps them all)
  * is not listed at all; its history and threads stay.
  */
@@ -163,7 +183,10 @@ export class MeshView extends View {
   }
 
   getChildren(node?: Node): Node[] {
-    if (node === undefined) return this.store.deviceNames().map((d) => this.nodes.device(d));
+    if (node === undefined) this.nodes.keepBoard(new Set(this.board().map((s) => s.address)));
+    if (node === undefined) return [...(this.board().length === 0 ? [] : [this.nodes.board()]), ...this.store.deviceNames().map((d) => this.nodes.device(d))];
+    if (node.kind === "board") return this.board().map((s) => this.nodes.boardRow(s.address));
+    if (node.kind === "boardRow") return this.details(node.address).map((_, i) => this.nodes.boardLine(node.address, i));
     if (node.kind === "device") {
       const { live, offline, hidden } = this.split(node.name);
       const rows: Node[] = live.map((s) => this.nodes.session(s.address));
@@ -171,6 +194,55 @@ export class MeshView extends View {
     }
     if (node.kind === "offline") return this.split(node.device).offline.map((s) => this.nodes.session(s.address));
     return [];
+  }
+
+  private board(): BoardSession[] {
+    return boardRows(this.store.sessions.values(), this.now());
+  }
+
+  /** What a board row says when it is opened: every detail that fits no line. */
+  private details(address: string): string[] {
+    const s = this.board().find((r) => r.address === address);
+    return s === undefined ? [] : boardDetails(s, this.now()).filter((x) => x !== undefined).slice(1);
+  }
+
+  private boardItem(): vscode.TreeItem {
+    const rows = this.board();
+    const need = needText(rows.filter((r) => r.work.needs_person).length);
+    const item = new vscode.TreeItem("Board", vscode.TreeItemCollapsibleState.Expanded);
+    item.id = "board";
+    item.description = need === "" ? undefined : need;
+    item.iconPath = new vscode.ThemeIcon("dashboard");
+    item.contextValue = "board";
+    item.tooltip = lines("What each agent session on this computer does. Open a row for its details. `wim board` shows the same in a terminal.", need === "" ? "No session needs you." : `${need}: they come first.`);
+    item.accessibilityInformation = { label: `Board, ${need === "" ? "no session needs you" : need}` };
+    return item;
+  }
+
+  private boardRowItem(node: BoardRowNode): vscode.TreeItem {
+    const s = this.board().find((r) => r.address === node.address);
+    const item = new vscode.TreeItem(noIcons(oneLine(node.address, 80)), s === undefined ? vscode.TreeItemCollapsibleState.None : vscode.TreeItemCollapsibleState.Collapsed);
+    item.id = `board:${node.address}`;
+    item.contextValue = "boardRow";
+    if (s === undefined) {
+      item.description = "gone";
+      return item;
+    }
+    const { icon, color } = STATE[s.work.state];
+    const said = [stateText(s.work, this.now()), wordsText(s.work, this.now())].filter((x) => x !== "").join(" · ");
+    item.description = noIcons(said);
+    item.iconPath = new vscode.ThemeIcon(icon, color === undefined ? undefined : new vscode.ThemeColor(color));
+    item.tooltip = lines(...boardDetails(s, this.now()));
+    item.accessibilityInformation = { label: `${oneLine(s.address, 250)}, ${s.work.needs_person ? "needs you, " : ""}${said}` };
+    return item;
+  }
+
+  /** One line of a row's details; empty for one that went as the tree was drawn. */
+  private boardLineItem(node: BoardLineNode): vscode.TreeItem {
+    const item = new vscode.TreeItem(noIcons(this.details(node.address)[node.line] ?? ""), vscode.TreeItemCollapsibleState.None);
+    item.id = `board:${node.address}:${node.line}`;
+    item.contextValue = "boardLine";
+    return item;
   }
 
   /**
@@ -183,6 +255,8 @@ export class MeshView extends View {
   }
 
   override getParent(node: Node): Node | undefined {
+    if (node.kind === "boardRow") return this.nodes.board();
+    if (node.kind === "boardLine") return this.nodes.boardRow(node.address);
     if (node.kind === "offline") return this.nodes.device(node.device);
     if (node.kind !== "session") return undefined;
     const s = this.store.sessions.get(node.address);
@@ -190,6 +264,9 @@ export class MeshView extends View {
   }
 
   getTreeItem(node: Node): vscode.TreeItem {
+    if (node.kind === "board") return this.boardItem();
+    if (node.kind === "boardRow") return this.boardRowItem(node);
+    if (node.kind === "boardLine") return this.boardLineItem(node);
     if (node.kind === "device") return this.deviceItem(node);
     if (node.kind === "offline") return this.offlineItem(node);
     return this.sessionItem(node as SessionNode);

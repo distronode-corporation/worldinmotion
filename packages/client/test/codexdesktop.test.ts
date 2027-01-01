@@ -691,7 +691,7 @@ describe("wim codex desktop-wake: the words", () => {
     const outs: string[] = [];
     return {
       env: {}, homedir: "/Users/me", wimHome: "/Users/me/.config/worldinmotion", version: "0.0.0-test", positional: ["desktop-wake"], flags: new Map(), name: () => "codex-desktop",
-      mesh: () => Promise.reject(new Error("no mesh in this test")), drain: () => Promise.reject(new Error("no session in this test")), fsEnv: { ...FS, platform: "darwin" }, wim: ["/usr/local/bin/node", "/opt/wim/wim.mjs"],
+      mesh: () => Promise.reject(new Error("no mesh in this test")), drain: () => Promise.reject(new Error("no session in this test")), tell: () => Promise.reject(new Error("no session in this test")), fsEnv: { ...FS, platform: "darwin" }, wim: ["/usr/local/bin/node", "/opt/wim/wim.mjs"],
       stdin: new PassThrough(), stdout: new PassThrough(), out: (l) => void outs.push(l), err: () => undefined, now: Date.now, signal: new AbortController().signal, run: programs().run, ...extra, outs,
     };
   }

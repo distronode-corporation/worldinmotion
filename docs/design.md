@@ -49,6 +49,19 @@ $WIM_HOME/
                                The waker looks at the start of each check, after the session
                                drains, and last just before it asks Codex for the turn; a file
                                created after that last look does not stop the turn already asked for
+  (a Codex home of its own, named with `--codex-home`, not under $WIM_HOME)
+    wim-headless.json    0600  the chat `wim codex panel-wake --mode headless` keeps: its thread id, session,
+                               when it was made, its turns so far, and the turn under way (its
+                               chat, its id when Codex gave one, until when it may run, and the ids of
+                               the messages whose senders hear when it gives no answer; no text). A turn
+                               counts once Codex took it, and its record goes only when no loaded chat
+                               runs one and those senders were seen to: until then nothing else
+                               starts. A chat is left for a new one
+                               after 7 days or 50 turns, or when Codex no longer has it or does not
+                               confirm its permissions. While the file cannot be read, nothing starts
+                               and it stays as it is
+    wim-headless.lock          held from before a check looks at Codex to the end of the turn it
+                               started: one at a time for that home
   agent/                 0700  the signer (`wim signer`), when one was ever started here
     sock                 0600  its Unix socket (Windows: a named pipe `\\.\pipe\wim-agent-<token>`)
     pipe                 0600  Windows only: the pipe's random token
@@ -73,6 +86,9 @@ $WIM_HOME/
                                invite was open: invite, device id, name, expiry; at most 64. An admission
                                counts them; when they cannot be read, or were too many, it gives no
                                own-device trust. A note goes once its invite is over
+    codex-headless-<name>.json  the Codex home whose `wim codex panel-wake --mode headless` answers for the
+                               session <name>, written by the first check and compared at each one; the
+                               person deletes it to move the session
     seen.json                  dedupe ids with expiry (H3), per device, shared by sessions (locked writes),
                                keyed by id and receiving session id, never the relay-assigned address
     seq.json                   SeqTracker state (M3), per receiving session id
@@ -119,6 +135,11 @@ $WIM_HOME/
                                "busy-mesh" before the UI starts a turn, and what it read before
                                when that turn could not be started
                                (`mesh-turn-release`), only while the file still is that very write
+      work.json                what the session does, for the board (The board, below): written by the
+                               plugin, `wim hook` and `wim run`, and by `wim mcp` as it opens the
+                               session (state `unknown`: nothing reported yet)
+      said.json                the line its agent wrote with the `board` tool, and when: written by
+                               `wim mcp`
       hook-announced.json      the newest item each wake announced, per agent session (`wim hook`,
                                `wim run`, `wim codex panel-wake`, and `wim codex desktop-wake` for each
                                chat), so an unread item is not
@@ -369,8 +390,8 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   are answered in order, and a client keeps each connection's calls to itself, so a connection
   that closes late fails only its own.
 - A signer that is locked or gone makes a send fail with the reason. A delivered message that
-  cannot be handled is not acknowledged, and nothing later is acknowledged on that connection
-  (acks are cumulative); a frame is only ever acked on the connection it came on.
+  cannot be handled is not acknowledged, and nothing later on that connection is acknowledged (acks are
+  cumulative) or taken (a later message of the same sender would make the redelivered one look like a repeat); a frame is only ever acked on the connection it came on.
   - The signer could not answer (locked, gone, slow), or what answers is not the signer: the
     session drops the connection at once; the next one authenticates once the signer answers,
     and the relay delivers everything after the last ack again. Never given up on.
@@ -469,6 +490,59 @@ wait (`feeds.ts`); `wim held list` does the same for sessions no process runs (`
 This device's own policy is `deliver` for its sessions' own messages whatever is written; only
 `deliver-relayed` (`wim devices trust <this device> --relayed`) changes it, delivering the text
 they relay too.
+
+## The board
+
+`wim board`, the `work` object of `wim events` and the Board group in VS Code show what each agent
+session on this computer does ([board.md](board.md)). `work.ts` holds the files and the one function
+that turns them into what is shown, so every view says the same.
+
+- **Two files, one writer each.** `work.json` is the agent's hooks' (the plugin, `wim hook`, `wim run`),
+  `said.json` is the `board` tool's (`wim mcp`). Neither needs a lock, and no writer can undo the
+  other's. Both are 0600 in the session's directory, and `wim mcp` makes `work.json` when it opens the
+  session, so a session with that file is an agent's, and one of a terminal, a bot or a UI is not a row.
+- **What `work.json` holds:** `{ v: 1, state, why?, doing?, since, seen, turn?, person?, beats? }`. `state` is
+  `working`, `needs_you`, `waiting`, `idle`, `stopped` or `unknown`; `why` is one word of a fixed list
+  (a permission, a question, a plan; a job, a wake; an error, a limit, a refusal, an interruption);
+  `doing` one of `command`, `edit`, `read`, `web`, `agents`, `tool`, `think`; the rest are times: since
+  when, the last sign of life, when the latest turn began, and when the person's latest turn began.
+  `beats` says that the writer reports signs of life during a turn. Never a command, a path, a tool's
+  name, a prompt or any text of the conversation. A file that does not read as exactly this counts as
+  none. `wim mcp` and the plugin carry the two turn times over when a session is taken back, so a line the
+  person answered stays answered, and one they did not still asks.
+- **What `said.json` holds:** `{ v: 1, text, at, needs_you? }`, the text at most 120 characters on one line,
+  after the secret filter a message goes through.
+- **When it is written.** A change of state at once; a sign of life in between at most every 10 seconds.
+- **What is worked out when it is read**, by the reader's clock: `offline` when no live process holds the
+  session; `no_news` for a turn with `beats` that gave no sign of life for 10 minutes, 30 while a command
+  runs; `unknown` for one without `beats` after 10 minutes, since silence says nothing there;
+  `waiting` for another session while a `task` this session sent in the last 2 hours has no
+  result (`sent-tasks.json`, where the result's arrival is noted as `answered`); `needs_you` while the
+  agent's line says so and the person has started no turn since; and `earlier` for a line older than
+  the latest turn.
+- **The agent's words are marked as its own.** Every view writes `Agent says "..."`, with quotes in the line
+  escaped, so a line cannot pass for a reason the board worked out. `wim board` cuts the quoted part to the
+  terminal's width and keeps the age, or leaves it out where fewer than 10 columns remain for it; `--json` has it whole.
+- **The record of sent tasks** has one writer at a time (`changeSentTasks`): a task goes out while
+  another's result comes in. A task the relay refused, or that no session took, leaves it, unless the
+  connection dropped and it was sent again: the first try may have arrived. A record that cannot be read
+  is never written over: a new task is refused before it leaves, and one that left is not reported as failed.
+  A single damaged entry is left out and goes with the next change; its result is marked as unsolicited.
+- **`wim events` reads only the sessions the relay lists**, since a directory is kept for every session
+  this computer ever had, and after everything else in a pass. A UI says with `board-look` whether the
+  person sees the board; while none does, the files are read every 5 seconds instead of at each pass.
+- **No guess.** An agent with a turn-end hook only (Antigravity), or one whose turn-start entry is not
+  installed, is `unknown` after a turn end too: nothing would say that the next turn began.
+- **Asking for the line** is one setting of the person's, `board.json` in the state directory
+  (`{ v: 1, lines, language? }`, `wim board on` and `off`, refused in an agent's shell). `wim mcp` reads it
+  once, as it starts, and offers `board` only then. A file it cannot read counts as off. The
+  reminder after 5 minutes of a turn is a fixed text the plugin adds to a tool's result (`tool.call`
+  `context`): it reaches the model inside that turn or not at all, and can start none.
+- **Events of Claude Code.** The plugin uses only events its oldest supported Claude Code (2.1.321) has: a
+  release that lacks an event does not load a mod whose source names it, not even behind a check of
+  the version. `classic.Stop` says what is still due after a turn, and `classic.StopFailure` that a
+  limit ended it; both are in 2.1.321. `tool.run`, which says that an approved call begins, is not:
+  so a prompt about a helper agent's call shows as open until that call ends.
 
 ## What peers see of a session
 

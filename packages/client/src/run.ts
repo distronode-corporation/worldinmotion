@@ -43,6 +43,7 @@ import { HOSTED_TOOLS } from "./mcp.ts";
 import type { MeshFiles } from "./mesh.ts";
 import type { Platform } from "./platform.ts";
 import { SessionFiles, SessionKeys } from "./session.ts";
+import { turnBegan, turnOver, type WorkWhy } from "./work.ts";
 import { announce, markIdle, waitingIn, wakeText } from "./wake.ts";
 
 /** How often the runner looks for something new while the agent is idle (as the client reads presence). */
@@ -82,6 +83,9 @@ export function hostedWakeText(messages: number, notices = 0): string {
 
 /** The stop reasons ACP version 1 defines. */
 const STOP_REASONS: readonly string[] = ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"];
+
+/** What a stop reason other than `end_turn` means for the board (work.ts); any other one is an error. */
+const STOPPED: Readonly<Record<string, WorkWhy | undefined>> = { end_turn: undefined, cancelled: "interrupted", refusal: "refused" };
 
 /** The agent's process, as the runner uses it. */
 export type AgentProcess = {
@@ -365,17 +369,28 @@ class Hosted {
    */
   private async turn(text: string, mesh: boolean): Promise<void> {
     if (!mesh) await this.mark("busy");
+    await this.board((files, now) => turnBegan(files, now, this.o.fsEnv, mesh));
+    let how: WorkWhy | undefined = "error";
     const sent = this.rpc.request("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text }] });
     this.inFlight = sent;
     try {
-      this.ended(shaped(promptResult, await sent, "session/prompt answer").stopReason);
+      const reason = shaped(promptResult, await sent, "session/prompt answer").stopReason;
+      how = Object.hasOwn(STOPPED, reason) ? STOPPED[reason] : "error";
+      this.ended(reason);
     } catch (error) {
       if (!this.rpc.isClosed) this.o.err(`wim run: the turn ended with an error: ${this.problem(error)}`);
     } finally {
       this.inFlight = undefined;
       this.flushText();
       await this.mark("idle");
+      await this.board((files, now) => turnOver(files, now, this.o.fsEnv, how));
     }
+  }
+
+  /** Tells the board what the session does, when its session is known. A run never fails over it. */
+  private async board(write: (files: SessionFiles, now: number) => Promise<void>): Promise<void> {
+    const files = this.files;
+    if (files !== undefined) await write(files, this.o.now()).catch((error: unknown) => this.debug(`wim run: work.json not written: ${(error as Error).message}`));
   }
 
   /** Writes the session's presence, when its session is known: `busy`, or a turn mark. */

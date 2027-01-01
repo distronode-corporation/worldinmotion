@@ -27,6 +27,8 @@ export type WimLink = {
    * the pane's buttons say where to decide instead.
    */
   isSigned?: boolean
+  /** The person asked for a line about each session's work: a long turn without one is reminded. */
+  isAskedForLines?: boolean
 }
 
 /** One delivered spool item, as the pane lists it. */

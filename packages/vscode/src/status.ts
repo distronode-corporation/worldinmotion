@@ -8,6 +8,7 @@
 
 import * as vscode from "vscode";
 import { visible } from "./display.ts";
+import { needing, needText } from "./board.ts";
 import type { Store } from "./state.ts";
 
 const ICON = { starting: "$(sync~spin)", connecting: "$(sync~spin)", open: "$(broadcast)", closed: "$(debug-disconnect)" } as const;
@@ -57,6 +58,9 @@ export function statusText(store: Store): { text: string; tooltip: string; warn:
   if (signer !== undefined) parts.push(SIGNER[signer].part);
   if (store.unread > 0) parts.push(`$(mail) ${store.unread}`);
   if (store.held.size > 0) parts.push(`$(inbox) ${store.held.size}`);
+  // The board's number, with the words in the tooltip: sessions that wait for the person, stopped or fell silent.
+  const need = needing(store.sessions.values());
+  if (need > 0) parts.push(`$(bell-dot) ${need}`);
   const h = store.hello;
   const down = signer === "stopped" || signer === "locked";
   const tooltip = [
@@ -67,6 +71,7 @@ export function statusText(store: Store): { text: string; tooltip: string; warn:
     agent === undefined ? undefined : agentLine(agent),
     h !== undefined && h.keys !== "signer" ? NO_BOUNDARY : undefined,
     `${store.unread} unread, ${store.held.size} held for you`,
+    need === 0 ? undefined : `Board: ${needText(need)} (the Mesh view lists them first)`,
     down ? undefined : "Click to open the activity view.",
   ]
     .filter((x) => x !== undefined)

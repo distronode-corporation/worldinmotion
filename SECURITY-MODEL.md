@@ -1222,16 +1222,30 @@ for is a mesh turn: before it prints the line, it writes the session's presence 
 what the agent sends in that turn is marked derived (SPEC 6a), as in a turn the Claude Code plugin
 starts. When that write fails, it prints no line. A turn end that lets the agent stop writes `idle`,
 which ends the mesh turn; with no single session found, it writes nothing, and a session left
-marked only marks more of what it sends as derived. Besides presence, the hook writes only its own
-record of what it announced, in the session's state directory, runs no shell (on macOS it runs
-`ps` directly, once, to read process start times), and lets the
-agent stop on any payload it does not recognise. A hosted session (`wim run`, section 7.8) starts
+marked only marks more of what it sends as derived. Besides presence, the hook writes only two files,
+both in the session's state directory: its own record of what it announced, and `work.json`, what the
+session does, for the person's board (below). It runs no shell (on macOS it runs `ps` directly, once,
+to read process start times) and lets the agent stop on any payload it does not recognise. A hosted session (`wim run`, section 7.8) starts
 its turns with the same line, counted the same way. A local UI that starts a turn in a session for
 what arrived marks it the same way first, through the `wim events` request `mesh-turn`
 (docs/events.md), and starts the turn only once that write succeeded; a client without the request
 refuses it, so no turn starts. A UI whose turn could not be started takes its mark back
 (`mesh-turn-release`): the client clears only the very write that request made, never a mark or a
 turn another writer put there since.
+
+**What the board keeps on disk** (`wim board`, docs/board.md). Two files in the session's state directory,
+readable by this user account alone, since the directory is (mode 0700; on Windows, by its access list):
+
+- `work.json`: a state and a kind of activity, each a word of a fixed list, and times. Never a command, a
+  path, a tool's name, a prompt or any text of the conversation. The Claude Code plugin, `wim hook` and `wim run`
+  write it, and `wim mcp` as it opens the session.
+- `said.json`: the one line the agent wrote with the `board` tool, which is offered only after `wim board on`,
+  and when. `wim mcp` writes it, after the secret filter a message goes through; that filter cannot know every
+  private detail.
+
+`wim board` and `wim events`, and so VS Code, read them; nothing of them is sent. They are only shown and decide
+nothing. Any program that runs as the person, an agent included, can read them, and can write them and so
+show a false state.
 
 The VS Code extension can also start a turn in an idle Antigravity agent panel, behind an
 experimental setting that is off by default (`worldinmotion.experimental.agyWake`,
@@ -2074,7 +2088,51 @@ A turn the waker starts is the hook's turn (section 7.1) without the hook, so it
 - **Who can reach the socket.** The control socket is Codex's, under `~/.codex` (or `$CODEX_HOME`
   when set), open to any process of the same OS user, which can start turns on it with or without
   wim (section 5.8). The waker adds no access to it.
-- **What it does not cover.** A woken turn runs with the panel's own permissions and sandbox, as a
+- **A chat with nobody at it (`--mode headless`).** Off unless the person sets it up. The turn then runs in
+  a chat wim keeps, and these differ:
+  - *It has a Codex home and an app-server of its own.* The person names the home (`--codex-home`). wim
+    refuses their own (`~/.codex`, `$CODEX_HOME`, by any path to it) and a socket that is theirs. So every
+    chat there is the waker's, and none has to be told from a chat a person opened: a lost record can end a
+    chat, never reach a person's.
+  - *Its permissions are fixed.* The sandbox is read-only with no network, and the approval policy is
+    `never`: what the sandbox does not allow fails, and Codex asks nobody. wim sends this when it makes or
+    resumes the chat and with each turn, and starts no turn unless Codex's answer says all of it, the missing
+    network included. Codex need not apply new settings to a chat that is loaded, so the answer
+    counts, not the request.
+  - *Nothing else runs outside the sandbox.* Under `never`, Codex still runs what its rules allow, and MCP
+    tools, apps, plugins, hooks and web search work outside the sandbox, and image generation can write
+    files outside it. So the home holds wim's one rules file and wim's settings, which turn web search,
+    apps, image generation and plugins off: Codex would fetch the account's own plugins, with their MCP
+    servers and hooks. Each check compares both with what wim prints and starts nothing when they differ,
+    or when there is another rules file, a `hooks.json` or an `environments.toml` (it names other places
+    to run commands). Codex reads them when it starts, so a file changed and changed back between two
+    checks is not seen, nor is what a system-wide Codex configuration, device management or an
+    organization's Codex account adds.
+  - *The two commands it needs.* `wim inbox` and `wim send` for one session and one mesh run outside the
+    sandbox. Codex matches a rule by a command's first words and, for a full path, by its last name: the
+    `host_executable` line limits a full path to the real `wim`. The bare word `wim` runs the first one on
+    the PATH of the person's login shell, which must be this one, with no relative directory before it.
+    `wim` refuses `--as` or `--mesh` given twice: the last one would otherwise name another session past the rule.
+  - *What reading allows.* The read-only sandbox can read every file the OS user can, ssh keys and wim's
+    and Codex's own files included, and the model can send what it read to any session in the mesh. A
+    peer's text can ask it to, and nobody watches. wim's secret check catches accidents, not intent. An
+    encrypted key file keeps wim's keys from this, not the rest. Codex's profiles that deny reads are
+    no way out: with one, an allow rule no longer lifts the sandbox, so `wim send` fails. The headless worker
+    (`wim agent install --cli codex`) reads only its own directory: use that for senders you would not
+    give these files to.
+  - *Nothing is approved.* Any request Codex still makes in such a turn is answered with an error, never a
+    yes, and the turn is interrupted. So is a turn that runs past 30 minutes. Until one that does not stop is seen to end, no
+    other starts, so two never read the same mail. One Codex home answers for a session: the first is
+    written down in the mesh's directory, and a second is refused. The same holds when Codex does not say whether a turn
+    runs, and when wim's record of the chat cannot be read.
+  - *The sender is told.* When a turn fails, is stopped, or ends with the messages unread, wim answers each
+    direct message or task that this wake announced, once, with a fixed line that says why. It holds
+    nothing a peer or Codex wrote and is marked derived. A result, or a message that was itself derived,
+    gets no such answer, so two such sessions cannot keep waking each other with them. For a turn that ends
+    while no waker sees it (the connection was lost, or the waker stopped), the first check that finds it
+    over does the same, from the message ids in the turn's record.
+  - *How it was checked.* With automated tests against a stand-in for the app-server, not with a real Codex.
+- **What it does not cover.** A woken turn in the panel runs with the panel's own permissions and sandbox, as a
   turn the person starts does. Codex's `wim inbox` can find the session busy for the moment a check
   holds it, and then says so (exit 3). The commands were checked
   on macOS against a real panel (Codex 0.179.0): a normal wake, and one whose `turn/start` was
