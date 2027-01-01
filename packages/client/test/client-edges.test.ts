@@ -485,6 +485,92 @@ describe("a file that cannot be read for now", () => {
     expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
   });
 
+  /** `n` rosters after the present one, each signed by `a`'s device. */
+  const rosters = (a: MeshSession, n: number): Roster[] => {
+    const chain = [a.roster];
+    for (let i = 0; i < n; i++) chain.push(nextRoster(chain.at(-1)!, { add: [makeDeviceRecord(`extra-${i}`, generateDeviceKeys(), "member", Date.now())] }, { keys: keysOf(a.device) }, Date.now()));
+    return chain.slice(1);
+  };
+  type Walks = { walk(link: unknown, upto: number): Promise<void>; openFresh(msg: SendFrame): Promise<unknown> };
+
+  it("parked, is judged with all the others under one roster: one that comes during the look starts it again from the oldest", async () => {
+    const { a, b } = await pair(true, { tickMs: 3_600_000 });
+    const [roster, later] = rosters(a, 2) as [Roster, Roster];
+    const sid = ulid();
+    const sent = [1, 2, 3, 4].map((n) => seal(a, b, { roster: n < 4 ? roster : later, sid, seq: n, id: ulid(Date.now() + n) }));
+    for (const m of sent.slice(0, 2)) await park(b, m);
+    const inner = b as unknown as Walks;
+    // The first time the relay is asked it does not answer.
+    let asked = 0;
+    vi.spyOn(inner, "walk").mockImplementation(async () => {
+      if (++asked === 1) throw new Error("timeout");
+      await b.book.accept([roster]);
+    });
+    await retry(b);
+    await retry(b);
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.slice(0, 2).map((m) => m.id));
+    // Another session of this device brings the roster just as the second is opened.
+    await park(b, sent[3]!);
+    await park(b, sent[2]!);
+    asked = 1;
+    vi.mocked(inner.walk).mockResolvedValue(undefined);
+    const open = inner.openFresh.bind(b);
+    const opened: string[] = [];
+    vi.spyOn(inner, "openFresh").mockImplementation(async (m) => {
+      opened.push(m.id);
+      if (opened.length === 2) await b.book.accept([later]);
+      return open(m);
+    });
+    await retry(b);
+    expect(opened).toEqual([sent[2]!.id, sent[3]!.id, sent[3]!.id]);
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+    expect(await fs.readdir(b.files.behindDir)).toEqual([]);
+  });
+
+  it("parked behind a roster, asks the relay once for all of them, and a few times at most when each answer brings another", async () => {
+    const { a, b } = await pair(true, { tickMs: 3_600_000 });
+    const chain = rosters(a, 9);
+    const sid = ulid();
+    const sent = [1, 2, 3].map((n) => seal(a, b, { roster: chain[8]!, sid, seq: n, id: ulid(Date.now() + n) }));
+    for (const m of sent.slice(0, 2)) await park(b, m);
+    const inner = b as unknown as Walks;
+    const walk = vi.spyOn(inner, "walk").mockRejectedValue(new Error("timeout"));
+    await retry(b);
+    expect(walk.mock.calls.map((c) => c[1])).toEqual([chain[8]!.seq]);
+    walk.mockClear();
+    walk.mockImplementation(async () => void (await b.book.accept([chain.find((r) => r.seq === b.roster.seq + 1)!])));
+    await retry(b);
+    expect(walk).toHaveBeenCalledTimes(3);
+    // It ended, and a new message is not held back for what the relay does not give: it is parked behind the others.
+    walk.mockRejectedValue(new Error("timeout"));
+    expect(await b.receive(sent[2]!)).toBe("behind");
+    await b.book.accept(chain.filter((r) => r.seq > b.roster.seq));
+    await retry(b);
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+  });
+
+  it("or any other, waits for the next try when the roster changes at every look, and is not let go", async () => {
+    const { a, b } = await pair(true, { tickMs: 3_600_000 });
+    const chain = rosters(a, 12);
+    const inner = b as unknown as Walks;
+    const open = inner.openFresh.bind(b);
+    const moving = vi.spyOn(inner, "openFresh").mockImplementation(async (m) => {
+      await b.book.accept([chain.find((r) => r.seq === b.roster.seq + 1)!]);
+      return open(m);
+    });
+    const sid = ulid();
+    const sent = [1, 2].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
+    // As a local fault: not acknowledged, and never given up on.
+    await expect(b.receive(sent[1]!)).rejects.toMatchObject({ code: "EAGAIN", message: expect.stringContaining("roster") });
+    await park(b, sent[0]!);
+    await retry(b);
+    expect(moving).toHaveBeenCalledTimes(8);
+    await expect(b.receive(sent[1]!)).rejects.toMatchObject({ code: "EAGAIN" });
+    moving.mockRestore();
+    expect(await b.receive(sent[1]!)).toBe("accepted");
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+  });
+
   it("parked, is given up after 10 minutes, once: the log names it, and the mail after it comes", async () => {
     const logs: string[] = [];
     const { a, b } = await pair(true, { log: (l) => void logs.push(l) });

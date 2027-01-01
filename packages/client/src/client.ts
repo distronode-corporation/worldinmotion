@@ -119,6 +119,9 @@ function localFault(error: unknown): boolean {
   return LOCAL_FAULTS.has(code) || code.startsWith("Unknown system error");
 }
 
+/** The roster moved on at every look: as a local fault, so the message is not acknowledged, and comes again. */
+const rosterMoves = (): Error => Object.assign(new Error("the roster changed each time the messages that wait were looked at; tried again later"), { code: "EAGAIN" });
+
 /**
  * Added to every refusal for a secret: how the person sends it anyway, and that it is theirs to
  * decide. The CLI, the MCP `send` tool and `wim events` all show it, so it names the one override
@@ -544,6 +547,8 @@ const audienceOf = (ids: readonly string[]): string => [...ids].sort().join(" ")
 /** Why a card whose signature verified could not be opened here (openMessage): it has no box this device can read. */
 const SHUT: ReadonlySet<string> = new Set(["no_box", "legacy_box", "key_expired", "decrypt_failed"]);
 export const PARKED_MAX = 64;
+/** How many times at most the parked messages are looked at in one go, or a new one is opened, because the roster moved on. */
+const ROSTER_LOOKS = 4;
 /** How many ids of its own sends a session remembers, to know their receipts before history has them. */
 export const SENT_IDS_MAX = 4096;
 /** How many sent ids keep their receipts in memory (MeshSession.receipts). */
@@ -2284,19 +2289,27 @@ export class MeshSession extends EventEmitter {
   }
 
   /** The receiving checks of SPEC section 6, in order, then policy, the breaker and the spool. */
-  private async check(msg: SendFrame, parked = false): Promise<"accepted" | "dropped" | "behind"> {
-    if (!parked) await this.parkedFirst();
-    let r = await this.openFresh(msg);
-    if (!r.ok && r.reason === "roster_behind" && this.link !== undefined) {
-      const before = this.roster.seq;
-      await this.walk(this.link, msg.roster.seq).catch((e: unknown) => this.log(`wim: ${(e as Error).message}`));
-      // Messages parked behind the old roster go first, in the order they came.
-      if (!parked && this.roster.seq > before) await this.parkedFirst();
+  /** `under`: a parked message, and the roster (its seq) that retryParked looks at all of them under. */
+  private async check(msg: SendFrame, under?: number): Promise<"accepted" | "dropped" | "behind"> {
+    const parked = under !== undefined;
+    let r: Awaited<ReturnType<MeshSession["openFresh"]>>;
+    let asked = false;
+    for (let looks = 1; ; looks++) {
+      if (!parked) await this.parkedFirst();
       r = await this.openFresh(msg);
+      if (!parked && !asked && !r.ok && r.reason === "roster_behind") {
+        asked = true;
+        await this.fetchRoster(msg.roster.seq);
+      }
+      // Judged only under the roster that all before it were looked at under: when that moved on, they go first.
+      if (this.roster.seq === (under ?? this.parkedSeen)) break;
+      if (parked) return "behind";
+      if (looks === ROSTER_LOOKS) throw rosterMoves();
     }
     if (!r.ok && r.reason === "roster_behind") {
       // Held until the chain can be verified: parked on disk, retried when the roster moves.
-      if (!parked) await this.park(msg);
+      if (parked) this.parkedWants = Math.max(this.parkedWants, msg.roster.seq);
+      else await this.park(msg);
       return "behind";
     }
     if (!r.ok) {
@@ -2421,6 +2434,8 @@ export class MeshSession extends EventEmitter {
   private parkedStuck: unknown;
   /** The roster (its seq) under which every parked message was looked at; undefined from the start of a retry until it came to its end. */
   private parkedSeen: number | undefined;
+  /** The newest roster (its seq) a parked message waits for, as the present look found. */
+  private parkedWants = 0;
 
   /**
    * The one rule for a new message: it is checked only once every parked one was looked at under the
@@ -2434,18 +2449,40 @@ export class MeshSession extends EventEmitter {
     if (this.parkedStuck !== undefined) throw this.parkedStuck;
   }
 
+  /** `walk` for a message that names a newer roster; a relay that does not serve it is logged, and the message waits. */
+  private async fetchRoster(upto: number): Promise<void> {
+    if (this.link !== undefined) await this.walk(this.link, upto).catch((e: unknown) => this.log(`wim: ${(e as Error).message}`));
+  }
+
   /**
-   * Checks parked messages again, oldest first. One that fails stays parked for the next retry (each
+   * Looks at all parked messages (lookAtParked), each time under one roster. When that moves on, by what
+   * is fetched for them here or from elsewhere, it starts again from the oldest: judged under a newer one,
+   * a later message would be taken past an earlier one that the older roster could not open. The relay is
+   * asked once a look, for all of them, and only while that brings a newer roster, a few times at most.
+   */
+  private async retryParked(): Promise<void> {
+    this.parkedSeen = undefined;
+    for (let looks = 1; ; looks++) {
+      const seq = this.roster.seq;
+      if (!(await this.lookAtParked(seq))) return;
+      if (this.roster.seq === seq && this.parkedWants > seq && looks < ROSTER_LOOKS) await this.fetchRoster(this.parkedWants);
+      if (this.roster.seq === seq) return void (this.parkedSeen = seq);
+      if (looks === ROSTER_LOOKS) return void (this.parkedStuck = rosterMoves());
+    }
+  }
+
+  /**
+   * Checks parked messages again, oldest first, under the roster `seq`; false when a fault ended it. It
+   * ends early when that roster is no longer the newest. One that fails stays parked for the next retry (each
    * ready and each roster change). A failure of its own (a signer's refusal) ends there; a local fault
    * (a full disk, a read error, a locked signer) ends the retry, since those after it would be taken past it. A file
    * whose reads fail holds them back for 10 minutes at most (FailedReads). After that it stays, but
    * once a later message of its sender is taken it is refused, should it ever be read: a lost message.
    */
-  private async retryParked(): Promise<void> {
+  private async lookAtParked(seq: number): Promise<boolean> {
     const dir = this.files.behindDir;
-    const seq = this.roster.seq;
-    this.parkedSeen = undefined;
     this.parkedStuck = undefined;
+    this.parkedWants = 0;
     let names: string[] = [];
     try {
       names = (await listDir(dir)).sort();
@@ -2456,7 +2493,7 @@ export class MeshSession extends EventEmitter {
       if (how === "waits") {
         this.parkedFailed("messages", error);
         this.parkedStuck = error;
-        return;
+        return false;
       }
       if (how === "gives_up") this.log(`wim: gave up on the messages that wait for a roster: their folder could not be read for 10 minutes, and newer messages are taken without them: ${dir} (${(error as Error).message})`);
     }
@@ -2471,21 +2508,22 @@ export class MeshSession extends EventEmitter {
         if (how === "waits") {
           this.parkedFailed(`message ${name}`, error);
           this.parkedStuck = error;
-          return;
+          return false;
         }
         if (how === "gives_up") this.log(`wim: gave up on a message that waits for a roster: its file could not be read for 10 minutes, and newer messages are taken without it: ${path} (${(error as Error).message})`);
         continue;
       }
-      const outcome = msg === undefined ? "dropped" : await this.check(msg, true).catch((e: unknown) => this.parkedFailed(`message ${name}`, e));
+      const outcome = msg === undefined ? "dropped" : await this.check(msg, seq).catch((e: unknown) => this.parkedFailed(`message ${name}`, e));
       // Anything that is this computer's fault holds back what comes after it, as above.
-      if (this.parkedStuck !== undefined) return;
+      if (this.parkedStuck !== undefined) return false;
       // Checked again on a later retry if it cannot be removed yet; a repeat is dropped as seen.
       if (outcome !== "behind") {
         await tryRemove(path, this.o.env).catch((e: unknown) => this.log(`wim: parked message ${name} is done with and could not be removed: ${(e as Error).message}`));
       }
+      if (this.roster.seq !== seq) return true;
     }
     this.parkedSaid = "";
-    this.parkedSeen = seq;
+    return true;
   }
 
   /** A parked message that could not be checked now: logged, and left parked ("behind") for the next retry. */
