@@ -2306,6 +2306,7 @@ export class MeshSession extends EventEmitter {
     for (let looks = 1; ; looks++) {
       if (!parked) await this.parkedFirst();
       r = await this.openFresh(msg);
+      if (!r.ok && r.reason === "not_addressed" && (await this.inRoomAfterAll(msg.to))) r = await this.openFresh(msg);
       if (!parked && !asked && !r.ok && r.reason === "roster_behind") {
         asked = true;
         await this.fetchRoster(msg.roster.seq);
@@ -4910,15 +4911,18 @@ export class MeshSession extends EventEmitter {
 
   async rename(name: string): Promise<string> {
     if (sessionName(name, this.state.kind) !== name) throw new ClientError(`the name ${name} is kept for \`wim approvals serve\`, which shows other devices' permission requests: choose another one`, "name_kind");
-    const link = await this.ready();
-    const me = this.roster.devices.find((d) => d.id === this.device.id)!;
-    const want = `${name}@${me.name}`;
-    const answer = (await link.request({ t: "rename", name }, (f) => (f.t === "peer" && f.peer.address === want) || errorFor("rename")(f), this.answerMs)) as RelayFrame;
-    if (answer.t === "error") throw relayRefusal("rename refused", answer);
-    // The first name is kept across renames, so a restart that asks for it again finds this session
-    // (renamedHere). `asked` is saved at every ready, which this waited for.
-    await this.save({ name, asked: name, address: want, ...this.giveUp(want), origin: this.state.origin ?? this.state.asked! });
-    return want;
+    // In turn with a question for this session's row, which names it by the name it has (inRoomAfterAll).
+    return this.roomTurn(async () => {
+      const link = await this.ready();
+      const me = this.roster.devices.find((d) => d.id === this.device.id)!;
+      const want = `${name}@${me.name}`;
+      const answer = (await link.request({ t: "rename", name }, (f) => (f.t === "peer" && f.peer.address === want) || errorFor("rename")(f), this.answerMs)) as RelayFrame;
+      if (answer.t === "error") throw relayRefusal("rename refused", answer);
+      // The first name is kept across renames, so a restart that asks for it again finds this session
+      // (renamedHere). `asked` is saved at every ready, which this waited for.
+      await this.save({ name, asked: name, address: want, ...this.giveUp(want), origin: this.state.origin ?? this.state.asked! });
+      return want;
+    });
   }
 
   /**
@@ -4955,7 +4959,7 @@ export class MeshSession extends EventEmitter {
 
   // ---- rooms ----
 
-  /** The last join or leave asked for. One at a time: the relay's refusal does not say which room it is for. */
+  /** The last join, leave, rename or question for this session's row. One at a time: the relay's refusal does not say which room it is for. */
   private rooming: Promise<unknown> = Promise.resolve();
 
   /**
@@ -4966,6 +4970,7 @@ export class MeshSession extends EventEmitter {
   joinRoom(room: string): Promise<string[]> {
     return this.inRooms(room, async () => {
       const link = await this.ready();
+      this.notIn.rooms.delete(room);
       const { rooms } = this.state;
       const listed = rooms.includes(room);
       if (!listed) {
@@ -4997,9 +5002,44 @@ export class MeshSession extends EventEmitter {
 
   private async inRooms<T>(room: string, change: () => Promise<T>): Promise<T> {
     if (!isRoom(room)) throw new ClientError(`not a room: ${JSON.stringify(room)} (use #name)`, "bad_address");
+    return this.roomTurn(change);
+  }
+
+  private roomTurn<T>(change: () => Promise<T>): Promise<T> {
     const run = this.rooming.then(change);
     this.rooming = run.catch(ignore);
     return run;
+  }
+
+  /** The rooms that the relay said on this connection this session is not in: asked once for each. */
+  private notIn: { link?: Link; rooms: Set<string> } = { rooms: new Set() };
+
+  /**
+   * Whether a verified frame to `to`, refused as for a room that is not listed here, is for this session
+   * after all. However that list got wrong, acknowledged the mail would be lost, so the relay says which
+   * rooms it has: a rename to the present name changes nothing, and is answered with the session's own row.
+   * With no answer it rejects as a local fault does: the frame is not acknowledged, and comes again (a
+   * parked one stays). Asked from the inbound queue: nothing that runs in turn here waits for that one.
+   */
+  private async inRoomAfterAll(to: readonly string[]): Promise<boolean> {
+    const rooms = to.filter(isRoom);
+    if (rooms.length === 0) return false;
+    return this.roomTurn(async () => {
+      const listed = (): boolean => rooms.some((r) => this.state.rooms.includes(r));
+      // A join that was under way has listed it.
+      if (listed()) return true;
+      const link = this.link;
+      const unsure = (why: string): Error => Object.assign(new Error(`the relay did not say whether this session is in ${rooms.join(" ")}: ${why}`), { code: "EAGAIN" });
+      if (link === undefined) throw unsure("not connected");
+      if (this.notIn.link !== link) this.notIn = { link, rooms: new Set() };
+      if (rooms.every((r) => this.notIn.rooms.has(r))) return false;
+      const answer = await link.request({ t: "rename", name: this.state.name }, (f) => (f.t === "peer" && f.peer.sid === this.sid) || errorFor("rename")(f), this.answerMs).catch((e: unknown) => Promise.reject(unsure((e as Error).message)));
+      if (answer.t !== "peer") throw unsure(relayText((answer as ErrorFrame).message));
+      await this.save({ rooms: answer.peer.rooms });
+      if (listed()) return true;
+      for (const r of rooms) this.notIn.rooms.add(r);
+      return false;
+    });
   }
 
   /**

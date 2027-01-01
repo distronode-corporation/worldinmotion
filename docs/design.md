@@ -263,8 +263,8 @@ id, secret, directory, queue, rooms, address and leases stay its own. A damaged 
 
 Either file with a version field (`v`) above this version's was written by a newer one: the open is
 refused, as is a decision on what that session holds, and nothing is touched. When the copy is lost too, a new session takes the key, with a secret of its
-own: with the old secret the relay would hand it what waits in rooms that it knows nothing of, and that
-would be acknowledged unread. What waits for the earlier session stays at the relay until it runs out; the
+own: with the old secret the relay would hand it mail for addresses that the earlier one gave up, which it knows
+nothing of, and that would be acknowledged unread. What waits for the earlier session stays at the relay until it runs out; the
 new session's first notice names that address, if the relay still lists it.
 
 What each field of session.json is after a loss, and after a stop between the two writes:

@@ -391,6 +391,25 @@ describe("a file that cannot be read for now", () => {
     expect(await fs.readdir(b.files.behindDir)).toEqual([]);
   });
 
+  it("parked for a room that is not listed here, waits until the relay can be asked, and is delivered when it says so", async () => {
+    const { relay, a, b } = await pair(true, { tickMs: 3_600_000 });
+    await b.joinRoom("#ops");
+    b.state = { ...b.state, rooms: [] };
+    const mine = await park(b, seal(a, b, { to: ["#ops"], recipients: a.roster.devices.map((d) => d.id) }));
+    await park(b, seal(a, b, { to: ["#other"], recipients: a.roster.devices.map((d) => d.id) }));
+    relay.down = true;
+    relay.dropAll();
+    await until(() => b.link === undefined);
+    await retry(b);
+    expect(await unread(b)).toEqual([]);
+    expect(await fs.readdir(b.files.behindDir)).toHaveLength(2);
+    relay.down = false;
+    await b.ready(10_000);
+    await retry(b);
+    expect((await unread(b)).map((i) => `${i.id}.json`)).toEqual([mine.split(/[\\/]/).at(-1)]);
+    expect(await fs.readdir(b.files.behindDir)).toEqual([]);
+  }, 30_000);
+
   it("parked, goes by the order its sender sent it in, not by its id; the order between senders stays", async () => {
     const { a, b } = await pair(true, { tickMs: 3_600_000 });
     const [one, two] = [ulid(), ulid()];
