@@ -436,12 +436,10 @@ describe("a name that another terminal session of this device has at the relay",
     expect([(await aside()).sid === second.sid, await count()]).toEqual([false, before + 1]);
   }, 30_000);
 
-  it.each(["open", "send"] as const)("leaves no session busy when its %s lock cannot be removed", async (which) => {
+  it.each([["open", false], ["open", true], ["send", true]] as const)("leaves no session busy when its %s lock cannot be removed (another command has the name: %s)", async (which, taken) => {
     const w = await unused();
-    if (which === "send") {
-      const holder = await older(w);
-      cleanup.push(() => holder.stop());
-    }
+    const holder = taken ? await older(w) : undefined;
+    cleanup.push(() => holder?.stop());
     const lock = which === "send" ? w.files.sendLock(NAME) : w.files.openLock(NAME);
     const rm = fsOps.rm;
     let failed = 0;
