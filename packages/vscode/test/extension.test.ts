@@ -142,6 +142,8 @@ describe("activate", () => {
     expect(t.get("worldinmotion.mesh")!.message).toBe("Not connected (starting).");
     await waitFor(() => expect(api!.store.messages.length).toBe(2));
     await waitFor(() => expect(t.get("worldinmotion.held")!.badge).toEqual({ value: 1, tooltip: "1 held for you" }));
+    // The board's number is the Mesh view's, where the Board group is first.
+    expect(t.get("worldinmotion.mesh")!.badge).toBeUndefined();
     expect(t.get("worldinmotion.mesh")!.message).toBeUndefined();
     expect(t.get("worldinmotion.rooms")!.message).toBeUndefined();
     expect(t.get("worldinmotion.leases")!.message).toBeUndefined();
@@ -421,6 +423,35 @@ describe("activate", () => {
     expect(starts()).toBe(2);
     await fake.run("worldinmotion.crashReportsOn");
     expect(fake.state.terminals[4]!.options.env).toEqual({ ELECTRON_RUN_AS_NODE: RUN_AS_NODE, WIM_NO_CRASH_REPORTS: "1" });
+  });
+
+  it("puts the number of sessions that need the person on the Mesh view, and takes it away when none does", async () => {
+    const { api } = start();
+    await waitFor(() => expect(api!.store.sessions.has("coder@buildbox")).toBe(true));
+    const badge = () => fake.state.treeViews.get("worldinmotion.mesh")!.badge;
+    const now = (address: string, state: "working" | "needs_you" | "stopped", needs_person: boolean): void =>
+      api!.store.apply({ type: "peer", at: 1, session: { address, kind: "claude-code", status: "busy", since: 1, rooms: [], local: true, work: { state, needs_person } } });
+    now("web@laptop", "working", false);
+    now("api@laptop", "needs_you", true);
+    await waitFor(() => expect(badge()).toEqual({ value: 1, tooltip: "1 needs you" }));
+    now("tests@laptop", "stopped", true);
+    await waitFor(() => expect(badge()).toEqual({ value: 2, tooltip: "2 need you" }));
+    now("api@laptop", "working", false);
+    now("tests@laptop", "working", false);
+    await waitFor(() => expect(badge()).toBeUndefined());
+  });
+
+  it("tells the client whether the view with the board shows, and goes on with a client that does not know the question", async () => {
+    fake.state.hiddenViews.add("worldinmotion.mesh");
+    const { api } = start();
+    await waitFor(() => expect(api!.store.hello).toBeDefined());
+    const looks = () => requests().filter((r) => r.op === "board-look").map((r) => r.args);
+    await waitFor(() => expect(looks()).toEqual([{ looking: false }]));
+    const view = fake.state.treeViews.get("worldinmotion.mesh")!;
+    view.setVisible(true);
+    view.setVisible(false);
+    await waitFor(() => expect(looks()).toEqual([{ looking: false }, { looking: true }, { looking: false }]));
+    expect(api!.store.connection.state).toBe("open");
   });
 
   it("lists the CI rules, removes and allows through the client's own preview, and asks each sender in turn for everything held", async () => {

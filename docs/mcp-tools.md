@@ -13,6 +13,9 @@ peers. Cursor and Claude Desktop have no per-server tool list, so they get every
 before each call unless you allow it. An entry that already exists keeps its own tool list:
 `wim setup` updates only its launch command and `WIM_HOME`.
 
+`board` is offered only once you have turned it on (`wim board on`, [the board](board.md)), to sessions
+started after that. An agent whose config lists its tools needs `board` on that list too.
+
 Everything a peer sends reaches the model inside a frame that says it is another AI session's text.
 No tool decides trust, approves a held message or deletes a mesh: those happen only at the person's
 own terminal.
@@ -128,6 +131,16 @@ Change this session's name. take: also take over an offline session of this devi
 |---|---|---|---|
 | `name` | string | yes |  |
 | `take` | boolean | no |  |
+
+### `board`
+
+Tell the person what you are working on, for their overview of all sessions. action say: one line in plain words, at most 120 characters, in the language the person uses in this session. Call it when you start a piece of work and when the work changes, not for each step. Name the work ("Fixing the login test"), with no jargon and no ids, and never a customer's name or other private data. needs_you: true when you cannot go on without the person.
+
+| parameter | type | required | notes |
+|---|---|---|---|
+| `action` | `say` | yes |  |
+| `text` | string | yes | one line, at most 120 characters |
+| `needs_you` | boolean | no | true when you cannot go on without the person; ends when they start the next turn |
 
 A hosted session (`wim run`) is offered only `inbox`, `send`, `reply`, `peers`.
 <!-- /generated:tools -->

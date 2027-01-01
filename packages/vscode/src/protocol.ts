@@ -34,7 +34,22 @@ export type SessionRow = {
   /** The client the session says it runs: a label. */
   client?: { name: string; version: string };
   check_in?: CheckIn;
+  /** What the agent session does, for the board: only for sessions the client knows it of. */
+  work?: Work;
   local: boolean;
+};
+export const BOARD_STATES = ["working", "needs_you", "waiting", "idle", "stopped", "no_news", "offline", "unknown"] as const;
+export type BoardState = (typeof BOARD_STATES)[number];
+/** The client's reading of one session (docs/events.md, session `work`). `why` and `doing` are words of its fixed lists; one this extension does not know is not shown. */
+export type Work = {
+  state: BoardState;
+  why?: string;
+  doing?: string;
+  since?: number;
+  seen?: number;
+  said?: { text: string; at: number; earlier?: boolean };
+  waits_for?: string;
+  needs_person: boolean;
 };
 export type MessageRow = {
   id: string;
@@ -240,7 +255,26 @@ export function sessionRow(x: unknown): SessionRow {
       const c = obj(o[k], k);
       return { state: oneOf(c, "state", ["standby", "busy"]), every: num(c, "every"), last: num(c, "last") };
     }),
+    work: opt(o, "work", (o, k) => workOf(obj(o[k], k))),
     local: bool(o, "local"),
+  });
+}
+
+/** A state of a newer client that this extension does not know counts as `unknown`, not as a bad row. */
+function workOf(w: Obj): Work {
+  const state = str(w, "state");
+  return compact<Work>({
+    state: (BOARD_STATES as readonly string[]).includes(state) ? (state as BoardState) : "unknown",
+    why: opt(w, "why", str),
+    doing: opt(w, "doing", str),
+    since: opt(w, "since", num),
+    seen: opt(w, "seen", num),
+    said: opt(w, "said", (w, k) => {
+      const s = obj(w[k], k);
+      return compact<NonNullable<Work["said"]>>({ text: str(s, "text"), at: num(s, "at"), earlier: opt(s, "earlier", bool) });
+    }),
+    waits_for: opt(w, "waits_for", str),
+    needs_person: bool(w, "needs_person"),
   });
 }
 

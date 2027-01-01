@@ -350,6 +350,9 @@ set and `WIM_HOME` not, a directory of its own under `profiles/` (Files on disk,
   start a turn here, and marks what this session sends as derived while it says `busy-mesh`.
 - `spool/cursor`: the last item delivered. The client sends `delivered` receipts up to it and
   deletes those items.
+- `work.json`: what this session does, for your board (`wim board`,
+  [docs/board.md](../../docs/board.md)): its state, the kind of activity and times. Never a command, a
+  path, a prompt or any text of the conversation.
 - Empty mark files, written only when you press a button in the pane, which the client acts on
   at its next pass: `held/<id>.approve` (Approve: as `wim held approve <id>`), `held/<id>.refuse`
   (Refuse: as `wim held refuse <id>`), `held/<id>.resume` (Approve this one and resume this
@@ -372,6 +375,8 @@ hands a waiting item over the same way, as your own act.
 - `tool.check` (the permission check): refuses the model, and any other plugin, every
   operation of the internal tool `_internal`. It never allows a call: the plugin's own calls are
   left to Claude Code, and every other tool call goes to Claude Code's normal permission flow.
+- `tool.call`: when you turned on the board's line (`wim board on`) and a turn has run 5 minutes with no
+  new line, one fixed sentence that asks for it is added to one tool's result, once a turn.
 - `tool.call` on SendMessage: for a mesh address, the plugin answers the call itself with the
   mesh's send result, in place of the built-in tool (which refuses `name@device`). Any other
   recipient goes to the built-in tool unchanged.

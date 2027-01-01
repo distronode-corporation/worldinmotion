@@ -167,6 +167,7 @@ export function parseLink(value: unknown): WimLink | undefined {
     ...(isAbsolute(dismiss) ? { dismiss } : {}),
     ...(isAbsolute(read) ? { read } : {}),
     ...(value.decide === 'signer' ? { isSigned: true } : {}),
+    ...(value.board === true ? { isAskedForLines: true } : {}),
   }
 }
 

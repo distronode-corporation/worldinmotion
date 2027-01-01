@@ -269,7 +269,7 @@ const VAST = /[\ufdfd\u2e3a\u2e3b\u{12000}-\u{1254f}]/u;
  * letters as that many. Too many only cuts a line sooner; too few would let a line wrap by itself,
  * and its rest stand without a mark.
  */
-function columns(c: string): number {
+export function columns(c: string): number {
   if (VAST.test(c)) return 18;
   return /[\x20-\x7e\u21e5]/.test(c) ? 1 : Math.max(2, [...c.normalize("NFKC")].length);
 }
