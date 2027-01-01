@@ -4696,8 +4696,11 @@ export class MeshSession extends EventEmitter {
     const id = ulid(this.now());
     let resolveResult!: (v: AskResult) => void;
     const got = new Promise<AskResult>((r) => (resolveResult = r));
-    const waiter = (p: Plaintext & { kind: "result" }, from: string, framed: { rendered: string; informs?: true }): void =>
+    const waiter = (p: Plaintext & { kind: "result" }, from: string, framed: { rendered: string; informs?: true }): void => {
+      // It takes one: a second result, also one that comes before the send is over, is for the inbox.
+      this.askWaiters.delete(id);
       resolveResult({ from, device: p.from.device, at: p.at, status: p.status, text: p.text, id: p.id, rendered: framed.rendered, ...(framed.informs === true ? { informs: true as const } : {}) });
+    };
     this.askWaiters.set(id, waiter);
     try {
       const sent = await this.send(to, task, { kind: "task", id });

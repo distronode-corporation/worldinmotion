@@ -638,6 +638,29 @@ describe("receiving edge cases", () => {
     void mesh;
   });
 
+  it("gives an ask its first result only: a second one that comes before the send is over is in the inbox", async () => {
+    const { a, b } = await pair();
+    const send = a.send.bind(a);
+    let over!: () => void;
+    const gate = new Promise<void>((resolve) => (over = resolve));
+    a.send = async (...args) => {
+      const sent = await send(...args);
+      await gate;
+      return sent;
+    };
+    const asking = a.ask(b.address, "question", 5000);
+    await until(async () => (await b.spool.unread()).some((i) => i.kind === "task"));
+    const task = (await b.spool.unread()).find((i) => i.kind === "task")!;
+    await b.reply(task.id, "done", "first");
+    await b.reply(task.id, "done", "second");
+    // The relay answers this only after it has handed both over.
+    await a.listPeers();
+    await a.settled();
+    over();
+    expect((await asking).result?.text).toBe("first");
+    expect((await a.inbox(true)).filter((i) => i.kind === "result").map((i) => i.rendered.includes("second"))).toEqual([true]);
+  });
+
   it("gives a result to the ask that waits at once, however long its history line takes, or else to the inbox", async () => {
     const { a, b } = await pair();
     const append = a.history.append.bind(a.history);
