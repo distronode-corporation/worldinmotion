@@ -410,12 +410,20 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
     roster change, and each housekeeping pass after a local fault). A failure of its own never counts
     against another frame. A local fault ends the retry there, and a new message meets it too (not
     acknowledged, delivered again): taken first, it would have the parked ones of its sender refused
-    for a `seq` that is not new. A parked file that cannot be read at all holds the rest back for 10
-    minutes; then it stays where it is and the rest goes on.
-- **A spool item that cannot be read now** ends the list of unread items before it, so nothing is
-  taken past it, and it is neither deleted nor receipted. Ten minutes after it was written, and after
-  ten more failed reads within a second, it is moved to the relayed box: what came after it goes on,
-  and `inbox` returns it from there if it can be read later. Its sender gets no `delivered` for it.
+    for a `seq` that is not new.
+- **A file whose reads fail** is never taken as an empty one. In the spool, the list of unread items ends
+  before it, so nothing is taken past it, and it is neither deleted nor receipted; a parked one ends the
+  retry. Housekeeping looks again at each pass. After 10 minutes in which every read failed it is given
+  up, once, so it does not hold back later mail for ever. The time counts from the first failed read, on a
+  clock that setting the time does not move, and is kept in the process: a restart starts it again, and a
+  read that works ends it.
+  - The session's log (stderr of `wim mcp`, `wim watch`) then has one line that starts with "wim: gave up
+    on" and names the file. Nothing else tells the person.
+  - An unread item is moved to the relayed box. `inbox` returns it from there if it can be read later; it
+    starts no turn, and its sender gets no `delivered`.
+  - A parked message stays where it is. Once a later message of the same sender is taken, it is refused if
+    it can ever be read, for its `seq`. This is the one case left in which an acknowledged message is lost
+    to a failed read.
 
 ## The MCP server (`wim mcp`)
 

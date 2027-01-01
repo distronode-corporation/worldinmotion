@@ -7,7 +7,7 @@
 // taken and sends the `delivered` receipts.
 
 import { join } from "node:path";
-import { fsOps, givenUp, inDir, listDir, readJson, readText, tryRemove, whileBusy, writeAtomic, writeJson, writeNew, type FsEnv } from "./fsx.ts";
+import { FailedReads, fsOps, inDir, listDir, readJson, readText, tryRemove, whileBusy, writeAtomic, writeJson, writeNew, type FsEnv } from "./fsx.ts";
 
 /** `watch` is local only, never a wire kind: a night watch alert this session's own client checked (SPEC section 6a). */
 export type SpoolKind = "msg" | "task" | "result" | "file" | "notice" | "watch";
@@ -49,6 +49,9 @@ export const itemName = (cursor: number): string => `${String(cursor).padStart(1
 
 /** An item file that is there but still busy after the bounded wait (Windows only). */
 const BUSY = Symbol("busy");
+
+/** Item files that cannot be read now, over every Spool of this process (a waker opens one for each look). */
+const failedReads = new FailedReads();
 
 /** The item number a cursor file names, or 0. Anything else in it is ignored. */
 export function cursorNumber(text: string | undefined): number {
@@ -113,6 +116,11 @@ export class Spool {
   private written = 0;
   /** Relayed items this process already copied to the box, so one it could not delete yet is not copied again. */
   private readonly boxed = new Set<string>();
+
+  /** Whether the last list of unread items stopped before one that cannot be read: housekeeping looks again then. */
+  stuck = false;
+  /** Told the new path of an item that was given up. */
+  onSetAside: ((path: string) => void) | undefined;
 
   readonly dir: string;
   readonly relayedDir: string;
@@ -198,7 +206,7 @@ export class Spool {
   /**
    * Items not yet taken, oldest first. A file that does not parse is skipped. The list stops
    * before an item that cannot be read now (BUSY), so nothing after it is handed out and taken past
-   * it: it comes first on a later call. One that stays so for over 10 minutes is set aside (setAside).
+   * it: it comes first on a later call. One whose reads fail for 10 minutes is set aside (setAside).
    */
   async unread(): Promise<SpoolItem[]> {
     return (await this.unreadNow()).items;
@@ -214,22 +222,30 @@ export class Spool {
     for (const name of await this.names()) {
       if (Number(NAME.exec(name)![1]) <= after) continue;
       const item = await this.read(join(this.dir, name));
-      // Only one with nothing unread before it: what is set aside counts as passed by the cursor.
-      if (item === BUSY && items.length === 0 && (await this.setAside(name))) continue;
-      if (item === BUSY) return { items, whole: false };
+      if (item === BUSY) {
+        // Only one with nothing unread before it: what is set aside counts as passed by the cursor.
+        if (items.length === 0 && failedReads.failed(join(this.dir, name)) !== "waits" && (await this.setAside(name))) continue;
+        this.stuck = true;
+        return { items, whole: false };
+      }
       if (item !== undefined) items.push(item);
     }
+    this.stuck = false;
     return { items, whole: true };
   }
 
-  /** Moves an item that is given up (givenUp) to the relayed box: `inbox` returns it from there if it can ever be read. */
+  /** Moves an item that is given up (FailedReads) to the relayed box: `inbox` returns it from there if it can ever be read. */
   private async setAside(name: string): Promise<boolean> {
-    if (!(await givenUp(join(this.dir, name)))) return false;
+    const from = join(this.dir, name);
     const to = join(this.relayedDir, name);
-    return inDir(to, () => fsOps.rename(join(this.dir, name), to)).then(
-      () => true,
-      () => false,
-    );
+    try {
+      await inDir(to, () => fsOps.rename(from, to));
+    } catch {
+      return false;
+    }
+    failedReads.worked(from);
+    this.onSetAside?.(to);
+    return true;
   }
 
   /**
@@ -242,8 +258,9 @@ export class Spool {
       raw = (await whileBusy(() => readJson(path), this.env.platform)) as SpoolItem | undefined;
     } catch (error) {
       // An error with a code is the system's (a bad disk, too many open files), not the content's.
-      return (error as NodeJS.ErrnoException).code === undefined ? undefined : BUSY;
+      if ((error as NodeJS.ErrnoException).code !== undefined) return BUSY;
     }
+    failedReads.worked(path);
     return typeof raw?.rendered === "string" && typeof raw.id === "string" ? raw : undefined;
   }
 

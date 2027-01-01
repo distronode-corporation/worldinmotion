@@ -66,12 +66,12 @@ body line with a bracket.
 - **`wim test` passes in a temporary directory with a space in its name.**
 - **Ctrl-C ends `wim run` also when the agent ignores it.** Before, it could wait for ever.
 - **A dead connection is noticed within 90 seconds also after the computer's clock was set back.**
-- **The board keeps its settings when their file cannot be read.** `wim board on`, `off`, `lang` and `slots`
+- **The board keeps its settings when their file cannot be read.** `wim board on`, `wim board off` and `wim board slots`
   now say so and change nothing. Before, they could write over the saved slot counts.
 - **VS Code shows a session's new name on its messages right after a rename,** and no longer misses messages when a
   long history was rotated while the computer slept.
 - **`wim history` shows a receipt that came very fast also with a small `--limit`.**
-- **In Claude Code, **Give to Claude** keeps the message in the pane when Claude did not take it,** after a Stop for
+- **In Claude Code, "Give to Claude" keeps the message in the pane when Claude did not take it,** after a Stop for
   one. Before, it was then marked as dealt with. And a message is not handed out a second time by `inbox`
   after the plugin could not write how far it had got.
 - **An invite still works when another admin changes the mesh while it is being made.** Before, the new device
@@ -79,7 +79,7 @@ body line with a bracket.
 - **A message is no longer lost when this computer fails to read a file for a moment.** An unread message whose
   file could not be read was passed over, deleted and reported as delivered, and one that waited for a new
   roster, or was sealed to a key another session had just made, was dropped. They now wait and are tried again.
-  A file that can never be read holds back what came after it for 10 minutes at most.
+  A file that cannot be read for 10 minutes on end no longer holds back what came after it, and the log names it.
 - **A reloaded Codex or Antigravity panel that gets another address is told which one it may have had.** Its
   first notice names the sessions of that folder that were renamed and are offline, with their unread
   messages, and how to take one back. Before, it said so only when there were two or more.

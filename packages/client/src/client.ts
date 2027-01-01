@@ -75,7 +75,7 @@ import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciL
 import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
 import { SetupError } from "./errors.ts";
-import { ensureDir, givenUp, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
+import { ensureDir, FailedReads, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, readUndamaged, removeFile, tryRemove, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
@@ -111,7 +111,9 @@ const RETRY_MAX_MS = 5 * 60_000;
 const LOCAL_FAULTS: ReadonlySet<string> = new Set(["ENOSPC", "EDQUOT", "EIO", "EROFS", "EACCES", "EPERM", "EBUSY", "EMFILE", "ENFILE", "EAGAIN", "ENOTDIR", "EISDIR", "ENOENT", "ELOOP"]);
 
 function localFault(error: unknown): boolean {
-  return LOCAL_FAULTS.has(String((error as NodeJS.ErrnoException).code));
+  const code = String((error as NodeJS.ErrnoException).code);
+  // Node has no name for some that a network home folder gives (a stale file handle).
+  return LOCAL_FAULTS.has(code) || code.startsWith("Unknown system error");
 }
 
 /**
@@ -1197,6 +1199,7 @@ export class MeshSession extends EventEmitter {
     this.config = await this.o.mesh.loadConfig();
     this.book = await RosterBook.open(this.o.mesh);
     this.spool = await Spool.open(this.files.spoolDir, this.o.env, this.state.spool);
+    this.spool.onSetAside = (path) => this.log(`wim: gave up on an unread item: its file could not be read for 10 minutes, and newer ones are handed out without it. The inbox shows it if it can be read again: ${path}`);
     // The plugin's read marks: here for a session an older version made too.
     await ensureDir(this.files.readDir);
     this.prekeys = new PrekeyStore({ path: this.o.mesh.prekeysPath, env: this.o.env, device: this.device, mesh: this.config.mesh, now: this.now });
@@ -2279,6 +2282,10 @@ export class MeshSession extends EventEmitter {
     if (page?.t === "roster") await this.forkFrom(page.chain[0]!, link);
   }
 
+  /** Parked files that cannot be read now. */
+  private readonly parkedFailedReads = new FailedReads();
+  /** What was last logged of a parked message that failed: said once, not at each retry. */
+  private parkedSaid = "";
   /** The fault of this computer that ended the last retry of the parked messages before its end, if one did. */
   private parkedStuck: unknown;
 
@@ -2296,7 +2303,8 @@ export class MeshSession extends EventEmitter {
    * Checks parked messages again, oldest first. One that fails stays parked for the next retry (each
    * ready and each roster change). A failure of its own (a signer's refusal) ends there; a local fault
    * (a full disk, a read error, a locked signer) ends the retry, since those after it would be taken past it. A file
-   * that cannot be read at all holds them back for 10 minutes at most (givenUp).
+   * whose reads fail holds them back for 10 minutes at most (FailedReads). After that it stays, but
+   * once a later message of its sender is taken it is refused, should it ever be read: a lost message.
    */
   private async retryParked(): Promise<void> {
     this.parkedStuck = undefined;
@@ -2304,26 +2312,32 @@ export class MeshSession extends EventEmitter {
       const path = join(this.files.behindDir, name);
       let msg: SendFrame | undefined;
       try {
-        msg = (await readJson(path)) as SendFrame | undefined;
+        msg = (await readUndamaged(path)) as SendFrame | undefined;
+        this.parkedFailedReads.worked(path);
       } catch (error) {
-        // Any other error is a damaged file: no retry reads it.
-        if (localFault(error)) {
+        const how = this.parkedFailedReads.failed(path);
+        if (how === "waits") {
           this.parkedFailed(name, error);
-          if (!(await givenUp(path))) return;
-          this.parkedStuck = undefined;
-          continue;
+          this.parkedStuck = error;
+          return;
         }
+        if (how === "gives_up") this.log(`wim: gave up on a message that waits for a roster: its file could not be read for 10 minutes, and newer messages are taken without it: ${path} (${(error as Error).message})`);
+        continue;
       }
       const outcome = msg === undefined ? "dropped" : await this.check(msg, true).catch((e: unknown) => this.parkedFailed(name, e));
+      // Anything that is this computer's fault holds back what comes after it, as above.
       if (this.parkedStuck !== undefined) return;
       // Checked again on a later retry if it cannot be removed yet; a repeat is dropped as seen.
       if (outcome !== "behind") await tryRemove(path, this.o.env);
     }
+    this.parkedSaid = "";
   }
 
   /** A parked message that could not be checked now: logged, and left parked ("behind") for the next retry. */
   private parkedFailed(name: string, error: unknown): "behind" {
-    this.notOpened(`parked message ${name} kept for the next retry`, error);
+    const said = `${name} ${(error as Error).message}`;
+    if (said !== this.parkedSaid) this.notOpened(`parked message ${name} kept for the next retry`, error);
+    this.parkedSaid = said;
     if (localFault(error) || (error instanceof SignerError && error.transient)) this.parkedStuck = error;
     return "behind";
   }
@@ -3189,6 +3203,8 @@ export class MeshSession extends EventEmitter {
       await this.pushKept();
     } catch (error) {
       this.log(`wim: housekeeping: ${(error as Error).message}`);
+      // An item that cannot be read is looked at until it can be, or is given up.
+      if (this.spool.stuck) await this.spool.unreadNow();
     } finally {
       this.ticking = false;
     }
