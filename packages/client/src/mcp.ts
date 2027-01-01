@@ -903,15 +903,21 @@ export class WimMcp {
     // Checked again, now with its lock: another process may have taken it while the person answered.
     const next = await MeshSession.claim({ ...o, name }, s.sid);
     if (next === undefined) throw new ClientError(`cannot take ${name}: that offline session is gone`, "not_found");
-    // The same agent goes on there, so what it was handed here counts there too.
-    if (await s.isDerived()) await next.informed();
-    // The session given up no longer wakes this agent; use() points `wim hook` at the one taken over.
-    await removePointer(s.files.dir, s.files.env);
-    await s.stop({ ended: () => s.holdsNothing() });
-    const keys = new SessionKeys(o.mesh, o.env, o.now ?? Date.now);
-    for (const key of this.keys) await keys.remember(key, next.sid, next.state.resume);
-    this.opening = this.use(next);
-    await this.opening;
+    try {
+      // The same agent goes on there, so what it was handed here counts there too.
+      if (await s.isDerived()) await next.informed();
+      // The session given up no longer wakes this agent; use() points `wim hook` at the one taken over.
+      await removePointer(s.files.dir, s.files.env);
+      await s.stop({ ended: () => s.holdsNothing() });
+      const keys = new SessionKeys(o.mesh, o.env, o.now ?? Date.now);
+      for (const key of this.keys) await keys.remember(key, next.sid, next.state.resume);
+      this.opening = this.use(next);
+      await this.opening;
+    } catch (error) {
+      // Not this server's session yet (use), so nothing else would let go of it. What comes out is why it failed.
+      if (this.session !== next) await next.stop().catch(() => undefined);
+      throw error;
+    }
     return `This session is now ${next.address}: it took over that offline session. A notice follows with what came with it.`;
   }
 

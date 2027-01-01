@@ -13,6 +13,7 @@ import { promises as fs } from "node:fs";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { claimLine, ClientError, MeshSession, reclaimedLine } from "../src/client.ts";
+import { fsOps } from "../src/fsx.ts";
 import { TAKE_CANNOT_ASK, TAKE_HINT, WimMcp } from "../src/mcp.ts";
 import { HOOK_AGENTS, hookAnswer, POINTER_FILE, wakeText } from "../src/hook.ts";
 import type { Ancestor } from "../src/ancestry.ts";
@@ -335,6 +336,51 @@ describe("the rename tool", () => {
     expect(textOf(linked)).toContain(`"sid":"${role.sid}"`);
     await server.current!.ready(3000);
     await spooled(server.current!, (i) => i.kind === "notice" && i.rendered.includes("took over release@one"));
+  });
+
+  it.each(["the presence of the one given up cannot be read", "its key cannot be written", "the disk is full from the key on, for the session taken too"] as const)("with take, when %s, says why and keeps neither session locked", async (what) => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const role = await openSession(devices[0]!, mesh, relay, { name: "release", kind: "claude-code" });
+    await role.stop();
+    const { server, call, first } = await mcp(devices[0]!, mesh, relay, { name: "tab" });
+    await call("_hello", { claudeSessionId: "conv-1" });
+    const early = what.startsWith("the presence");
+    const { readFile, rename } = fsOps;
+    let full = false;
+    const fault = early
+      ? vi.spyOn(fsOps, "readFile").mockImplementation((path) => (path === first.files.presencePath ? Promise.reject(Object.assign(new Error("no luck"), { code: "EIO" })) : readFile(path)))
+      : vi.spyOn(fsOps, "rename").mockImplementation((from, to) => {
+          full ||= to.startsWith(first.mesh.keysDir);
+          const fails = to.startsWith(first.mesh.keysDir) || (full && what.startsWith("the disk") && to.startsWith(role.files.dir));
+          return fails ? Promise.reject(Object.assign(new Error(to.startsWith(role.files.dir) ? "not this one" : "no luck"), { code: "ENOSPC" })) : rename(from, to);
+        });
+    const failed = await call("rename", { name: "release", take: true });
+    fault.mockRestore();
+    expect([failed.isError, textOf(failed)]).toEqual([true, expect.stringContaining("no luck")]);
+    expect(server.current).toBe(first);
+    // Before the one given up was stopped it goes on, and the same call works once the read does.
+    expect([await role.files.holds(), await first.files.holds()]).toEqual([false, early]);
+    if (early) {
+      expect(textOf(await call("rename", { name: "release", take: true }))).toMatch(/it took over that offline session/);
+      expect(server.current!.sid).toBe(role.sid);
+      return;
+    }
+    // After that, another process can take it, with all it had.
+    const next = await live(devices[0]!, mesh, relay, { name: "release", kind: "claude-code", take: true });
+    expect(next.sid).toBe(role.sid);
+  });
+
+  it.each([true, false])("with take, the session taken over is derived as the one given up was (%s)", async (informed) => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const role = await openSession(devices[0]!, mesh, relay, { name: "release", kind: "claude-code" });
+    await role.stop();
+    const { server, call, first } = await mcp(devices[0]!, mesh, relay, { name: "tab" });
+    if (informed) await first.informed();
+    expect(textOf(await call("rename", { name: "release", take: true }))).toMatch(/it took over that offline session/);
+    expect(server.current!.sid).toBe(role.sid);
+    expect(await server.current!.isDerived()).toBe(informed);
   });
 
   it("with take, goes to the offline session of that name, not to this one that has the name too", async () => {

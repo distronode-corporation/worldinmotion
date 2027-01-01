@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { type SendFrame } from "@worldinmotion/protocol";
+import { LIMITS, type SendFrame } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession } from "../src/client.ts";
@@ -203,6 +203,45 @@ describe("replay stores keyed by the session, not the relay's name", () => {
     await s.informed();
     expect((JSON.parse(await read(s.files.statePath)) as { derivedUntil: number }).derivedUntil).toBeGreaterThan(Date.now());
     expect(await read(s.files.copyPath)).toBe(copy);
+  });
+
+  it("an offline session of the same folder that is taken for one that left nothing starts as derived", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const start = async (sessionKey?: string) => {
+      const s = await openSession(devices[0]!, mesh, relay, { name: "b", cwd: "/work", ...(sessionKey === undefined ? {} : { sessionKey }) });
+      open.push(s);
+      return s;
+    };
+    const lost = await start("key-b");
+    const other = await start("key-c");
+    await other.stop();
+    await lost.stop();
+    for (const path of [lost.files.statePath, lost.files.copyPath]) await fs.rm(path);
+    const next = await start("key-b");
+    expect(next.sid).toBe(other.sid);
+    expect(await next.isDerived()).toBe(true);
+    // With nothing lost the same session goes on as it was.
+    await next.stop();
+    await next.files.save({ ...next.state, derivedUntil: 0 });
+    const again = await start();
+    expect(again.sid).toBe(other.sid);
+    expect(await again.isDerived()).toBe(false);
+  });
+
+  it("with the clock set back by hours, what it sends is derived for one more window and no longer", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    let offset = 0;
+    const s = await openSession(devices[0]!, mesh, relay, { name: "a", now: () => Date.now() + offset });
+    open.push(s);
+    await s.informed();
+    offset -= 3 * 60 * 60_000;
+    expect(await s.isDerived()).toBe(true);
+    offset += LIMITS.derivedWindowMs - 60_000;
+    expect(await s.isDerived()).toBe(true);
+    offset += 2 * 60_000;
+    expect(await s.isDerived()).toBe(false);
   });
 
   // The last ones, each hours after the one before: ids never go back in time, and these set the clock on.
