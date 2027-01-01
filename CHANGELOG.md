@@ -62,6 +62,8 @@ body line with a bracket.
 
 ### Fixed
 
+- **A CI notice is not lost when the provider's answer breaks off.** GitHub's or GitLab's keys count as fetched
+  only once they were read whole. Until then the notice is kept and checked again.
 - **`wim ci notify` no longer says more than it knows.** Its line in the job's log said "delivered now" for a notice
   that was only handed over, and told a GitLab job that the session was offline, which the relay never says.
 - **`wim signer encrypt` and `decrypt` convert every mesh or change nothing.** A file that could not be read was

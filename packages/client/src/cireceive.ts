@@ -17,6 +17,7 @@ import {
   JWKS_URLS,
   LIMITS,
   ok,
+  parseJwks,
   parseJson,
   sha256,
   utf8,
@@ -70,9 +71,11 @@ export class CiKeys {
         const iss = Object.keys(JWKS_URLS).find((k) => JWKS_URLS[k] === url)!;
         try {
           const res = await o.fetch(url);
-          if (res.status === 200) this.down.delete(iss);
+          // Down until the keys are here and read: an answer can also break off, or be another page.
+          const text = await res.text();
+          if (res.status === 200 && parseJwks(text) !== undefined) this.down.delete(iss);
           else this.down.add(iss);
-          return res;
+          return { status: res.status, text: async () => text };
         } catch (error) {
           this.down.add(iss);
           throw error;
