@@ -303,6 +303,31 @@ describe("receiving edge cases", () => {
     void mesh;
   });
 
+  it("gives a result to the ask that waits at once, however long its history line takes, or else to the inbox", async () => {
+    const { a, b } = await pair();
+    const append = a.history.append.bind(a.history);
+    let release!: () => void;
+    let gate = new Promise<void>((resolve) => (release = resolve));
+    a.history.append = async (e) => {
+      if (e.kind === "result") await gate;
+      return append(e);
+    };
+    let sent = 0;
+    b.on("message", (task: { id: string }) => void b.reply(task.id, "done", `answer ${++sent}`));
+    expect((await a.ask(b.address, "question", 1000)).result?.text).toBe("answer 1");
+    release();
+    // One that comes as its wait ends is in the inbox instead.
+    const late = await a.ask(b.address, "question", 0);
+    expect(late.pending).toBe(true);
+    await until(async () => (await a.spool.unread()).some((i) => i.kind === "result"), 3000, "the late result");
+    // A history that cannot be written keeps nobody waiting.
+    gate = Promise.reject(new Error("disk full"));
+    gate.catch(() => undefined);
+    expect((await a.ask(b.address, "question", 3000)).result?.text).toBe("answer 3");
+    await a.settled();
+    expect((await a.spool.unread()).filter((i) => i.kind === "result")).toHaveLength(1);
+  });
+
   it("notes a file it could not fetch, and refuses a tampered or missing blob", { timeout: 20_000 }, async () => {
     const { a, b, relay } = await pair();
     const fake = sealBlob(new TextEncoder().encode("never uploaded"));

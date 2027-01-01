@@ -2542,11 +2542,14 @@ export class MeshSession extends EventEmitter {
     this.countsChanged = true;
     const waiter = p.kind === "result" && !unsolicited ? this.askWaiters.get(p.reply_to) : undefined;
     if (waiter !== undefined && p.kind === "result") {
-      // The asker is waiting in a tool call: hand it over there instead of waking the agent again.
-      await this.history.append(this.stored(entry));
+      // The asker is waiting in a tool call: hand it over there instead of waking the agent again. At
+      // once, with nothing awaited since the look: a wait that ended meanwhile would answer
+      // `pending`, and the result would be in no inbox either.
       // Framed as a release frames it: relayed or derived text only informs, and says so.
       waiter(p, from, releasedFrame(this.config, p.from.device, entry, this.assigns(p.from.device, "client")));
       this.receipt(p.id, "delivered");
+      // The asker has it: a history that cannot be written is no reason to take it as new again.
+      await this.history.append(this.stored(entry)).catch((e: unknown) => this.log(`wim: history: ${(e as Error).message}`));
       return;
     }
     await this.release(held, p.kind === "file" ? p.file : undefined);
@@ -4392,7 +4395,8 @@ export class MeshSession extends EventEmitter {
       const sent = await this.send(to, task, { kind: "task", id });
       if (!sent.results.some((r) => accepted(r.status))) return { task_id: id, results: sent.results, pending: true };
       let timer: NodeJS.Timeout | undefined;
-      const timeout = new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), timeoutMs)));
+      // The waiter goes with the timeout itself: a result from here on is for the inbox.
+      const timeout = new Promise<undefined>((r) => (timer = setTimeout(() => (this.askWaiters.delete(id), r(undefined)), timeoutMs)));
       const result = await Promise.race([got, timeout]);
       clearTimeout(timer);
       // Text that only informs starts the derived window, as reading it from the inbox does.
