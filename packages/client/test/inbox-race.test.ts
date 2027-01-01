@@ -783,6 +783,16 @@ describe("a send while another command has the name", () => {
     }
   }, 30_000);
 
+  it("ends no session of the person's with a command that only needs one for a moment, also with WIM_TAKE", async () => {
+    const w = await unused();
+    const mine = await openSession(w.one, w.mesh, w.relay, { name: "ping", kind: "cli", sessionKey: "cli:ping" });
+    await mine.stop();
+    expect((await w.peer.send("ping@one", "MINE")).results[0]!.status).toBe("queued");
+    await run(term(w.one.root, w.relay, {}, { WIM_NAME: "ping", WIM_TAKE: "1" }), "ping", "peer@two");
+    expect((await mine.files.load())!.ended).toBeUndefined();
+    expect(await reads(w, "ping")).toContain("MINE");
+  }, 30_000);
+
   it("ends no session that --take or WIM_TAKE took over just as it became free", async () => {
     for (const command of [["peers"], ["send", "peer@two", "hello"]]) {
       const w = await unused();

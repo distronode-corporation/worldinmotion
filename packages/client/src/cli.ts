@@ -457,6 +457,8 @@ class Ctx {
     if (opts.agent === true) delete base.asks;
     if (opts.card !== true) delete base.cwd;
     base.ownName = true;
+    // A session of its own, ended when the command is done: never one that it took over, with its mail.
+    if (opts.keyed === false) delete base.take;
     const keys = new SessionKeys(base.mesh, this.fsEnv, this.io.now);
     const asked = opts.keyed === false ? "free" : await this.askAgain(base, name, opts.own === true);
     if (asked instanceof MeshSession) return this.saysFatal(asked);
