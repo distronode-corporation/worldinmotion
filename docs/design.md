@@ -230,6 +230,11 @@ valid `WIM_NAME`, whatever its name is by then. It lets a housekeeping pass unde
 to 2 seconds), takes in no more messages, writes the ones it has, looks, and only then says goodbye.
 When any of that is in doubt it goes offline as any other session does.
 
+Every way to take a session back (its session key, the two rules above, a claim) goes by the state read once the session's lock is held,
+never by the read that found it: its last holder can have sent one more message since, and a message
+number used twice makes the receiver drop the second message. A state file that cannot be read opens
+nothing; only for a known key does a missing one start the session again.
+
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside
 `--as <name>`, `WIM_TAKE=1` beside `WIM_NAME` (for `wim mcp`, too), or the MCP `rename` tool's
 `take` parameter, which the person confirms first. Without it, `rename` to a name an offline

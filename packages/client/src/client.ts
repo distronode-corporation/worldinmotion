@@ -72,7 +72,7 @@ import { cardFor, sameCard } from "./cards.ts";
 import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciLabel, CiParked, ciPauseNotices, fetchJwks, jtiKey, noticeId } from "./cireceive.ts";
 import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
-import { ensureDir, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
+import { ensureDir, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, removeFile, tryRemove, withLock, writeAtomic, writeId, writeJson, type FsEnv } from "./fsx.ts";
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
@@ -937,21 +937,33 @@ export class MeshSession extends EventEmitter {
    * over here.
    */
   static async reopen(o: SessionOptions, sid: string): Promise<MeshSession | undefined> {
-    const files = new SessionFiles(o.mesh, sid, o.env);
-    if (!(await files.claim())) return undefined;
-    // Read only with the lock: a holder that stopped just before wrote its last state after any
-    // earlier read. Going on from an older one would use a message number twice, and the receiver
-    // drops the second message as one it already has. So one that cannot be read is not opened.
-    let state: SessionState | undefined;
-    try {
-      state = await files.load();
-    } finally {
-      if (state === undefined || state.ended === true) await files.release();
-    }
-    if (state === undefined || state.ended === true) return undefined;
+    const state = await MeshSession.hold(new SessionFiles(o.mesh, sid, o.env), (s) => s.ended !== true);
+    if (state === undefined) return undefined;
     const session = await MeshSession.opened({ ...o, name: state.name }, { ...state, asked: state.name });
     session.takenOver = false;
     return session;
+  }
+
+  /**
+   * Takes the lock of an earlier session and then reads its state: undefined, and the lock given
+   * back, when another process runs it or the state is not one that `fits`. Every way to take a
+   * session back goes by what this gives, never by an earlier read: a holder that stopped just before
+   * wrote its last state after that. Going on from an older one would use a message number twice, and
+   * the receiver drops the second message as one it already has. So a state that cannot be read is an
+   * error, and the lock is given back. `gone` is the state to go on from when there is no state file.
+   */
+  private static async hold(files: SessionFiles, fits: (s: SessionState) => boolean, gone?: SessionState): Promise<SessionState | undefined> {
+    if (!(await files.claim())) return undefined;
+    let state: SessionState | undefined;
+    try {
+      const read = (await files.load()) ?? gone;
+      // One that is there and is no session state this version knows is not gone.
+      if (read === gone && gone !== undefined && (await writeId(files.statePath)) !== undefined) throw new Error(`${files.statePath}: not a session state this version can read`);
+      if (read !== undefined && fits(read)) state = read;
+    } finally {
+      if (state === undefined) await files.release();
+    }
+    return state;
   }
 
   /** `open` once a claim, if any, has found its session (`claimed`, its lock already taken). */
@@ -965,8 +977,9 @@ export class MeshSession extends EventEmitter {
       const saved = await kf.load();
       // An ended session is only a tombstone at the relay; and taking the liveness lock is the
       // check that no other live process runs it.
-      if (saved?.ended !== true && (await kf.claim())) {
-        state = { ...(saved ?? { ...newSessionState(o.name, o.kind), sid: known.sid }), resume: known.resume, kind: o.kind };
+      const held = saved?.ended === true ? undefined : await MeshSession.hold(kf, (s) => s.ended !== true, { ...newSessionState(o.name, o.kind), sid: known.sid });
+      if (held !== undefined) {
+        state = { ...held, resume: known.resume, kind: o.kind };
       } else if (o.keyOnly === true && saved?.ended !== true && saved?.name === o.name) {
         throw new ClientError(`another live process runs the session ${o.name}`, "key_live");
       }
@@ -1025,16 +1038,19 @@ export class MeshSession extends EventEmitter {
    */
   private static async sameProject(o: SessionOptions): Promise<ProjectFind | undefined> {
     if (o.cwd === undefined) return undefined;
+    const fits = (s: SessionState): boolean => (s.asked ?? s.name) === o.name && s.cwd === o.cwd && s.kind === o.kind && s.ended !== true;
     const found: Array<{ files: SessionFiles; saved: SessionState }> = [];
     for (const sid of (await listSessions(o.mesh)).reverse()) {
       const files = new SessionFiles(o.mesh, sid, o.env);
       const saved = await files.load();
-      if ((saved?.asked ?? saved?.name) !== o.name || saved!.cwd !== o.cwd || saved!.kind !== o.kind || saved!.ended === true) continue;
-      found.push({ files, saved: saved! });
+      if (saved !== undefined && fits(saved)) found.push({ files, saved });
     }
     // Stable: newest first within each group.
     found.sort((a, b) => Number(b.saved.name === o.name) - Number(a.saved.name === o.name));
-    for (const { files, saved } of found) if (await files.claim()) return { state: { ...saved, name: o.name } };
+    for (const { files } of found) {
+      const state = await MeshSession.hold(files, fits);
+      if (state !== undefined) return { state: { ...state, name: o.name } };
+    }
     // A keyed client proves which session it had by its key; a key with no mapping is a new one.
     return o.sessionKey === undefined ? MeshSession.renamedHere(o) : undefined;
   }
@@ -1053,7 +1069,7 @@ export class MeshSession extends EventEmitter {
    * concurrent scan, so two panels reloading at once would each see one of a pair as the only one.
    */
   private static async renamedHere(o: SessionOptions): Promise<ProjectFind | undefined> {
-    const matches = (s: SessionState | undefined): s is SessionState => s?.origin === o.name && s.cwd === o.cwd && s.kind === o.kind && s.ended !== true;
+    const matches = (s: SessionState): boolean => s.origin === o.name && s.cwd === o.cwd && s.kind === o.kind && s.ended !== true;
     return withLock(
       o.mesh.renamedLock,
       async () => {
@@ -1062,18 +1078,11 @@ export class MeshSession extends EventEmitter {
         try {
           for (const sid of (await listSessions(o.mesh)).reverse()) {
             const files = new SessionFiles(o.mesh, sid, o.env);
-            if (!matches(await files.load())) continue;
+            const before = await files.load();
             // One this process runs reads as its own lock, which a claim would take: it is live.
-            if ((await files.holds()) || !(await files.claim())) continue;
-            // Read again with the lock: a holder that stopped just before the claim wrote its last
-            // state (a later cursor, or `ended`) after the read above. Not yet in `offline`, so a
-            // read that fails gives this lock back itself.
-            const saved = await files.load().catch(async (e: unknown) => {
-              await files.release();
-              throw e;
-            });
-            if (matches(saved)) offline.push({ files, saved });
-            else await files.release();
+            if (before === undefined || !matches(before) || (await files.holds())) continue;
+            const saved = await MeshSession.hold(files, matches);
+            if (saved !== undefined) offline.push({ files, saved });
           }
           if (offline.length === 1) {
             kept = true;
@@ -1108,12 +1117,14 @@ export class MeshSession extends EventEmitter {
     const mine = await MeshSession.findClaim(o);
     if (mine === undefined) return undefined;
     const address = `${o.name}@${o.device.name}`;
-    if (!(await mine.files.claim())) throw nameLive(address);
+    // One that stopped just now and is another's or over by its last state had a live holder too.
+    const saved = await MeshSession.hold(mine.files, (s) => s.name === o.name && s.kind === o.kind && s.ended !== true);
+    if (saved === undefined) throw nameLive(address);
     // The name asked for is now this one, so the same-project rule never hands it back as another.
     // The claim is recorded for the person (`wim status`), the records of the last 24 hours kept.
     const at = (o.now ?? Date.now)();
-    const claims = (mine.saved.claims ?? []).filter((c) => at - c.at < CLAIM_SHOWN_MS);
-    return { ...mine.saved, asked: o.name, claims: [...claims, { at, address, ...(o.cwd === undefined ? {} : { cwd: o.cwd }) }] };
+    const claims = (saved.claims ?? []).filter((c) => at - c.at < CLAIM_SHOWN_MS);
+    return { ...saved, asked: o.name, claims: [...claims, { at, address, ...(o.cwd === undefined ? {} : { cwd: o.cwd }) }] };
   }
 
   /**
