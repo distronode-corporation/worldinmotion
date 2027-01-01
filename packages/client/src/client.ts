@@ -1023,7 +1023,9 @@ export class MeshSession extends EventEmitter {
    * an error, and the lock is given back. `none` is told when there is no state to go on from.
    */
   private static async hold(files: SessionFiles, fits: (s: SessionState) => boolean, none?: (why: NoState) => void): Promise<SessionState | undefined> {
-    if (!(await files.claim())) return undefined;
+    // A command that decides on held messages has the lock for a moment (offline.ts). It ends its turn first:
+    // going on without it would be a second session beside this one.
+    if (!(await files.claim()) && !(await withLock(files.offlineLock, () => files.claim(), files.env))) return undefined;
     let state: SessionState | undefined;
     try {
       const read = await files.look();

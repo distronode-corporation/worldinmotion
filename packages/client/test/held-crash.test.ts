@@ -7,17 +7,21 @@
 // approve at the command line while no process runs the session), loses nothing, and the next
 // process never delivers it to the agent a second time.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { promises as fs } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MeshSession } from "../src/client.ts";
 import { fsOps } from "../src/fsx.ts";
 import { HeldBox } from "../src/held.ts";
 import { MeshFiles, type BreakerLimits } from "../src/mesh.ts";
 import { decideHeld } from "../src/offline.ts";
+import { SessionFiles } from "../src/session.ts";
 import type { SpoolItem } from "../src/spool.ts";
-import { FS, makeMesh, openSession, RelayHarness, until, type TestDevice } from "./helpers.ts";
+import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, until, type TestDevice } from "./helpers.ts";
 
 const open: MeshSession[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const s of open.splice(0)) await s.stop().catch(() => undefined);
 });
 
@@ -159,8 +163,90 @@ describe("a stop between the spool and held/", () => {
     } finally {
       fsOps.readFile = read;
     }
+    if (step === "markDelivered") {
+      // It is in the spool and nothing else says so: while that cannot be read, nothing is delivered either.
+      fsOps.readFile = async (path) => (path.startsWith(b.files.spoolDir) && path.endsWith(".json") ? Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" })) : read(path));
+      try {
+        await expect(decideHeld(files, id, "approve", FS, Date.now)).rejects.toThrow(`${id} stays held`);
+      } finally {
+        fsOps.readFile = read;
+      }
+      expect((await held.list()).map((h) => h.id)).toEqual([id]);
+    }
     expect(await decideHeld(files, id, "approve", FS, Date.now)).toBe(1);
     expect([await held.list(), await held.deliveredMarks()]).toEqual([[], []]);
     expect(await msgs(await session(devices[1]!, mesh, relay, holder))).toEqual(["1", "2"]);
+  }, 30_000);
+});
+
+describe("a decision at the command line while no process runs the session", () => {
+  /** Another terminal, as the lock files show it. */
+  const OTHER = { ...FS, pid: LIVE_PID };
+
+  it("is made by one of two terminals at once: delivered once, and the other finds nothing held", async () => {
+    const { relay, mesh, devices, b, id, holder } = await heldTwo();
+    await b.stop();
+    const files = new MeshFiles(devices[1]!.home.meshDir(mesh), FS);
+    // Both have seen the item held before either goes on.
+    const list = HeldBox.prototype.list;
+    let seen = 0;
+    vi.spyOn(HeldBox.prototype, "list").mockImplementation(async function (this: HeldBox) {
+      const items = await list.call(this);
+      if (items.length > 0 && ++seen <= 2) await until(async () => seen >= 2);
+      return items;
+    });
+    const done = await Promise.all([decideHeld(files, id, "approve", FS, Date.now), decideHeld(files, id, "approve", OTHER, Date.now)]);
+    vi.restoreAllMocks();
+    expect(done.sort()).toEqual([0, 1]);
+    expect((await fs.readdir(b.files.heldDir)).filter((name) => name.startsWith(id))).toEqual([]);
+    expect(await msgs(await session(devices[1]!, mesh, relay, holder))).toEqual(["1", "2"]);
+  }, 30_000);
+
+  it("keeps the session's lock while it writes, and one that opens just then waits for it", async () => {
+    const { relay, mesh, devices, b, id, holder } = await heldTwo();
+    await b.stop();
+    const files = new MeshFiles(devices[1]!.home.meshDir(mesh), FS);
+    const box = HeldBox.prototype;
+    const settle = box.settle;
+    let arrived!: () => void;
+    let go!: () => void;
+    const there = new Promise<void>((resolve) => (arrived = resolve));
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    vi.spyOn(box, "settle").mockImplementationOnce(async function (this: HeldBox, item: string) {
+      arrived();
+      await gate;
+      await settle.call(this, item);
+    });
+    const deciding = decideHeld(files, id, "approve", OTHER, Date.now);
+    await there;
+    expect(await b.files.isLiveElsewhere()).toBe(true);
+    const opening = session(devices[1]!, mesh, relay, holder);
+    await sleep(100);
+    go();
+    expect(await deciding).toBe(1);
+    const again = await opening;
+    expect(again.sid).toBe(b.sid);
+    expect(await msgs(again)).toEqual(["1", "2"]);
+  }, 30_000);
+
+  it("is left to the process that runs the session, unless that decided it meanwhile", async () => {
+    const { mesh, devices, b, id } = await heldTwo();
+    await b.stop();
+    const files = new MeshFiles(devices[1]!.home.meshDir(mesh), FS);
+    expect(await new SessionFiles(files, b.sid, OTHER).claim()).toBe(true);
+    const marks = async () => (await fs.readdir(b.files.heldDir)).sort();
+    expect(await decideHeld(files, id, "approve", FS, Date.now)).toBe(1);
+    expect(await marks()).toEqual([`${id}.approve`, `${id}.json`]);
+    await fs.rm(join(b.files.heldDir, `${id}.approve`));
+    const list = HeldBox.prototype.list;
+    vi.spyOn(HeldBox.prototype, "list").mockImplementation(async function (this: HeldBox) {
+      const items = await list.call(this);
+      if (items.length > 0) await this.remove(id);
+      return items;
+    });
+    expect(await decideHeld(files, id, "approve", FS, Date.now)).toBe(0);
+    vi.restoreAllMocks();
+    expect(await marks()).toEqual([]);
+    await new SessionFiles(files, b.sid, OTHER).release();
   }, 30_000);
 });

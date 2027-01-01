@@ -243,6 +243,10 @@ export class SessionFiles {
   get liveLock(): string {
     return join(this.dir, "live.lock");
   }
+  /** Held by a command that edits this session's files while no process runs it (offline.ts), around the liveness lock. */
+  get offlineLock(): string {
+    return join(this.dir, "offline.lock");
+  }
   /** Written by a session that takes handed-over sends (`wim watch`): the pid of its process. */
   get handoverPath(): string {
     return join(this.dir, "handover");

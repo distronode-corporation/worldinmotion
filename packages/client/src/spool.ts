@@ -203,14 +203,22 @@ export class Spool {
     }
   }
 
-  /** Every item file still in the spool, the taken ones not yet swept included, oldest first. One still busy is left out. */
+  /** Every item file still in the spool, the taken ones not yet swept included, oldest first. One that cannot be read now is left out. */
   async onDisk(): Promise<SpoolItem[]> {
-    const out: SpoolItem[] = [];
+    return (await this.onDiskNow()).items;
+  }
+
+  /** `onDisk`, and the first file that is left out as it cannot be read now: what is not in the list may be in there. */
+  async onDiskNow(): Promise<{ items: SpoolItem[]; unreadable?: string }> {
+    const items: SpoolItem[] = [];
+    let unreadable: string | undefined;
     for (const name of await this.names()) {
-      const item = await this.read(join(this.dir, name));
-      if (item !== BUSY && item !== undefined) out.push(item);
+      const path = join(this.dir, name);
+      const item = await this.read(path);
+      if (item === BUSY) unreadable ??= path;
+      else if (item !== undefined) items.push(item);
     }
-    return out;
+    return { items, ...(unreadable === undefined ? {} : { unreadable }) };
   }
 
   /**

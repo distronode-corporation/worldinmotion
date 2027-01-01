@@ -170,6 +170,7 @@ $WIM_HOME/
                                for longer reports them as presence instead of the marks in
                                `presence`. It counts for three intervals after `at`
       live.lock                the pid of the process running the session now
+      offline.lock             held by a command that edits these files while no process runs the session
       handover                 the same pid while that process takes handed-over sends (`wim watch`)
       control/                 sends handed to that watch by one-off `wim send`s, and its answers
     roster.lock                admin signing lock (H1)
@@ -768,8 +769,13 @@ The release, the person's decisions and every received message run one at a time
 inbound queue, so none interleaves with another; the housekeeping pass only puts them there and
 never waits on a slow frame. An item the person or a release delivered is recorded as seen, so a
 copy the relay brings again (its frame was not acknowledged) is dropped. Stopping a session waits
-for the pass under way and the last `breaker.json` write. An offline `wim held resume` takes the
-session's liveness lock while it edits its files.
+for the pass under way and the last `breaker.json` write. A decision given while no process
+runs the session (`wim held approve`, `refuse`, `resume`, the clean-up of `wim held list`) takes the session's liveness lock
+while it edits its files, inside `offline.lock`, under which such commands take turns. Of two
+terminals that approve one message at once, the second waits for the first and then says that it is
+not held. A session that opens meanwhile waits too. While a process runs the session, the command leaves the
+decision for it as a mark, as long as the message is still held. An approval stops, and the message
+stays held, while a file in the spool cannot be read: it may be that message, delivered already.
 
 `wim held list` shows each running pause first (`paused  <peer>'s device -> <session>  breaker:
 <rule with its numbers>; until <time>...`), then the held items, a breaker hold with its rule.

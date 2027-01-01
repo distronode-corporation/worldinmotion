@@ -165,6 +165,10 @@ body line with a bracket.
   a missing one it went on, but peers dropped its next messages as already seen. Now a new session takes its
   place, gets what waited for it at the relay under its name, and says where the earlier one's files are. A file
   that a newer version wrote is left alone, and the command says so.
+- **A held message approved in two terminals at once is delivered once.** That is for a session that no program runs. The second
+  terminal waits for the first and then says that the message is not held. Before, both delivered it. An
+  approval given again after one that stopped half way also no longer delivers twice when a stored message
+  cannot be read: the message stays held, and the command says which file it could not read.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.
