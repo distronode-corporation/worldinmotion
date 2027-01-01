@@ -248,9 +248,13 @@ export class MeshFiles {
   get renamedLock(): string {
     return join(this.dir, "renamed.lock");
   }
-  /** Held while a command looks for the CLI session of its name and opens it (cli.ts whenFree). */
-  get openLock(): string {
-    return join(this.dir, "open.lock");
+  /**
+   * Held while a command looks for the CLI session `name` and opens it (cli.ts whenFree). A name is
+   * lower case letters, digits and hyphens (isName), so behind the prefix it is a safe file name on
+   * every platform, and no two names share one.
+   */
+  openLock(name: string): string {
+    return join(this.dir, `open-${name}.lock`);
   }
   sessionDir(sid: string): string {
     return join(this.sessionsDir, sid);

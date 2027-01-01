@@ -171,7 +171,7 @@ $WIM_HOME/
       handover                 the same pid while that process takes handed-over sends (`wim watch`)
       control/                 sends handed to that watch by one-off `wim send`s, and its answers
     roster.lock                admin signing lock (H1)
-    open.lock                  held while a command looks for the CLI session of its name and opens it
+    open-<name>.lock           held while a command looks for the CLI session <name> and opens it
   agents/<name>/         0700  a CLI worker made by `wim agent install --cli` (its service is
                                `wim-agent-<name>` under systemd, `dev.worldinmotion.agent.<name>`
                                under launchd); written by the install; uninstall removes the
@@ -755,8 +755,12 @@ CLI session's name like any running command: only a session whose `handover` fil
 process holding `live.lock` counts as a `wim watch`, so a second `wim send` meanwhile sends on a
 throwaway session of its own instead of handing over, and `wim watch` and `wim inbox` say the name
 is busy (try again, or `--as` another name). A command looks for a live holder of its name and opens
-the session in one step, under `meshes/<mesh>/open.lock`, so two that start together never make two
-sessions of one name. `wim history` and the
+the session in one step, under `meshes/<mesh>/open-<name>.lock`, so two that start together never make two
+sessions of one name. It waits at most 5 seconds in all, for that lock and for a check of
+`wim codex panel-wake`. A client before 3.0 takes no such lock, so `wim inbox`, `wim watch` and the
+waker also compare the name the relay gave: a session they just made that got `name-N` is ended and
+removed, and the command says that the name is busy, or that the files of the session that has it are
+not in this state directory. `wim history` and the
 `history` tool show, for each recipient of a sent item, its furthest known state: the newest
 receipt, else the relay's status when it was sent (recorded with the item as `sent`, a list of `{
 to, status }`; items written by a client that predates `sent` have none and list their receipts alone).

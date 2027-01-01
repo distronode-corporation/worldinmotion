@@ -331,6 +331,11 @@ export class SessionKeys {
     await writeJson(this.path(key), { v: 1, sid, resume, used: this.now() } satisfies KeyEntry, this.env);
   }
 
+  /** Removes the mapping of `key` while it names the session `sid`: one another process wrote since stays. */
+  async forget(key: string, sid: string): Promise<void> {
+    if ((await this.lookup(key))?.sid === sid) await removeFile(this.path(key));
+  }
+
   private async prune(): Promise<void> {
     const cutoff = this.now() - SESSION_KEY_TTL_MS;
     for (const name of await listDir(this.mesh.keysDir)) {

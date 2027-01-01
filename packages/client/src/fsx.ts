@@ -488,17 +488,27 @@ async function create(path: string, env: FsEnv): Promise<boolean> {
   }
 }
 
+/** `withLock` waited as long as it may for the lock at `path`: another holder kept it. */
+export class LockTimeout extends Error {
+  readonly path: string;
+
+  constructor(path: string) {
+    super(`${path} is held by another process`);
+    this.path = path;
+  }
+}
+
 /**
  * Runs `fn` while holding `lockPath`. The lock file holds the holder's pid, so a lock left by a
  * process that died is taken over instead of blocking forever. Waits up to `timeoutMs`.
  */
 export async function withLock<T>(lockPath: string, fn: () => Promise<T>, env: FsEnv = realFsEnv, timeoutMs = 10_000): Promise<T> {
   await ensureDir(dirname(lockPath));
-  const started = Date.now();
+  const started = performance.now();
   while (!(await create(lockPath, env))) {
     // Another holder in this same process waits like any other: the lock is not reentrant.
     if ((await contend(lockPath, env, false)) === "retry") continue;
-    if (Date.now() - started > timeoutMs) throw new Error(`${lockPath} is held by another process`);
+    if (performance.now() - started > timeoutMs) throw new LockTimeout(lockPath);
     await fsOps.sleep(15);
   }
   try {

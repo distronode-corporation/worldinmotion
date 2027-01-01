@@ -1152,6 +1152,23 @@ export class MeshSession extends EventEmitter {
     return this.made && this.link?.isOpen === true && !this.leftWithRelay() && (await this.nothingWaits());
   }
 
+  /** Whether this process made this session: it took none over, by key, name or claim. */
+  get isNew(): boolean {
+    return this.made;
+  }
+
+  /**
+   * Ends a session this process just made and does not want, and leaves nothing of it here: no key
+   * that stands for it, no directory. One that something came for meanwhile is kept under its own
+   * name, as is one whose end the relay did not hear of (doneWithRun).
+   */
+  async discard(): Promise<void> {
+    await this.stop({ ended: () => this.doneWithRun() });
+    await new SessionKeys(this.o.mesh, this.o.env, this.now).forget(this.o.sessionKey!, this.sid);
+    // A directory another program holds (Windows) may stay: an ended session is never opened again.
+    if (this.state.ended === true) await fs.rm(this.files.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(ignore);
+  }
+
   /** Whether the relay sent something on this connection that is not acked: an end would delete it there. */
   private leftWithRelay(): boolean {
     return this.heldLink !== undefined && this.heldLink === this.link;

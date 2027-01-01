@@ -22,7 +22,7 @@ import { Invites, PendingJoins, sameCode } from "./joins.ts";
 import { alertsIO, botIO, ciIO } from "./adapters.ts";
 import { ciTrustLines, relayTrustLines } from "./ciwarn.ts";
 import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type Standby, type WatchEnd } from "./client.ts";
-import { readJson, readText, tryRemove, whileBusy, withLock, writeAtomic, type FsEnv } from "./fsx.ts";
+import { fsOps, LockTimeout, readJson, readText, tryRemove, whileBusy, withLock, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
 import { History, renderForPerson } from "./history.ts";
 import { decider, decisionCode, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, requestCiChange, requestDecision, requestPinning, type CiChangeRequest, type DecideRequest, type SignedRules, type Decision } from "./decisions.ts";
@@ -42,7 +42,7 @@ import { asksFirst, isStalePeer, peerLine, policyLevel } from "./render.ts";
 import { checkingIn, standbyNote } from "./standby.ts";
 import { deviceForgotLines, deviceToForget, ForgottenList, isForgotten, sessionForgotLines, sessionToForget } from "./forgotten.ts";
 import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
-import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys } from "./session.ts";
+import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
 import type { SpoolItem } from "./spool.ts";
 import { LIMITS } from "@worldinmotion/protocol";
 import { BOARD_USAGE, boardCommand, readBoardSettings } from "./board.ts";
@@ -52,6 +52,7 @@ import { describeInfo, fetchRelayInfo } from "./relayinfo.ts";
 import { resolveInvite } from "./shortcode.ts";
 import { agentCommand, SIGNER_USAGE, wimCommand } from "./agentcli.ts";
 import type { Programs, Run } from "./autostart.ts";
+import { sessionName } from "./approvals.ts";
 import { APPROVALS_USAGE, approvalsCommand } from "./approvalscli.ts";
 import { arrivalsFor } from "./checkins.ts";
 import { CI_ACTIONS, ciCommand, type SignerRef } from "./cicli.ts";
@@ -445,9 +446,11 @@ class Ctx {
    * A session for one command. CLI sessions keep their queue under `cli:<name>`, so the next
    * command with that name (or one taking over an earlier one's name) reads what arrived. Only
    * `wim watch` publishes a card and takes handed-over sends. With `own`, a name another live
-   * command holds is refused (NameBusy): what waits there is in that session, not in a throwaway one.
+   * command holds is refused (NameBusy): what waits there is in that session, not in a throwaway one
+   * or a `<name>-2`.
    */
   async session(name: string, opts: { keyed?: boolean; own?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean; polled?: (() => void) | undefined } = {}): Promise<MeshSession> {
+    name = sessionName(name, "cli");
     const base = await this.sessionOptions(name, "cli", false, opts.mesh);
     // `agent`: an agent reads this session (the Codex panel's), so it is not the person's own.
     if (opts.agent === true) delete base.asks;
@@ -489,6 +492,7 @@ class Ctx {
       throw new SetupError(`${(error as Error).message} (${last!})`);
     }
     if (keyed) await refuseHeldName(s, name);
+    if (opts.own === true) await refuseOtherName(s, base.mesh, name, this.fsEnv);
     // Later, while a long command runs.
     s.on("fatal", (reason: string) => this.io.err(`wim: ${reason}`));
     return s;
@@ -524,12 +528,17 @@ async function adoptByName(mesh: MeshFiles, name: string, env: FsEnv, now: () =>
   const keys = new SessionKeys(mesh, env, now);
   const known = await keys.lookup(`cli:${name}`);
   if (known !== undefined && (await new SessionFiles(mesh, known.sid, env).load())?.name === name) return;
+  const state = await savedAs(mesh, name, env);
+  if (state !== undefined) await keys.remember(`cli:${name}`, state.sid, state.resume);
+}
+
+/** The CLI session that goes by `name` in this state directory and did not end, if any. */
+async function savedAs(mesh: MeshFiles, name: string, env: FsEnv): Promise<SessionState | undefined> {
   for (const sid of await listSessions(mesh)) {
     const state = await new SessionFiles(mesh, sid, env).load();
-    if (state?.name !== name || state.kind !== "cli" || state.ended === true) continue;
-    await keys.remember(`cli:${name}`, sid, state.resume);
-    return;
+    if (state?.name === name && state.kind === "cli" && state.ended !== true) return state;
   }
+  return undefined;
 }
 
 /**
@@ -546,7 +555,10 @@ async function liveHolder(mesh: MeshFiles, name: string, env: FsEnv, watch = fal
   return undefined;
 }
 
-/** How long a command waits for the panel waker's check to end before it calls the name busy. */
+/**
+ * How long a command waits for the name, before it calls it busy: for a check of the panel waker to
+ * end, and for another command that is just opening it.
+ */
 const CHECK_WAIT_MS = 5000;
 
 /**
@@ -554,16 +566,17 @@ const CHECK_WAIT_MS = 5000;
  * A check of the panel waker (`wim codex panel-wake`) is waited out: it lasts about a second and
  * comes while a turn runs too, whose own `wim inbox` and `wim send` need the name.
  *
- * The look and the open are one step under a lock: between them another command could take the
- * session, or make one of this name too, and this one would get a second session, `<name>-2`, while
- * the mail waits in the first (issue #486). An earlier version takes no such lock, so an open that
+ * The look and the open are one step under a lock for the name: between them another command could
+ * take the session, or make one of this name too, and this one would get a second session,
+ * `<name>-2`, while the mail waits in the first (issue #486). All waits here share one limit. An earlier version takes no such lock, so an open that
  * finds the session taken after all (`key_live`) looks again.
  */
 async function whenFree(mesh: MeshFiles, name: string, env: FsEnv, open: () => Promise<MeshSession>): Promise<MeshSession | undefined> {
-  const until = Date.now() + CHECK_WAIT_MS;
+  const until = performance.now() + CHECK_WAIT_MS;
+  const lock = mesh.openLock(name);
   for (;;) {
     const got = await withLock(
-      mesh.openLock,
+      lock,
       async () => {
         const holder = await liveHolder(mesh, name, env);
         if (holder === undefined) {
@@ -576,10 +589,15 @@ async function whenFree(mesh: MeshFiles, name: string, env: FsEnv, open: () => P
         return (await checkingIn(holder, env)) || (await liveHolder(mesh, name, env)) === undefined ? ("again" as const) : undefined;
       },
       env,
-    );
+      until - performance.now(),
+    ).catch((error: unknown) => {
+      // This lock only: one that `open` waited for in vain is a failure of its own.
+      if (error instanceof LockTimeout && error.path === lock) return undefined;
+      throw error;
+    });
     if (got !== "again") return got;
-    if (Date.now() > until) return undefined;
-    await new Promise((r) => setTimeout(r, 50));
+    if (performance.now() > until) return undefined;
+    await fsOps.sleep(50);
   }
 }
 
@@ -587,7 +605,7 @@ async function whenFree(mesh: MeshFiles, name: string, env: FsEnv, open: () => P
  * A terminal command asked for a name that a session of another kind holds on this device (a
  * Claude Code tab, say), so the relay gave it `<name>-2`. Its messages go to that session, and a
  * `<name>-2` would only linger in peers: the throwaway registration ends at once and the command
- * is refused. A name another terminal session holds keeps today's behaviour.
+ * is refused. For a name another terminal session holds, see refuseOtherName.
  */
 async function refuseHeldName(s: MeshSession, name: string): Promise<void> {
   const wanted = `${name}@${s.address.slice(s.address.indexOf("@") + 1)}`;
@@ -597,6 +615,29 @@ async function refuseHeldName(s: MeshSession, name: string): Promise<void> {
   throw new SetupError(
     `${wanted} is a ${holder.kind} session on this device (${holder.status}): its messages go to that session, not to a terminal. \`wim history --session ${name}\` shows what it received; for a terminal session of your own, pick another name with --as <name>.`,
   );
+}
+
+/**
+ * A command that needs the session `name` itself made a new one, and the relay gave it `<name>-2`:
+ * another terminal session of this device has the name there. A client of an earlier version can
+ * have made it at the same moment (it takes no `openLock`), so the mail waits in that one. The new
+ * session goes again, and the command is refused. One this device had under another name before is
+ * left as it is: no session here goes by `name`, so nothing is missed.
+ */
+async function refuseOtherName(s: MeshSession, mesh: MeshFiles, name: string, env: FsEnv): Promise<void> {
+  const at = s.address.indexOf("@");
+  if (!s.isNew || s.address.slice(0, at) === name) return;
+  const wanted = `${name}${s.address.slice(at)}`;
+  const offline = s.knownPeers().some((p) => p.address === wanted && p.status === "offline");
+  const opens = (await savedAs(mesh, name, env)) !== undefined;
+  await s.discard();
+  // Nobody here can open it (its files are gone, or belong to another state directory), so trying again soon does not help.
+  if (offline && !opens) {
+    throw new SetupError(
+      `${wanted} belongs to an offline session of this device whose files are not in this state directory (${mesh.dir}), so what waits for it cannot be read here. The relay frees the name once that session was offline for 24 hours and nothing waits for it. Until then, use another name with --as <name>.`,
+    );
+  }
+  throw new NameBusy(name);
 }
 
 /** A `wim watch` running now on this device under `name`, if any. */
@@ -2265,7 +2306,7 @@ async function watch(ctx: Ctx): Promise<number> {
     throw new SetupError(`a \`wim watch\` is already reading as ${name} on this device; use --as <name> for another`);
   }
   if ((await liveHolder(files, name, ctx.fsEnv)) !== undefined) throw new SetupError(busyName(name));
-  const s = await ctx.session(name, { card: true, handover: true });
+  const s = await ctx.session(name, { own: true, card: true, handover: true });
   const { write, signal, settled } = lineWriter(ctx.io);
   // One line at a time: what waited first, then what arrives. Each is read once stdout took it, so
   // what a closed or stopped output did not show stays unread, and nothing later passes it.
