@@ -96,6 +96,47 @@ describe("session opening", () => {
     await s.stop();
   });
 
+  it("never removes the mapping of another key that it could not read, or that was written again meanwhile", async () => {
+    const files = new MeshFiles(await scratch("keys"), FS);
+    let now = Date.now();
+    const keys = new SessionKeys(files, FS, () => now);
+    const [one, two] = ["01J0000000000000000000000A", "01J0000000000000000000000B"];
+    await keys.remember("one", one, "r");
+    const [file] = await fs.readdir(files.keysDir);
+    const path = join(files.keysDir, file!);
+    const read = fsOps.readFile;
+    try {
+      fsOps.readFile = (p) => (p === path ? Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" })) : read(p));
+      expect(await keys.lookup("two")).toBeUndefined();
+      await expect(keys.lookup("one")).rejects.toThrow("EIO");
+      fsOps.readFile = read;
+      expect((await keys.lookup("one"))?.sid).toBe(one);
+      // Expired when the scan reads it, and refreshed by another process before the scan removes it.
+      now += 8 * 24 * 3_600_000;
+      let once = false;
+      fsOps.readFile = async (p) => {
+        const text = await read(p);
+        if (p === path && !once) {
+          once = true;
+          await new SessionKeys(files, FS, () => now).remember("one", two, "r");
+        }
+        return text;
+      };
+      expect(await keys.lookup("two")).toBeUndefined();
+      expect((await keys.lookup("one"))?.sid).toBe(two);
+      // The same for one that is taken away from a session it no longer names.
+      await keys.forget("one", one);
+      expect((await keys.lookup("one"))?.sid).toBe(two);
+    } finally {
+      fsOps.readFile = read;
+    }
+    // Damaged and expired ones go.
+    now += 8 * 24 * 3_600_000;
+    for (const [name, text] of [["bad.json", "{"], ["null.json", "null"]] as const) await fs.writeFile(join(files.keysDir, name), text);
+    expect(await keys.lookup("one")).toBeUndefined();
+    expect(await fs.readdir(files.keysDir)).toEqual([]);
+  });
+
   it("dials with the mesh's certificate pin", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);

@@ -196,6 +196,10 @@ export class MeshFiles {
   get keysDir(): string {
     return join(this.dir, "claude");
   }
+  /** Held while a session key's mapping is written or removed (SessionKeys). */
+  get keysLock(): string {
+    return join(this.dir, "claude.lock");
+  }
   get seenPath(): string {
     return join(this.dir, "seen.json");
   }

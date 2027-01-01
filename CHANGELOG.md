@@ -69,6 +69,8 @@ body line with a bracket.
   is not opened at all now.
 - **The `ask` tool no longer loses a result that comes just before its timeout.** When the history line took
   long to write, the tool answered `pending`, and the result was not in the inbox either.
+- **A resumed conversation no longer loses its session because of another one's start.** A file that could not
+  be read for a moment, or was written again just then, could be taken for an expired one and removed.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.

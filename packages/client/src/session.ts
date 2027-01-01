@@ -7,7 +7,7 @@
 
 import { b64u, isName, isUlid, randomBytes, sanitizeForDisplay, sha256, ulid, utf8 } from "@worldinmotion/protocol";
 import { join } from "node:path";
-import { claimLock, FOREIGN_LOCK_STALE_MS, foreignLock, listDir, lockHeld, lockMine, readJson, readText, refreshLock, releaseLock, removeFile, whileBusy, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
+import { claimLock, FOREIGN_LOCK_STALE_MS, foreignLock, listDir, lockHeld, lockMine, readJson, readText, refreshLock, releaseLock, removeFile, whileBusy, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 
 export type SessionState = {
@@ -322,26 +322,56 @@ export class SessionKeys {
   /** The session a key names, if its mapping is still fresh. Expired mappings are deleted. */
   async lookup(key: string): Promise<{ sid: string; resume: string } | undefined> {
     await this.prune();
+    return this.read(key);
+  }
+
+  private async read(key: string): Promise<{ sid: string; resume: string } | undefined> {
     const raw = (await readJson(this.path(key))) as Partial<KeyEntry> | undefined;
-    return raw?.v === 1 && isUlid(raw.sid) && typeof raw.resume === "string" ? { sid: raw.sid, resume: raw.resume } : undefined;
+    return raw?.v === 1 && isUlid(raw.sid) && typeof raw.resume === "string" && !this.expired(raw) ? { sid: raw.sid, resume: raw.resume } : undefined;
+  }
+
+  private expired(raw: Partial<KeyEntry>): boolean {
+    return typeof raw.used !== "number" || raw.used < this.now() - SESSION_KEY_TTL_MS;
+  }
+
+  /**
+   * Runs `fn`, which writes or removes mappings, under the lock for that: what removes one reads it
+   * under the lock again, so it never removes one written since. Held for a few file calls, and no
+   * other lock is taken under it, so a caller may hold any (a session's, `open-<name>.lock`).
+   */
+  private locked<T>(fn: () => Promise<T>): Promise<T> {
+    return withLock(this.mesh.keysLock, fn, this.env);
   }
 
   /** Records (or refreshes) a mapping; 0600 like every state file, since it holds the resume secret. */
   async remember(key: string, sid: string, resume: string): Promise<void> {
-    await writeJson(this.path(key), { v: 1, sid, resume, used: this.now() } satisfies KeyEntry, this.env);
+    await this.locked(() => writeJson(this.path(key), { v: 1, sid, resume, used: this.now() } satisfies KeyEntry, this.env));
   }
 
   /** Removes the mapping of `key` while it names the session `sid`: one another process wrote since stays. */
   async forget(key: string, sid: string): Promise<void> {
-    if ((await this.lookup(key))?.sid === sid) await removeFile(this.path(key));
+    await this.locked(async () => {
+      if ((await this.read(key))?.sid === sid) await removeFile(this.path(key));
+    });
   }
 
   private async prune(): Promise<void> {
-    const cutoff = this.now() - SESSION_KEY_TTL_MS;
     for (const name of await listDir(this.mesh.keysDir)) {
       const path = join(this.mesh.keysDir, name);
-      const raw = (await readJson(path).catch(() => undefined)) as Partial<KeyEntry> | undefined;
-      if (raw === undefined || typeof raw.used !== "number" || raw.used < cutoff) await removeFile(path);
+      if (!(await this.spent(path))) continue;
+      await this.locked(async () => {
+        if (await this.spent(path)) await removeFile(path);
+      });
+    }
+  }
+
+  /** Whether a mapping is expired or damaged. One that cannot be read now may be a good one: it is not. */
+  private async spent(path: string): Promise<boolean> {
+    try {
+      const raw = (await readJson(path)) as Partial<KeyEntry> | null | undefined;
+      return raw !== undefined && (raw === null || this.expired(raw));
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === undefined;
     }
   }
 }

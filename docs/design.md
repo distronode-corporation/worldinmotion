@@ -173,6 +173,7 @@ $WIM_HOME/
       handover                 the same pid while that process takes handed-over sends (`wim watch`)
       control/                 sends handed to that watch by one-off `wim send`s, and its answers
     roster.lock                admin signing lock (H1)
+    claude.lock                held while a mapping in claude/ is written or removed
     open-<name>.lock           held while a command looks for the CLI session <name> and opens it
   agents/<name>/         0700  a CLI worker made by `wim agent install --cli` (its service is
                                `wim-agent-<name>` under systemd, `dev.worldinmotion.agent.<name>`
