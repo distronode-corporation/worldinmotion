@@ -118,3 +118,35 @@ describe("a session whose key is known", () => {
     expect((await new SessionKeys(new MeshFiles(w.one.home.meshDir(w.mesh), FS), FS, Date.now).lookup("k"))!.sid).toBe(s.sid);
   }, 30_000);
 });
+
+/** From here on the relay gives a returning session the name it asks for, whatever waits for it, as one before 3.0 does. */
+function renamesAtOnce(relay: RelayHarness, mesh: string): void {
+  (relay.relays.get(mesh)!.relay as unknown as { mailToName: () => boolean }).mailToName = () => false;
+}
+
+describe("mail that waits for a session under the name it got", () => {
+  // A reloaded panel asks for the folder's name again. A relay from 3.0 on keeps `proj-2` for it while mail
+  // for that waits; an earlier one renames it at once, and then the client knows the address it had.
+  it.each([["claude-code", true], ["claude-code", false], ["codex", true], ["codex", false]] as const)("arrives when a %s panel is reloaded (the relay keeps the name: %s)", async (kind, keeps) => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const [one, two] = devices as [(typeof devices)[0], (typeof devices)[0]];
+    const peer = await openSession(two, mesh, relay, { name: "peer" });
+    cleanup.push(() => peer.stop());
+    const first = await openSession(one, mesh, relay, { name: "proj", kind, cwd: "/work" });
+    const second = await openSession(one, mesh, relay, { name: "proj", kind, cwd: "/work", env: { ...FS, pid: LIVE_PID } });
+    expect(second.address).toBe("proj-2@one");
+    await second.stop();
+    await first.stop({ ended: true });
+    expect((await peer.send("proj-2@one", "FOR PROJ-2")).results[0]!.status).toBe("queued");
+    if (!keeps) renamesAtOnce(relay, mesh);
+    const log: string[] = [];
+    const again = await MeshSession.open({ ...sessionOpts(one, mesh, relay, { name: "proj", kind, cwd: "/work" }), log: (l) => void log.push(l) });
+    cleanup.push(() => again.stop());
+    again.start();
+    await again.ready(5000);
+    expect([again.sid, again.address]).toEqual([second.sid, keeps ? "proj-2@one" : "proj@one"]);
+    await until(async () => JSON.stringify(await again.spool.unread()).includes("FOR PROJ-2"), 5000, "the mail that waited");
+    expect(log.filter((l) => l.includes("dropped"))).toEqual([]);
+  }, 30_000);
+});
