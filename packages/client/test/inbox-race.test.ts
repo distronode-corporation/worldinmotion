@@ -409,6 +409,29 @@ describe("a name that another terminal session of this device has at the relay",
     expect((await files.load())!.name).toBe(`${NAME}-2`);
   }, 30_000);
 
+  it("asks with the session put aside however long ago that was, and with one new one when that is gone or over", async () => {
+    const w = await unused();
+    const tab = await openSession(w.one, w.mesh, w.relay, { name: NAME, kind: "claude-code", env: OTHER });
+    cleanup.push(() => tab.stop());
+    const inbox = () => run(term(w.one.root, w.relay), "inbox", "--as", NAME);
+    const count = async () => (await listSessions(w.files)).length;
+    const aside = async () => new SessionFiles(w.files, (await new SessionKeys(w.files, FS, Date.now).lookup(`aside:${NAME}`))!.sid, FS);
+    expect(await inbox()).toBe(1);
+    const first = await aside();
+    const before = await count();
+    // Eight days later: any look-up drops the mappings that expired.
+    await new SessionKeys(w.files, FS, () => Date.now() + 8 * 86_400_000).lookup("another");
+    expect(await inbox()).toBe(1);
+    expect([(await aside()).sid, await count()]).toEqual([first.sid, before]);
+    await first.save({ ...(await first.load())!, ended: true });
+    expect(await inbox()).toBe(1);
+    const second = await aside();
+    expect([second.sid === first.sid, await count()]).toEqual([false, before + 1]);
+    await fs.rm(second.dir, { recursive: true });
+    for (let i = 0; i < 2; i++) expect(await inbox()).toBe(1);
+    expect([(await aside()).sid === second.sid, await count()]).toEqual([false, before + 1]);
+  }, 30_000);
+
   it("reopens exactly the session it is given", async () => {
     const w = await unused();
     const made = await older(w);

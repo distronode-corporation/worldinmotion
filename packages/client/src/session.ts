@@ -408,11 +408,12 @@ export class SessionKeys {
 
   /**
    * Records (or refreshes) a mapping; 0600 like every state file, since it holds the resume secret.
-   * One for a session to send from (`send:<name>:<n>`) never expires: no other key finds it again, so
-   * a name used that way once a week would get one more session each time. There are few of them.
+   * One for a session to send from (`send:<name>:<n>`) or put aside (`aside:<name>`) never expires: no
+   * other key finds it again, so a name used that way once a week would get one more session each time,
+   * and what waits in the one before would be told to nobody. There are few of them.
    */
   async remember(key: string, sid: string, resume: string): Promise<void> {
-    await this.locked(() => writeJson(this.path(key), { v: 1, sid, resume, used: this.now(), ...(key.startsWith("send:") ? { stays: true as const } : {}) } satisfies KeyEntry, this.env));
+    await this.locked(() => writeJson(this.path(key), { v: 1, sid, resume, used: this.now(), ...(/^(send|aside):/.test(key) ? { stays: true as const } : {}) } satisfies KeyEntry, this.env));
   }
 
   /** Removes the mapping of `key` while it names the session `sid`: one another process wrote since stays. */
