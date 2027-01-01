@@ -75,6 +75,15 @@ describe.each(KINDS)("store contract (%s)", (kind) => {
     expect(s.forks()).toEqual([pin, evidence]);
   });
 
+  it("lists joins oldest first, whatever their expiry, and one put again as the newest", () => {
+    const s = makeStore(kind);
+    const row = (invite: string, exp: number) => ({ invite, device: "dev", body: "{}", exp });
+    for (const r of [row("a", 3), row("b", 1), row("c", 2)]) s.putJoin(r);
+    expect(s.joins().map((j) => j.invite)).toEqual(["a", "b", "c"]);
+    s.putJoin(row("a", 4));
+    expect(s.joins()).toEqual([row("b", 1), row("c", 2), row("a", 4)]);
+  });
+
   it("deletes a session with everything keyed by it, and nothing else", () => {
     const s = makeStore(kind);
     s.putSession(session("A"));

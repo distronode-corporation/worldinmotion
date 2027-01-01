@@ -1260,6 +1260,8 @@ async function invite(ctx: Ctx): Promise<number> {
   let offering: Promise<void> | undefined;
   try {
     const joins: unknown[] = [];
+    let otherSaid = false;
+    let unreadSaid = false;
     let wake: (() => void) | undefined;
     s.on("join", (body: unknown) => {
       joins.push(body);
@@ -1304,12 +1306,31 @@ async function invite(ctx: Ctx): Promise<number> {
     if (made.shortRefused !== undefined) ctx.io.out(`This is the full code: no short code, because ${made.shortRefused}.`);
     ctx.io.out(OLDER_CANNOT_JOIN);
     ctx.io.out(`It expires at ${until}. Waiting for the device to join (Ctrl-C to stop)...`);
+    // Said once, and only of a request that passed the checks and is kept; nothing it wrote is shown.
+    const tellOthers = async (): Promise<void> => {
+      if (otherSaid) return;
+      // Only for the requests to be kept: the whole queue can hold a file download.
+      await s.joinsKept();
+      const kept = new PendingJoins(s.mesh, ctx.fsEnv);
+      const rows = await kept.list(s.roster, new Invites(s.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
+      otherSaid = rows.some((p) => p.invite !== made.inviteId);
+      if (otherSaid) ctx.io.out("Another device waits to join with another invite. `wim devices pending` shows it.");
+      else if (!unreadSaid && kept.skipped.some((k) => !k.startsWith(`${made.inviteId}/`))) {
+        unreadSaid = true;
+        ctx.io.out("A saved request to join with another invite could not be read just now. Run `wim devices pending` in a moment to see it.");
+      }
+    };
+    // What the relay had queued came before this command listened.
+    await tellOthers();
+    let asked = false;
     for (;;) {
       if (ctx.io.signal.aborted || ctx.io.now() >= made.exp) {
         ctx.io.err(
           ctx.io.signal.aborted
             ? `wim: stopped waiting. The invite stays valid until ${until}: \`wim devices pending\` lists a device that asks to join, and \`wim devices admit <name> <code>\` admits it.`
-            : "wim: the invite expired unused.",
+            : asked || joins.some((b) => (b as { invite: string }).invite === made.inviteId)
+              ? "wim: the invite expired."
+              : "wim: the invite expired, and no request reached this computer before that. A device already in the mesh can have used it: `wim devices` lists them.",
         );
         return 1;
       }
@@ -1332,8 +1353,14 @@ async function invite(ctx: Ctx): Promise<number> {
         });
         continue;
       }
-      const decision = await decideJoin(s, body as Parameters<typeof decideJoin>[1], (p) => typedCode(ctx, p), ctx.io.now);
-      if (decision.outcome === "ignored") continue;
+      const request = body as Parameters<typeof decideJoin>[1];
+      // A request on another invite is kept for `wim devices admit`: this command's person is asked about this one.
+      if (request.invite !== made.inviteId) {
+        await tellOthers();
+        continue;
+      }
+      asked = true;
+      const decision = await decideJoin(s, request, (p) => typedCode(ctx, p), ctx.io.now);
       if (decision.outcome === "admitted") {
         ctx.io.out(`Admitted ${decision.name}.`);
         ctx.io.out(admittedTrust(decision));
@@ -1345,7 +1372,7 @@ async function invite(ctx: Ctx): Promise<number> {
         // This session keeps requests too, after the frames before them: those go first.
         const refused = body as { invite: string; device: { id: string } };
         await s.settled();
-        await new PendingJoins(s.mesh, ctx.fsEnv).remove(refused.invite, refused.device.id);
+        await new PendingJoins(s.mesh, ctx.fsEnv).remove(refused.invite, ctx.io.now(), refused.device.id);
         ctx.io.err("wim: if the new device showed another code, someone else used the invite: make a new one.");
         return 1;
       }
@@ -1358,11 +1385,11 @@ async function invite(ctx: Ctx): Promise<number> {
 }
 
 /** Asked by `wim invite` before it shows the code (SPEC section 6a). */
-export const OWN_QUESTION = "Is the new device one of yours? Its messages will then be trusted here when it joins. [y/N] ";
+export const OWN_QUESTION = "Is the new device one of yours? Its messages will then be trusted here when it joins, if all its waiting invites were for your own devices. [y/N] ";
 
 /** Said before the person admits on an own-device invite, so the trust is not a surprise. */
 export function ownAdmitLine(name: string): string {
-  return `This invite was for one of your own devices: admitting ${name} trusts its messages here.`;
+  return `This invite was for your own device. Admitting ${name} trusts its messages here only if all its waiting invites were for your own devices.`;
 }
 
 /** Every automatic trust says how to undo it. */
@@ -1371,8 +1398,11 @@ export function trustedLine(name: string): string {
 }
 
 /** What an admit did to the new device's policy: trusted by an own-device invite, or held. */
-function admittedTrust(decision: { name?: string; trusted?: boolean }): string {
+function admittedTrust(decision: { name?: string; trusted?: boolean; withheld?: boolean; namesake?: boolean; unread?: boolean }): string {
   const name = decision.name!;
+  if (decision.unread === true) return `${name} is not trusted, because not every waiting request could be checked. If it is your own: wim devices trust ${name}`;
+  if (decision.namesake === true) return `${name} is not trusted, because another device waits to join under the same name. If it is your own: wim devices trust ${name}`;
+  if (decision.withheld === true) return `${name} is not trusted, because it also asked with an invite that was not for one of your own devices. If it is your own: wim devices trust ${name}`;
   return decision.trusted === true ? trustedLine(name) : `Messages from ${name} are held for your approval. If it is your own: wim devices trust ${name}`;
 }
 
@@ -1605,8 +1635,10 @@ async function joinsSession(ctx: Ctx): Promise<MeshSession> {
 async function pending(ctx: Ctx): Promise<number> {
   const s = await joinsSession(ctx);
   try {
-    const rows = await new PendingJoins(s.mesh, ctx.fsEnv).list(s.roster, new Invites(s.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
+    const kept = new PendingJoins(s.mesh, ctx.fsEnv);
+    const rows = await kept.list(s.roster, new Invites(s.mesh, ctx.fsEnv, ctx.io.now), ctx.io.now());
     if (s.roster.devices.find((d) => d.id === s.device.id)!.role !== "admin") ctx.io.out("This device is not an admin, so no join requests come here.");
+    else if (kept.skipped.length > 0) ctx.io.out(`Saved requests that could not be read just now, and are not listed: ${kept.skipped.length}. Run this again in a moment.`);
     else if (rows.length === 0) ctx.io.out("No device is waiting to join.");
     for (const r of rows) ctx.io.out(`${r.name}  ${r.id}  asked ${new Date(r.at).toISOString()}  invite expires ${new Date(r.exp).toISOString()}${r.own ? `  (${ownAdmitLine(r.name)})` : ""}`);
     if (rows.length > 0) ctx.io.out("In your own terminal, admit one with the comparison code it shows: wim devices admit <name> <code>");

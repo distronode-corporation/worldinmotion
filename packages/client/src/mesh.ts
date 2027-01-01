@@ -186,6 +186,10 @@ export class MeshFiles {
   get joinsDir(): string {
     return join(this.dir, "joins");
   }
+  /** Notes of the requests that were dropped from there while their invite was still open. */
+  get joinsDroppedPath(): string {
+    return join(this.dir, "joins-dropped.json");
+  }
   get sessionsDir(): string {
     return join(this.dir, "sessions");
   }

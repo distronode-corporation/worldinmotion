@@ -176,7 +176,9 @@ opened yourself, not through an agent.
 
 `wim join` makes the device's keys too, so a new machine needs no `wim init`. If `wim invite` was
 no longer running when `desk` asked to join, `wim devices pending` on `laptop` lists it, and
-`wim devices admit desk <comparison code>` admits it.
+`wim devices admit desk <comparison code>` admits it. When an invite expires, `wim invite` says whether
+a request reached this computer. It cannot tell that nobody used the invite: a device already in the mesh
+can have, and `wim devices` lists those.
 
 For an unattended machine you control (a bot or a build box), `wim invite --auto` admits the first
 device that uses the code, with no comparison code to type. Because that code alone admits a

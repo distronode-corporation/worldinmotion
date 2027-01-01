@@ -52,6 +52,39 @@ describe("a whole mesh over real WebSockets", () => {
     writer.sock.close();
   });
 
+  it.each([
+    ["before", 1],
+    ["with", 2],
+    ["after", 3],
+  ])("answers a device's second join after a refused one, the first invite expiring %s the second", async (_when, hours) => {
+    const m = await createMesh();
+    const root = new Session(m.mesh, m.admin, "root");
+    await root.connect(m.genesis);
+    const newbox = dev("newbox");
+    const at = Date.now();
+    const pin = rosterRef(m.genesis);
+    const joinWith = async (exp: number) => {
+      const inv = createInvite({ relay: RELAY, mesh: m.mesh, pin, now: at, exp });
+      await root.sock.ask({ t: "invite.create", invite: inv.inviteId, exp }, "invite.created");
+      const sock = await Socket.open(m.mesh);
+      const nonce = (await sock.next("hello"))["nonce"] as string;
+      const join = createJoin({ relay: RELAY, mesh: m.mesh, secret: inv.secret, pin, exp, inviteId: inv.inviteId }, "newbox", newbox.keys, nonce);
+      sock.send(join);
+      await root.sock.next("join.request");
+      return { sock, join, id: inv.inviteId };
+    };
+    const refused = await joinWith(at + hours * 3_600_000);
+    refused.sock.close();
+    const second = await joinWith(at + 2 * 3_600_000);
+    const next = nextRoster(m.genesis, { add: [admitJoin(second.join.device, at)] }, m.admin, at);
+    root.sock.send({ t: "roster.publish", roster: next });
+    expect(await second.sock.next("joined")).toEqual({ t: "joined", chain: [m.genesis, next], more: false });
+    const used = await runInDurableObject(meshStub(m.mesh), (_o, state) => state.storage.sql.exec("SELECT id FROM invites WHERE joiner IS NOT NULL").toArray());
+    expect(used.map((r) => r["id"]).sort()).toEqual([refused.id, second.id].sort());
+    second.sock.close();
+    root.sock.close();
+  });
+
   it("logs a pinned-roster fork as an operator event", async () => {
     const m = await createMesh();
     const root = new Session(m.mesh, m.admin, "root");

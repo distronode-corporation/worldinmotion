@@ -55,6 +55,17 @@ body line with a bracket.
 
 - **A night watch alert that no session takes is phoned on time when the computer's clock is set back.** The
   wait for the session went by that clock, so setting it back by an hour could delay the call by as much.
+- **A device that joins again after a refused join gets its answer.** `wim join` with a second invite
+  now finishes as soon as an admin admits the device. Before, it could wait until that invite expired
+  and then fail, although the device was in the mesh. So could a device that was admitted already and
+  joined with a new invite. The fix is in the relay, so a relay you host needs the update (SPEC section 5).
+- **A device that waits to join with several invites is trusted as your own only if every one of them
+  was for your own device.** A request you refused no longer waits. Before, the oldest request decided, so
+  an earlier invite could give trust that the later one did not. When the trust is not given, `wim` says so
+  and names the command that adds it. All of those invites are then used. Nor is the trust given while
+  another device waits under the same name, or while `wim` cannot check every waiting request.
+- **`wim invite` asks only about the invite it made.** If another device waits with another invite, it
+  says so once; `wim devices pending` shows it. When the invite expires, it no longer claims that nobody used it.
 - **The first `wim peers` in a large mesh shows every session's folder and branch.** The relay sends them in
   parts when there are many, and a listing now waits for the last one, for a few seconds at most. A
   session that runs for weeks also no longer keeps what it knew of sessions that ended.
