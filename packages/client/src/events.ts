@@ -346,7 +346,6 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   };
   /** The pause start of a hold's row: the pause it recorded, else the hold's own time. */
   const holdStart = (row: Row): number => (row["pause"] as { at: number } | undefined)?.at ?? (row["at"] as number);
-  const addresses = new Map<string, string>();
   /** The person's hide-list (forgotten.ts) as last read, and its JSON, to tell a change. */
   const hideList = new ForgottenList(d.mesh.forgottenPath, d.env, d.now);
   let forgotten: Forgotten[] = [];
@@ -503,8 +502,10 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     // rule was saved and listed the items just after showed its notice as one whose rule was removed.
     const listed = await listAllHeld(d.mesh, d.env);
     const rules = await loadCiRules(d.mesh.ciRulesPath).catch(() => []);
+    const addresses = new Map<string, string>();
     for (const h of listed) {
-      const address = await addressOf(h.sid);
+      const address = addresses.get(h.sid) ?? (await addressOf(h.sid));
+      addresses.set(h.sid, address);
       out.set(`${h.sid}/${h.id}`, { sid: h.sid, row: heldRow(h, address, rules) });
     }
     return out;
@@ -610,15 +611,10 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   const messageRow = (e: HistoryEntry, session: string): Row => ({ ...e, session, ...(e.dir === "out" ? { to: e.peer.split(",") } : {}) });
 
   // ---- message events: follow every local session's history ----
-  /** A local session's address, from its state (the name the relay last assigned). */
+  /** A local session's address, from its state (the name the relay last assigned), read each time: a rename changes it. */
   async function addressOf(sid: string): Promise<string> {
-    const known = addresses.get(sid);
-    if (known !== undefined) return known;
     const state = await new SessionFiles(d.mesh, sid, d.env).load();
-    const address = state?.address ?? `${state?.name ?? "?"}@${d.device.name}`;
-    // An address learnt from `ready` is final for the session; a guess is asked again later.
-    if (state?.address !== undefined) addresses.set(sid, address);
-    return address;
+    return state?.address ?? `${state?.name ?? "?"}@${d.device.name}`;
   }
 
   /** Emits the whole lines of `handle` from `start`, at most FOLLOW_READ_MAX bytes; returns the new offset. */
@@ -640,19 +636,30 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     return start + end;
   }
 
-  /** The rest of a history file that was rotated away since the last pass, found by its inode. */
-  async function drainRotated(files: SessionFiles, was: { ino: bigint; offset: number }, sid: string): Promise<void> {
-    for (const name of await fs.readdir(files.dir)) {
+  /**
+   * Goes on in the history files rotated away since the last pass: the one `was` stands in, found by
+   * its inode, then those rotated after it, in order. Where the follower stands after one read, or
+   * undefined when nothing is left in them.
+   */
+  async function drainRotated(files: SessionFiles, was: { ino: bigint; offset: number }, sid: string): Promise<{ ino: bigint; offset: number } | undefined> {
+    let found = false;
+    // A rotated name sorts by its time.
+    for (const name of (await fs.readdir(files.dir)).sort()) {
       if (!/^history-[0-9A-Z]{26}\.jsonl$/.test(name)) continue;
       const handle = await openHistory(join(files.dir, name));
       if (handle === undefined) continue;
       try {
         const st = await handle.stat({ bigint: true });
-        if (st.ino === was.ino && Number(st.size) > was.offset) await readLines(handle, was.offset, Number(st.size), sid);
+        if (!found && st.ino !== was.ino) continue;
+        const start = found ? 0 : was.offset;
+        found = true;
+        const offset = Number(st.size) > start ? await readLines(handle, start, Number(st.size), sid) : start;
+        if (offset !== start) return { ino: st.ino, offset };
       } finally {
         await handle.close();
       }
     }
+    return undefined;
   }
 
   async function followOne(sid: string, initial: boolean): Promise<void> {
@@ -667,7 +674,11 @@ export async function runEvents(d: EventsDeps): Promise<void> {
       if (initial) return void followed.set(sid, { ino: st.ino, offset: size });
       let start = 0;
       // Another inode is the successor after a rotation: what was left in the old file comes first.
-      if (was !== undefined && was.ino !== st.ino) await drainRotated(files, was, sid);
+      // One read a pass, as for the file itself.
+      if (was !== undefined && was.ino !== st.ino) {
+        const left = await drainRotated(files, was, sid);
+        if (left !== undefined) return void followed.set(sid, left);
+      }
       // The same file, unless it was cut shorter in place.
       else if (was !== undefined && was.offset <= size) start = was.offset;
       followed.set(sid, { ino: st.ino, offset: start === size ? start : await readLines(handle, start, size, sid) });
@@ -908,8 +919,8 @@ export async function runEvents(d: EventsDeps): Promise<void> {
         // ends it.
         const { session } = a as z.infer<(typeof Args)["mesh-turn"]>;
         if (session === s.address) throw new RequestError("self", "this events process's own session takes no turns");
-        // Only a running session, by the address in its state now (not addressOf's, which a rename
-        // since leaves behind). The relay gives an address to one live session at a time.
+        // Only a running session, by the address in its state now. The relay gives an address to one
+        // live session at a time.
         const found: SessionFiles[] = [];
         for (const sid of await listSessions(d.mesh)) {
           const files = new SessionFiles(d.mesh, sid, d.env);

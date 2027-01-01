@@ -62,6 +62,8 @@ body line with a bracket.
 
 ### Fixed
 
+- **VS Code shows a session's new name on its messages right after a rename,** and no longer misses messages when a
+  long history was rotated while the computer slept.
 - **`wim history` shows a receipt that came very fast also with a small `--limit`.**
 - **In Claude Code, **Give to Claude** keeps the message in the pane when Claude did not take it,** after a Stop for
   one. Before, it was then marked as dealt with. And a message is not handed out a second time by `inbox`

@@ -294,6 +294,10 @@ describe("wim events --json", () => {
     // Renamed after its history was followed: the address in its state now is the one that counts.
     await until(() => e.of("message").some((m) => m["id"] === sent.id && m["session"] === "panel@one"));
     expect(await panel.rename("panel2")).toBe("panel2@one");
+    const after = await panel.send("peer@two", "after the rename");
+    await until(() => e.of("message").some((m) => m["id"] === after.id));
+    expect(e.of("message").find((m) => m["id"] === after.id)!["session"]).toBe("panel2@one");
+    expect(await e.request("history", { session: "panel2@one", limit: 1 })).toMatchObject({ result: { messages: [{ id: after.id }] } });
     await fs.writeFile(panel.files.presencePath, "idle 1");
     expect(await e.request("mesh-turn", { session: "panel@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: true, result: { session: "panel2@one" } });
