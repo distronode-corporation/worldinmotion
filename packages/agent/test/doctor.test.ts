@@ -290,6 +290,14 @@ describe("direct runner", () => {
     expect(ghost.has("ok", /key file \/w\/k0 is closed to others \(not shown\)/)).toBe(true);
   });
 
+  it("a Codex or Antigravity runner loads no Agent SDK, so it is not asked for", async () => {
+    for (const cli of ["codex", "agy"]) {
+      const args = ["/opt/wim.mjs", "agent", "runner", "--cli", cli, "--config", "/w/r.json"];
+      const d = await doctor(directConfig({ runner: { command: "/usr/bin/node", args } }), { ...healthyPriv(), sdk: undefined, uid: 1001, texts: { "/w/r.json": JSON.stringify({ cwd: "/srv/work", cooldown: { path: "/w/c.json" } }) } });
+      expect(d.lines.filter((c) => c.line.includes("Agent SDK"))).toEqual([{ level: "info", line: `runner ${cli} starts that CLI: the Agent SDK check is skipped` }]);
+    }
+  });
+
   it("your own runner: profiles are its business and the SDK is not checked", async () => {
     const d = await doctor(directConfig({ profiles: { allowed: ["a"], default: "a" }, runner: { command: "/opt/my-runner", args: [], passEnv: ["PATH"] } }), { ...healthyPriv(), uid: 1001, which: "/opt/my-runner" });
     expect(d.has("info", /profiles a go to your runner/)).toBe(true);

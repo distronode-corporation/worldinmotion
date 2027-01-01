@@ -340,6 +340,42 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
     expect(bySid.connect()[0]).toMatchObject({ code: "unauthorized", message: "the session id is not available without its resume secret" });
   });
 
+  it("keeps a numbered name while mail for it waits under that name, and gives the other back after", () => {
+    const { h, a, b } = pair(kind);
+    const panel = new Client(h, b.d, "reviewer");
+    panel.connect();
+    h.drop(panel.conn);
+    a.send(["reviewer-2@server"]);
+    b.frame({ t: "bye", ended: true });
+    const back = () => new Client(h, b.d, "reviewer", { sid: panel.sid, resume: panel.resume });
+    const first = back();
+    const frames = first.connect();
+    expect(frames[0]).toMatchObject({ t: "ready", name: "reviewer-2" });
+    expect(frames).toContainEqual(expect.objectContaining({ t: "deliver", cursor: 1 }));
+    // Still unread: the next connection does not take the name from under it either.
+    h.drop(first.conn);
+    const second = back();
+    expect(second.connect()[0]).toMatchObject({ t: "ready", name: "reviewer-2" });
+    h.drop(second.conn);
+    // A client that says it holds the message has nothing waiting any more.
+    expect(back().connect({ cursor: 1 })[0]).toMatchObject({ t: "ready", name: "reviewer", cursor: 1 });
+  });
+
+  it("lets a name go though other mail waits: a broadcast and a room reach the session under any", () => {
+    const { h, a, b } = pair(kind);
+    const panel = new Client(h, b.d, "reviewer");
+    panel.connect();
+    panel.frame({ t: "room.join", room: "#r" });
+    h.drop(panel.conn);
+    a.send(["*"]);
+    a.send(["#r"]);
+    b.frame({ t: "bye", ended: true });
+    const back = new Client(h, b.d, "reviewer", { sid: panel.sid, resume: panel.resume });
+    const frames = back.connect();
+    expect(frames[0]).toMatchObject({ t: "ready", name: "reviewer" });
+    expect(frames.filter((f) => f["t"] === "deliver")).toHaveLength(2);
+  });
+
   it("replaces a live connection for the same sid only with the resume secret", () => {
     const { h, b } = pair(kind);
     const wrong = new Client(h, b.d, "reviewer", { sid: b.sid });

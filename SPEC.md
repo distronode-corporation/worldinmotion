@@ -18,6 +18,11 @@ the smallest trust among their invites.
 No frame, kind or field changes, so every existing client and relay stays compatible. This is a `wim/1`
 change.
 
+Version note, unreleased: section 8 lets a session keep the name it has while mail addressed to that
+name waits for it: with another name it would have refused that mail. `ready.name` could always differ
+from the name asked for, so every existing client is compatible. It also lists the close code 1011,
+after which a client reconnects as after any other it does not know. This is a `wim/1` change.
+
 Version note, unreleased: section 4 says which fork evidence a relay takes: two rosters that each
 follow one it holds, so none at seq 1. A relay's records cover those forks and `auth` pins that do not
 match, not every fork a client can see, and each client checks the chain itself. A relay may also limit
@@ -1109,7 +1114,11 @@ with a fresh nonce for every connection. The client answers within 10 seconds wi
   new connection takes over that name and its queue only if `hash(session.resume)` matches the
   holder's (an agent restarting keeps its messages); a matching `sid` alone is not enough, since
   sids appear in peer rows. Otherwise it gets `name-N` too. A `rename` to an offline holder's name follows the same rule, so it is
-  refused with `name_taken`. The relay answers with the name actually assigned. (Informative: a
+  refused with `name_taken`. A session that returns with its `sid` keeps the name it had, whatever
+  name it asks for, while a message or CI notice addressed to that name is queued for it after its
+  `resume.cursor`: under another name it would have to refuse that mail (section 6). It gets the name
+  it asks for, if free, at its first `auth` with none left. Mail that reaches it only through `*` or a room keeps
+  no name. The relay answers with the name actually assigned. (Informative: a
   client on the same device that holds the offline session's sid and resume secret may claim its
   name by connecting with them; this needs no other frame.)
 - **The session cap.** A device holds at most the per-device number of sessions that have not
@@ -1215,6 +1224,7 @@ with backoff after any other code.
 | 1000 | either | a normal close, such as after `bye` or when a client stops |
 | 1001 | relay | the mesh expired, or the connection sent nothing for too long |
 | 1003 | relay | the client sent a binary frame |
+| 1011 | relay | the relay could not store what a frame asked for; it did none of it |
 | 4000 | relay | `recovered`: the recovery connection's roster was published (section 4a) |
 | 4001 | relay | the connection did not authenticate in time (10 seconds, or a joiner's invite expired) |
 | 4002 | client | the relay did not answer a `ping`; a relay never sends it |
@@ -2031,6 +2041,7 @@ KiB and `content-type: application/json`. The relay answers each with JSON.
 | 404 | `not_found` | the relay takes no CI senders (an older relay answers 404 too) |
 | 413 | `too_large` | the body is over 32 KiB |
 | 429 | `limited` | the source address is over the relay's limit for it, or over its CI budget in the mesh, or the mesh holds as many live `jti`s as it may (below); with `Retry-After` in seconds |
+| 503 | `unavailable` | the relay could not store the notice; it kept nothing of it |
 
 Every refusal in the 403 row gets the same answer, so a caller learns nothing about which check
 failed.

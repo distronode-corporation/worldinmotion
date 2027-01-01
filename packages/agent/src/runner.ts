@@ -136,9 +136,14 @@ export function runJob(spec: RunnerSpec, req: RunnerRequest, deps: RunDeps = {})
       timedOut = true;
       log(`worker: job ${req.id} passed ${spec.timeoutMs / 1000} s; stopping the runner`);
       const pid = child.pid;
-      if (pid === undefined) return;
-      signalGroup(pid, "SIGTERM", kill, log);
-      grace = setTimeout(() => signalGroup(pid, "SIGKILL", kill, log), spec.killGraceMs);
+      if (pid !== undefined) signalGroup(pid, "SIGTERM", kill, log);
+      grace = setTimeout(() => {
+        if (pid !== undefined) signalGroup(pid, "SIGKILL", kill, log);
+        // A process that left the group can hold the pipes open for good, and they close only with it:
+        // the job is over all the same, or no other could ever run.
+        for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe!.destroy();
+        finish({ kind: "timeout" });
+      }, spec.killGraceMs);
     }, spec.timeoutMs);
 
     child.stdout!.on("data", (chunk: Buffer) => {

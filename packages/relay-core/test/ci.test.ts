@@ -114,6 +114,20 @@ describe("ciPrecheck and the CI path", () => {
 });
 
 describe.each(KINDS)("CI senders at the relay (%s store)", (kind) => {
+  it("keeps a session's name while a CI notice for it waits", () => {
+    const s = setup(kind, { gitlab: true });
+    const other = new Client(s.h, s.laptop, "deploys");
+    other.connect();
+    other.frame({ t: "ci.rules", tags: [], gitlab: true });
+    expect(other.name).toBe("deploys-2");
+    s.h.drop(other.conn);
+    const notice = gitlab(s, { to: "deploys-2" });
+    s.h.relay.ci(notice, { source: "ci-src" });
+    s.deploys.frame({ t: "bye", ended: true });
+    const back = new Client(s.h, s.laptop, "deploys", { sid: other.sid, resume: other.resume });
+    expect(back.connect()).toEqual(expect.arrayContaining([expect.objectContaining({ t: "ready", name: "deploys-2" }), expect.objectContaining({ t: "ci.deliver", cursor: 1 })]));
+  });
+
   it("ci.rules sets the device's tags once each, marks the session, and answers with the count", () => {
     const s = setup(kind);
     const t = tagFor(s.laptop);

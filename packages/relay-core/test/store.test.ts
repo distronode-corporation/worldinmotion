@@ -4,7 +4,7 @@
 
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { dropMesh, meshCount, migrate, SCHEMA_VERSION, SqlStore, type ExpiryRow, type IdleRow, type SessionRow } from "../src/index.ts";
+import { dropMesh, meshCount, migrate, repair, SCHEMA_VERSION, SqlStore, type ExpiryRow, type IdleRow, type SessionRow } from "../src/index.ts";
 import { positional } from "../src/sql-store.ts";
 import { FORK_SWEEP_BATCH } from "../src/store.ts";
 import { KINDS, makeStore, MESH, sqlDb } from "./helpers.ts";
@@ -611,6 +611,91 @@ describe("sql schema", () => {
     expect(db.one("SELECT COUNT(*) AS n FROM host_extra WHERE mesh = 'other'")!["n"]).toBe(1);
     // The schema itself is kept.
     expect(db.one("SELECT v FROM wim_meta WHERE k = 'schema'")!["v"]).toBe(SCHEMA_VERSION);
+  });
+});
+
+describe("repair", () => {
+  const item = (sid: string, cur: number, kind: "msg" | "ci" = "msg", fromDevice = "dev") => ({ sid, cur, id: `${sid}${cur}`, kind, fromDevice, queuedAt: 5, bytes: 1, msg: "{}" });
+  function place() {
+    const db = sqlDb(new DatabaseSync(":memory:"));
+    migrate(db);
+    const s = new SqlStore(db, MESH);
+    s.insertRoster({ seq: 1, hash: "h1", json: '{"revoked":[]}' });
+    return { db, s };
+  }
+
+  it("changes nothing in a whole database, and nothing the second time", () => {
+    const { db, s } = place();
+    s.putSession({ ...session("A"), acked: 2, delivered: 4, nextCursor: 6 });
+    for (const cur of [3, 4, 5]) s.enqueue(item("A", cur));
+    s.putRoom({ room: "#r", created: 0, nextCursor: 2 });
+    s.addHistory({ room: "#r", cur: 1, at: 0, msg: "{}" }, 10);
+    expect(repair(db, 9)).toBe(0);
+    db.exec("UPDATE sessions SET nextCursor = 3");
+    db.exec("UPDATE rooms SET nextCursor = 1");
+    expect(repair(db, 9)).toBe(2);
+    expect([s.getSession("A")!.nextCursor, s.getRoom("#r")!.nextCursor]).toEqual([6, 2]);
+    expect(repair(db, 9)).toBe(0);
+  });
+
+  it("gives every message below the acknowledged cursor a new one, in order, after the others", () => {
+    const { db, s } = place();
+    s.putSession({ ...session("A"), acked: 3, delivered: 3, nextCursor: 2 });
+    for (const cur of [2, 1, 4]) s.enqueue(item("A", cur));
+    repair(db, 9);
+    expect(s.queue("A", 3).map((i) => [i.id, i.cur])).toEqual([["A4", 4], ["A1", 5], ["A2", 6]]);
+    expect(s.getSession("A")!.nextCursor).toBe(7);
+  });
+
+  it("gives a CI notice queued without its message row one that names no sender", () => {
+    const { db, s } = place();
+    s.putSession({ ...session("A"), nextCursor: 2 });
+    s.enqueue(item("A", 1, "ci"));
+    expect(repair(db, 9)).toBe(1);
+    expect(s.getMessage("A1")).toEqual({ id: "A1", sender: "", at: 5, rcpts: [] });
+  });
+
+  it("finishes what a stop cut short: a deleted mesh, a revoked device, a session that is gone", () => {
+    const { db, s } = place();
+    const other = new SqlStore(db, "deleted");
+    other.putSession(session("Z"));
+    for (const [sid, device] of [["A", "kept"], ["B", "gone"]] as const) {
+      s.putSession({ ...session(sid, device), nextCursor: 3 });
+      s.putInvite({ id: `inv-${device}`, device, exp: 99, pinSeq: 1, joiner: null });
+      s.putJoin({ invite: `inv-${device}`, device: "new", body: "{}", exp: 99 });
+      s.putChunk({ blob: device, idx: 0, last: true, n: "", data: "", bytes: 1, device, at: 1 });
+      s.putCiRules(device, [], false);
+      s.putExpiry({ device, name: "x", role: "sender", peer: "p", ids: [], count: 1, bytes: 1, first: 1, last: 1, at: 1 });
+    }
+    s.enqueue(item("A", 1, "msg", "gone"));
+    s.enqueue(item("A", 2, "ci", "gone-not-a-device"));
+    s.putRoom({ room: "#r", created: 0, nextCursor: 1 });
+    for (const sid of ["A", "B", "C"]) {
+      s.addMember("#r", sid);
+      s.putCard(sid, "{}");
+      s.putLease({ key: sid, holder: sid, token: 1, until: 99, granted: 0 });
+      s.addWaiter({ key: "k", sid, ttl: 1, exp: 99 });
+      s.putWatch({ key: "k", sid, exp: 99 });
+      s.putIdle({ sub: "A", target: sid, exp: 99, fired: null });
+      s.putIdle({ sub: sid, target: "A", exp: 99, fired: null });
+    }
+    s.enqueue(item("C", 1));
+    s.insertRoster({ seq: 2, hash: "h2", json: '{"revoked":["gone"]}' });
+    repair(db, 9);
+    expect(other.sessions()).toEqual([]);
+    expect(s.sessions().map((x) => x.sid)).toEqual(["A"]);
+    expect(s.retiredDevice("B")).toBe("gone");
+    expect(s.queue("A", 0).map((i) => i.cur)).toEqual([2]);
+    expect(s.queue("C", 0)).toEqual([]);
+    expect(s.members("#r")).toEqual(["A"]);
+    expect(s.cards().map((c) => c.sid)).toEqual(["A"]);
+    expect(s.leases().map((l) => l.holder)).toEqual(["A"]);
+    expect([s.waiters("k").map((w) => w.sid), s.watchesFor("k").map((w) => w.sid)]).toEqual([["A"], ["A"]]);
+    expect(s.idleArmed().map((r) => [r.sub, r.target])).toEqual([["A", "A"]]);
+    expect([s.getInvite("inv-gone"), s.getJoin("inv-gone"), s.getChunk("gone", 0), s.ciRules("gone")]).toEqual([undefined, undefined, undefined, undefined]);
+    expect([s.expiriesFor("gone", "x"), s.expiriesFor("kept", "x").length]).toEqual([[], 1]);
+    expect([s.getInvite("inv-kept"), s.getJoin("inv-kept"), s.getChunk("kept", 0), s.ciRules("kept")]).not.toContain(undefined);
+    expect(repair(db, 9)).toBe(0);
   });
 });
 

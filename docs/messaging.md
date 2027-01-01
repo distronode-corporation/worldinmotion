@@ -33,6 +33,10 @@ for it: `--take` with `--as <name>`, `WIM_TAKE=1` with `WIM_NAME`, or the `renam
 `take`, which the person confirms. A name a live session holds is never taken, and every takeover is listed by `wim status`
 for 24 hours ([design.md](design.md), "Taking a session back").
 
+A session that got `name-2` keeps that address while a message sent to it waits, even when `name` is
+free again, so the message still reaches it. Once it has read its mail, it is `name` again the next time
+it starts (a resumed tab, a reloaded panel), and a notice says so.
+
 ## Send
 
 ```sh

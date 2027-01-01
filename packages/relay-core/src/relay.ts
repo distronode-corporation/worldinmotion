@@ -106,6 +106,11 @@ export type RelayConfig = {
   ci?: boolean;
 };
 
+/**
+ * A host commits what one call of the relay (`onOpen`, `onMessage`, `onClose`, `tick`, `ci`) changes
+ * in the store as a whole or not at all, and lets what it sends out only after that commit:
+ * one event writes more than once (a message and its cursor, a roster and the sessions it revokes).
+ */
 export type RelayHost = {
   store: MeshStore;
   now(): number;
@@ -184,9 +189,9 @@ type Target = { to: string; session: SessionRow };
 
 /**
  * A relay's answer to a CI sender's HTTP request (SPEC section 18): the status, the JSON body,
- * and for 429 the seconds to wait.
+ * and for 429 the seconds to wait. 503 is the host's, when the event could not be committed.
  */
-export type CiAnswer = { status: 200 | 400 | 403 | 404 | 413 | 429; body: Record<string, unknown>; retryAfter?: number };
+export type CiAnswer = { status: 200 | 400 | 403 | 404 | 413 | 429 | 503; body: Record<string, unknown>; retryAfter?: number };
 
 /** What a relay that takes no CI senders answers (an older relay answers 404 too). */
 export const CI_NOT_FOUND: CiAnswer = { status: 404, body: { t: "error", code: "not_found", message: "this relay takes no CI senders" } };
@@ -633,7 +638,10 @@ export class MeshRelay {
         const old = this.connFor(own);
         if (old !== undefined) this.shut(old, this.host.getState(old)!, CLOSE.replaced, "replaced by a new connection");
       }
-      return { ...own, name: this.freeName(f.device, name, sid) };
+      // Mail queued for its present name keeps that name for now: under another the client drops it.
+      const held = Math.max(own.acked, Math.min(f.resume?.cursor ?? 0, own.delivered));
+      const next = this.freeName(f.device, name, sid);
+      return { ...own, name: next !== own.name && this.mailToName(own, held) ? own.name : next };
     }
     // A sid the relay forgot stays its device's while message rows can still name it: on another
     // device it would take over the old session's receipts.
@@ -756,6 +764,19 @@ export class MeshRelay {
   private forget(s: SessionRow, now: number): void {
     this.store.retireSid(s.sid, s.device, now);
     this.store.deleteSession(s.sid);
+  }
+
+  /**
+   * Whether a message or CI notice queued after cursor `after` is addressed to the session by its
+   * present name. Receivers check the address themselves (SPEC section 6), so one that got another
+   * name first would refuse it, and acknowledge it. `*` and rooms reach it under any name.
+   */
+  private mailToName(s: SessionRow, after: number): boolean {
+    const address = this.address(s);
+    return this.store.queue(s.sid, after).some((item) => {
+      const { to } = JSON.parse(item.msg) as { to: string | string[] };
+      return item.kind === "ci" ? to === s.name : to.includes(address);
+    });
   }
 
   /** `name`, or the first free `name-2`, `name-3`, ... on the device (ignoring session `self`). */

@@ -265,13 +265,20 @@ async function serve(c: WorkerCli, path: string): Promise<number> {
   const config = await readConfigFile(path);
   const { files } = await c.mesh();
   const s = await c.session(c.name);
-  s.start();
+  // The relay refuses this session or device for good, and the connection does not try again: the
+  // command ends with an error then, so that its service sees it.
+  let fatal: string | undefined;
+  const refused = new Promise<void>((resolve) => s.once("fatal", (why: string) => resolve(void (fatal = why))));
   try {
-    await s.ready(15_000);
+    // It listens before it connects: the relay sends what waited at once, each item comes up once, and
+    // with no message text on this disk one that nobody heard could not be found again.
     const worker = await runWorker(config, workerIO(s, async (device) => isTrusted(await files.loadConfig(), device)), { log: c.err, now: c.now, env: c.env });
+    s.start();
+    await s.ready(15_000);
     c.out(`worker running as ${s.address} (Ctrl-C to stop).`);
-    await c.untilStopped();
+    await Promise.race([c.untilStopped(), refused]);
     await worker.stop();
+    if (fatal !== undefined) throw new SetupError(fatal);
     return 0;
   } finally {
     await s.stop();

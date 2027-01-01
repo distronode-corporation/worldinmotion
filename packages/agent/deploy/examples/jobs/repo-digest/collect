@@ -31,7 +31,8 @@ while read -r sha _; do
   n=$((n + 1))
   f="$in/diffs/$(printf '%02d' "$n")-${sha:0:12}.diff"
   # A per-commit and a total budget keep the prompt inside the runner's limits.
-  git -C "$repo" show --stat --patch -U3 --format=fuller "$sha" | head -c 24000 > "$f"
+  # The rest is read and dropped: git fails when its pipe closes early.
+  git -C "$repo" show --stat --patch -U3 --format=fuller "$sha" | { head -c 24000; cat > /dev/null; } > "$f"
   total=$((total + $(wc -c < "$f")))
   if [ "$total" -ge 200000 ] || [ "$n" -ge 40 ]; then
     echo "(budget reached after $n commits; later commits not included)" >> "$in/commits.txt"

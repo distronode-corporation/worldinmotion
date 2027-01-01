@@ -11,8 +11,9 @@
 import { promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DAILY_CAP, NOT_ACCEPTED, runJob, TIMED_OUT } from "@worldinmotion/agent";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { CLOSE } from "@worldinmotion/protocol";
+import { DAILY_CAP, DailyLedger, NOT_ACCEPTED, runJob, TIMED_OUT } from "@worldinmotion/agent";
 import type { Inbound, MeshSession } from "../src/client.ts";
 import { MeshFiles, type Policy } from "../src/mesh.ts";
 import { FS, makeMesh, openSession, RelayHarness, run, said, scratch, sleep, term, until, type TestDevice } from "./helpers.ts";
@@ -146,17 +147,18 @@ async function edit(cfg: string, change: (c: Record<string, Record<string, unkno
   await fs.writeFile(cfg, JSON.stringify(c));
 }
 
-/** `wim agent serve`, until stopped; returns its address and log. */
-async function serve(cfg: string): Promise<{ cfg: string; address: string; err: string[]; stop: () => Promise<number> }> {
+/** `wim agent serve`, until stopped (`done`: its exit code); returns its address and log. */
+async function serve(cfg: string): Promise<{ cfg: string; address: string; err: string[]; done: Promise<number>; stop: () => Promise<number> }> {
   const t = term(worker.root, relay, {}, { ANTHROPIC_API_KEY: "test-key-not-real", PATH: process.env["PATH"] });
   const done = run(t, "agent", "serve", cfg, "--as", "agents");
-  await until(() => said(t).includes("worker running as") || t.err.length > 0, 15_000, "the worker to start");
+  await until(() => said(t).includes("worker running as") || t.err.some((l) => !l.startsWith("worker: ")), 15_000, "the worker to start");
   expect(t.err.filter((l) => !l.startsWith("worker: "))).toEqual([]);
   const address = /worker running as (\S+) /.exec(said(t))![1]!;
   return {
     cfg,
     address,
     err: t.err,
+    done,
     stop: async () => {
       t.stop.abort();
       return done;
@@ -298,6 +300,38 @@ describe("wim agent, end to end with a stub runner", () => {
     expect(w.err.join("\n")).not.toContain(TASK);
     expect(await filesHolding(worker.root, CODE)).toEqual([]);
     expect(await filesHolding(worker.root, TASK)).toEqual([]);
+  });
+});
+
+describe("wim agent, its connection", () => {
+  it("runs the tasks that waited for it, however long its ledger takes to read", async () => {
+    const cfg = await init("waited", "stub-runner.mjs", []);
+    const first = await serve(cfg);
+    const me = await listener(sender, "early");
+    expect(await first.stop()).toBe(0);
+    const out = await me.s.send(first.address, `${CODE} while you were away`, { kind: "task" });
+    expect(out.results).toMatchObject([{ status: "queued" }]);
+    const openLedger = DailyLedger.open.bind(DailyLedger);
+    const slow = vi.spyOn(DailyLedger, "open").mockImplementation(async (...args) => {
+      await sleep(500);
+      return openLedger(...args);
+    });
+    onTestFinished(() => void slow.mockRestore());
+    const again = await serve(cfg);
+    try {
+      await until(() => replyTo(me.got, out.id) !== undefined, 5_000, "the answer");
+      expect(replyTo(me.got, out.id)!.text).toMatch(/^done:/);
+    } finally {
+      expect(await again.stop()).toBe(0);
+    }
+  }, 30_000);
+
+  it("ends with an error, for its service to see, once the relay refuses it for good", async () => {
+    const w = await serve(await init("refused", "stub-runner.mjs", []));
+    relay.dropAll(CLOSE.revoked);
+    expect(await Promise.race([w.done, sleep(5_000).then(() => "still running")])).toBe(1);
+    expect(w.err.at(-1)).toMatch(/^wim: .*revoked/);
+    await w.stop();
   });
 });
 

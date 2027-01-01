@@ -43,6 +43,14 @@ describe("RateLimit", () => {
 });
 
 describe("DailyLedger", () => {
+  it("counts a ledger whose day is no day as today's cap reached", async () => {
+    const path = join(await scratchDir(), "ledger.json");
+    for (const day of ["invalid", "", "2026-02-30", "2026-13-01", "2026-1-1", "+12026-01-01"]) {
+      await writeFile(path, JSON.stringify({ day, jobs: 1 }));
+      expect(await (await DailyLedger.open(path, 3, clock().now)).take(), day).toBe(false);
+    }
+  });
+
   it("counts jobs per UTC day on disk", async () => {
     const dir = await scratchDir();
     const path = join(dir, "state", "ledger.json");

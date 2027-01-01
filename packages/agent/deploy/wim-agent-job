@@ -77,11 +77,12 @@ MAX_REQUEST_BYTES=1056768
 
 # request <id> <profile> <text-file>: the RUNNER contract v2 object. A local job
 # carries no signed frame: the runner accepts "local" only from root outside
-# sudo, with allowLocal on. Exits 3 when the request is over the limit.
+# sudo, with allowLocal on. The runner takes the profile from the text alone, so
+# the job's profile goes in front of it. Exits 3 when the request is over the limit.
 request() {
   node -e '
 const [id, profile, file, max] = process.argv.slice(1);
-const text = require("node:fs").readFileSync(file, "utf8");
+const text = (profile === "" ? "" : profile + ": ") + require("node:fs").readFileSync(file, "utf8");
 const body = Buffer.from(JSON.stringify({ v: 2, id, from: { device: "local", address: "local@localhost" }, profile, text }), "utf8");
 if (body.length > Number(max)) process.exit(3);
 process.stdout.write(body);

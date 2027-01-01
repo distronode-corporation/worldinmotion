@@ -22,6 +22,7 @@ import {
   parseRdvPath,
   RDV_HEADERS,
   relayInfo,
+  repair,
   Rendezvous,
   sourceKey,
   SqlStore,
@@ -101,8 +102,11 @@ export type RunningRelay = {
 
 /** `preAuth`: whether the socket still holds one of its source's places before auth. */
 type Socket = { conn: Conn; ws: WebSocket; state: ConnState | undefined; alive: boolean; source: string; preAuth: boolean };
-/** `idle`: whether the idle table holds a row for this mesh, once known (idle expiry only). */
-type Mesh = { relay: MeshRelay; sockets: Map<string, Socket>; idle?: boolean };
+/**
+ * `relay`: built by the mesh's first event, and again after one that failed (see `event`). `idle`:
+ * whether the idle table holds a row for this mesh, once known (idle expiry only).
+ */
+type Mesh = { relay?: MeshRelay | undefined; sockets: Map<string, Socket>; idle?: boolean | undefined };
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -154,7 +158,8 @@ export function sqlDb(db: DatabaseSync): SqlDb {
         fn();
         db.exec("COMMIT");
       } catch (err) {
-        db.exec("ROLLBACK");
+        // A full or broken disk can end the transaction by itself.
+        if (db.isTransaction) db.exec("ROLLBACK");
         throw err;
       }
     },
@@ -221,6 +226,8 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
   raw.exec("PRAGMA journal_mode = WAL");
   const db = sqlDb(raw);
   migrate(db);
+  const repaired = repair(db, Date.now());
+  if (repaired > 0) log(JSON.stringify({ event: "repaired", rows: repaired }));
   // The secret source keys are made under: random, made on the first start, kept with the
   // database so the keys (and the limits stored under them) stay the same across restarts.
   db.exec("CREATE TABLE IF NOT EXISTS relay_node_secret (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
@@ -260,9 +267,10 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
     const pre = await ciPrecheck(text, { enabled: true, keys: (iss, kid) => ciKeys.key(iss, kid), now: Date.now() });
     if (!pre.ok) return answerCi(res, pre.answer);
     const mesh = meshFor(meshId);
-    answerCi(res, mesh.relay.ci(pre.req, { source, ...(pre.github === undefined ? {} : { github: pre.github }) }));
-    // A request for a mesh id that does not exist leaves nothing behind, as a dial does not.
-    if (mesh.sockets.size === 0 && !mesh.relay.exists()) meshes.delete(meshId);
+    let answer: CiAnswer = { status: 503, body: { t: "error", code: "unavailable", message: "the relay could not take the notice; try again later" } };
+    event(meshId, mesh, (r) => void (answer = r.ci(pre.req, { source, ...(pre.github === undefined ? {} : { github: pre.github }) })));
+    answerCi(res, answer);
+    dropUnused(meshId, mesh);
   };
   server.on("request", (req, res) => {
     const get = req.method === "GET";
@@ -307,10 +315,10 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
     db.exec("CREATE TABLE IF NOT EXISTS relay_node_idle (mesh TEXT PRIMARY KEY, since INTEGER NOT NULL)");
     db.exec("INSERT INTO relay_node_idle (mesh, since) SELECT mesh, ? FROM rosters WHERE seq = 1 ON CONFLICT (mesh) DO NOTHING", Date.now());
   }
-  /** After an event: records when an existing mesh became idle, or that it is in use again. */
-  const track = (id: string, mesh: Mesh): void => {
-    if (idleDays === undefined || !mesh.relay.exists()) return;
-    const idle = !mesh.relay.active();
+  /** At the end of an event: records when an existing mesh became idle, or that it is in use again. */
+  const track = (id: string, mesh: Mesh, relay: MeshRelay): void => {
+    if (idleDays === undefined || !relay.exists()) return;
+    const idle = !relay.active();
     if (mesh.idle === idle) return;
     if (idle) db.exec("INSERT INTO relay_node_idle (mesh, since) VALUES (?, ?) ON CONFLICT (mesh) DO NOTHING", id, Date.now());
     else db.exec("DELETE FROM relay_node_idle WHERE mesh = ?", id);
@@ -320,13 +328,13 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
   const expireIdle = (days: number, now: number): void => {
     for (const row of db.all("SELECT mesh FROM relay_node_idle WHERE since <= ?", now - days * DAY)) {
       const id = String(row["mesh"]);
+      db.transaction(() => dropMesh(db, id));
       for (const s of meshes.get(id)?.sockets.values() ?? []) {
         s.ws.removeAllListeners("close");
         s.ws.close(CLOSE.goingAway, "mesh expired");
         endPreAuth(s);
       }
       meshes.delete(id);
-      dropMesh(db, id);
       log(JSON.stringify({ event: "expired", mesh: id, idleDays: days }));
     }
   };
@@ -384,6 +392,36 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
   const wss = new WebSocketServer({ noServer: true, maxPayload: LIMITS.frameBytes });
   let next = 0;
 
+  /** What the event under way has to do once it is committed, and how to undo what it changed in memory. */
+  let after: (() => void)[] = [];
+  let undo: (() => void)[] = [];
+  /**
+   * Runs one event of a mesh (a frame, a close, a sweep, a CI request). What it changes in the
+   * database is one commit, so a relay that stops in the middle leaves none of it, and what it sends
+   * goes out only after that commit, so nobody is told of something a restart forgets. An event that
+   * fails is logged, changes nothing and sends nothing; the mesh's relay is then built anew, since
+   * its memory may be ahead of the database. Returns whether it was committed.
+   */
+  const event = (id: string, mesh: Mesh, run: (relay: MeshRelay) => void): boolean => {
+    after = [];
+    undo = [];
+    try {
+      db.transaction(() => {
+        const relay = (mesh.relay ??= relayFor(id, mesh.sockets));
+        run(relay);
+        track(id, mesh, relay);
+      });
+    } catch (err) {
+      for (const back of undo.reverse()) back();
+      mesh.relay = undefined;
+      mesh.idle = undefined;
+      log(JSON.stringify({ event: "failed", mesh: id, error: (err as Error).message }));
+      return false;
+    }
+    for (const act of after) act();
+    return true;
+  };
+
   // The mesh id is valid (parseDialPath checked it) and so are the relay URLs (checked above), so
   // the MeshRelay constructor has nothing left to refuse.
   const relayFor = (id: string, sockets: Map<string, Socket>): MeshRelay =>
@@ -393,13 +431,15 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
         store: new SqlStore(db, id),
         now: () => Date.now(),
         connections: () => [...sockets.values()].map((s) => s.conn),
-        getState: (c) => sockets.get(c.id)!.state,
+        getState: (c) => sockets.get(c.id)?.state,
         setState: (c, st) => {
           const s = sockets.get(c.id)!;
+          const was = s.state;
+          undo.push(() => void (s.state = was));
           s.state = st;
-          if (st.phase !== "pre") endPreAuth(s);
+          if (st.phase !== "pre") after.push(() => endPreAuth(s));
         },
-        log: (event, fields) => log(JSON.stringify({ event, mesh: id, ...fields })),
+        log: (name, fields) => void after.push(() => log(JSON.stringify({ event: name, mesh: id, ...fields }))),
         allowSource,
         admitMesh: () => config.maxMeshes === undefined || meshCount(db) < config.maxMeshes,
         rdvPut: (put, answer) => answer(rendezvous.put(put, Date.now())),
@@ -408,26 +448,32 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
     );
   /**
    * An admin deleted the mesh (`mesh.delete`): the relay already answered and closed every socket.
-   * A frame or close event that still arrives on one of them is not handed to anything, the
-   * sockets stop counting for this mesh, the mesh leaves memory, and every row keyed by it goes,
-   * the idle row and the mesh count with them. The relay logs the deletion itself.
+   * Every row keyed by the mesh goes, the idle row and the mesh count with them. Once that is
+   * committed, a frame or close event that still arrives on one of the sockets is not handed to
+   * anything, they stop counting for this mesh and the mesh leaves memory. The relay logs the
+   * deletion itself.
    */
   const deleteMesh = (id: string, sockets: Map<string, Socket>): void => {
-    for (const s of sockets.values()) {
-      s.ws.removeAllListeners("message");
-      s.ws.removeAllListeners("close");
-    }
-    sockets.clear();
-    meshes.delete(id);
     dropMesh(db, id);
+    after.push(() => {
+      for (const s of sockets.values()) {
+        s.ws.removeAllListeners("message");
+        s.ws.removeAllListeners("close");
+      }
+      sockets.clear();
+      meshes.delete(id);
+    });
   };
   const meshFor = (id: string): Mesh => {
     const known = meshes.get(id);
     if (known) return known;
-    const sockets = new Map<string, Socket>();
-    const mesh = { relay: relayFor(id, sockets), sockets };
+    const mesh: Mesh = { sockets: new Map() };
     meshes.set(id, mesh);
     return mesh;
+  };
+  /** A mesh id that was only dialled or asked about (never created) leaves nothing behind with its last socket. */
+  const dropUnused = (id: string, mesh: Mesh): void => {
+    if (mesh.sockets.size === 0 && mesh.relay?.exists() !== true) meshes.delete(id);
   };
 
   // A mesh is held in memory only once a socket dials it, so a mesh nobody dialled since start
@@ -439,7 +485,7 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
     const rows = db.all("SELECT mesh FROM rosters WHERE seq = 1 AND mesh > ? ORDER BY mesh LIMIT ?", sweptThrough, STORED_SWEEP_MESHES);
     for (const row of rows) {
       const id = String(row["mesh"]);
-      if (!meshes.has(id)) relayFor(id, new Map()).tick(now);
+      if (!meshes.has(id)) event(id, { sockets: new Map() }, (r) => r.tick(now));
     }
     sweptThrough = rows.length < STORED_SWEEP_MESHES ? "" : String(rows.at(-1)!["mesh"]);
   };
@@ -467,24 +513,31 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
         alive: true,
         source,
         preAuth: true,
-        conn: { id, send: (text) => ws.send(text), close: (code, reason) => ws.close(code, reason) },
+        conn: { id, send: (text) => void after.push(() => ws.send(text)), close: (code, reason) => void after.push(() => ws.close(code, reason)) },
       };
       mesh.sockets.set(id, entry);
+      // A client whose frame failed is not left waiting for an answer: it reconnects and may send it
+      // again. No later frame of its is taken on this socket, or that one would then be out of order.
+      const failed = (): void => {
+        ws.removeAllListeners("message");
+        ws.close(CLOSE.failed, "relay error");
+      };
       ws.on("message", (data: Buffer, isBinary: boolean) => {
         if (isBinary) ws.close(CLOSE.textOnly, "text frames only");
-        else mesh.relay.onMessage(entry.conn, data.toString("utf8"));
-        track(meshId, mesh);
+        else if (!event(meshId, mesh, (r) => r.onMessage(entry.conn, data.toString("utf8")))) failed();
       });
       ws.on("pong", () => void (entry.alive = true));
       ws.on("close", () => {
-        mesh.relay.onClose(entry.conn);
+        // When this fails, the next event's relay finds the socket gone and marks its session offline.
+        event(meshId, mesh, (r) => r.onClose(entry.conn));
+        endPreAuth(entry);
         mesh.sockets.delete(id);
-        track(meshId, mesh);
-        // A mesh id that was only dialled (never created) leaves nothing behind with its last socket.
-        if (mesh.sockets.size === 0 && !mesh.relay.exists()) meshes.delete(meshId);
+        dropUnused(meshId, mesh);
       });
-      mesh.relay.onOpen(entry.conn, { source });
-      track(meshId, mesh);
+      if (!event(meshId, mesh, (r) => r.onOpen(entry.conn, { source }))) {
+        mesh.sockets.delete(id);
+        failed();
+      }
     });
   });
 
@@ -492,7 +545,7 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
     const now = Date.now();
     // Expired meshes go first, so their sockets are closed as expired rather than swept.
     if (idleDays !== undefined) expireIdle(idleDays, now);
-    for (const m of meshes.values()) m.relay.tick(now);
+    for (const [id, m] of meshes) event(id, m, (r) => r.tick(now));
     sweepStored(now);
     rendezvous.sweep(now);
     for (const [k, b] of sources) if (b.at <= now - HOUR) sources.delete(k);
@@ -526,10 +579,10 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
       clearInterval(tick);
       clearInterval(heartbeat);
       // Sessions go offline now, while the database is still open; the late close events are ignored.
-      for (const m of meshes.values()) {
+      for (const [id, m] of meshes) {
         for (const s of m.sockets.values()) {
           s.ws.removeAllListeners("close");
-          m.relay.onClose(s.conn);
+          event(id, m, (r) => r.onClose(s.conn));
           s.ws.terminate();
         }
       }

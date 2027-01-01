@@ -138,6 +138,36 @@ body line with a bracket.
   more than that are left, a new fork is not stored. It is then only logged, up to the limit for a
   device's reports; past that limit it is neither. Clients need no change (SPEC section 4, SECURITY-MODEL
   section 6.4).
+- **A relay you host that stops in the middle of its work loses no message and blocks no room.** After a
+  crash or a power cut at the wrong moment, a later message to a session could vanish though the sender saw
+  `queued`, a room could take nothing more, and a mesh that had just revoked a device could refuse every
+  sign-in. What one request changes is now stored as a whole, and answers go out after that. The relay repairs
+  such a database when it starts and logs `repaired`. If it cannot store something, it closes that connection
+  and the client tries again. The hosted relay did not have this fault.
+- **Mail sent to `name-2` is not lost when `name` becomes free.** A session that had been given `name-2` and
+  went offline got `name` back when it returned, and then refused the messages that waited for `name-2`. It
+  now keeps `name-2` until it has read them and is `name` again at its next start. The fix is in the relay,
+  so older clients are helped too, and a relay you host needs the update.
+- **`wim agent serve` no longer loses a task that waited for it.** A task sent while the worker was offline
+  could arrive before the worker listened, and was then acknowledged and never run.
+- **`wim agent serve` ends with an error once the relay refuses it for good,** for example when its device was
+  revoked. It went on running without a connection, so its service never showed it.
+- **A job past its time limit no longer blocks a worker for good.** A process the job had started and that
+  left its group could hold the output open, and the worker then waited for it and ran nothing more.
+- **A worker starts no task after its deadline.** When writing the day's count took long, or the computer
+  slept meanwhile, a task could start late and with more time than was left.
+- **A job stopped while it starts makes no model call.** The built-in runner missed a stop that came while it
+  read its config or key, and went on to start the model.
+- **`wim agent doctor` no longer asks for the Claude Agent SDK on a Codex or Antigravity worker.**
+- **Scheduled agent jobs run as they are set up.** A job with a profile other than the default was refused,
+  systemd ended a job that had waited for another one though it was within its own limits, and the example
+  `repo-digest` failed on a large commit. Install `wim-agent-job`, `wim-agent-job@.service` and
+  `repo-digest/collect` from the new kit (`wim agent init --kit`) to get this.
+- **A worker's damaged job ledger counts as the day's limit reached, whatever is damaged.** One with a day
+  that is no date started the count at zero.
+- **On the hosted relay, a device that vanished is shown offline within about 6 minutes again.** Each time the
+  relay paused and woke, the silent time was counted from the start, so a frozen client could look connected
+  for hours and senders saw `routed`.
 
 ### Security
 

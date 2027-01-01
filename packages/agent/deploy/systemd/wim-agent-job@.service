@@ -10,9 +10,13 @@
 # never see; the analysis itself runs as the worker user.
 #
 # TimeoutStartSec, not RuntimeMaxSec, is the cap: RuntimeMaxSec has no effect
-# on Type=oneshot. Keep it above the runner's timeoutSeconds plus collect and
-# post. Exit 75 means the runner was busy (job lock, memory floor, daily cap):
-# logged, not a failure, and the next tick is the retry.
+# on Type=oneshot. Keep it above everything that runs inside it, or systemd ends a
+# job that is within its own limits: collect (600 s), the runner's lock.waitSeconds,
+# timeoutSeconds and killGraceSeconds in privileged.json (900, 1800 and 15 s), post
+# (120 s), and some to spare. Raise it when you raise one of those
+# (`systemctl edit wim-agent-job@.service`). Exit 75 means the runner was busy
+# (job lock, memory floor, daily cap): logged, not a failure, and the next tick is
+# the retry.
 [Unit]
 Description=wim agent job: %i
 After=network-online.target
@@ -24,7 +28,7 @@ User=root
 Slice=wim-agent.slice
 ExecStartPre=/usr/local/sbin/wim-agent-imds-block apply wim-agent wim-agent-worker
 ExecStart=/usr/local/sbin/wim-agent-job %i
-TimeoutStartSec=1800
+TimeoutStartSec=3600
 SuccessExitStatus=75
 Restart=no
 Nice=10

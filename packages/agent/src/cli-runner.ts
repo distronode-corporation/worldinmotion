@@ -529,12 +529,14 @@ function runCli(io: CliRunnerIO, command: string, args: readonly string[], cwd: 
       if (timedOut) return;
       timedOut = true;
       const pid = child.pid;
-      if (pid === undefined) return;
-      signalGroup(pid, "SIGTERM", kill, log);
+      if (pid !== undefined) signalGroup(pid, "SIGTERM", kill, log);
       grace = setTimeout(() => {
-        signalGroup(pid, "SIGKILL", kill, log);
+        if (pid !== undefined) signalGroup(pid, "SIGKILL", kill, log);
         killed = true;
-        if (held !== undefined) resolve(held);
+        if (held !== undefined) return resolve(held);
+        // As in runner.ts: what left the group can hold the pipes open for good.
+        for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe!.destroy();
+        finish({ code: null, timedOut: true, stdout: "", stderr: "" });
       }, graceMs);
     };
     const timer = setTimeout(stop, timeoutMs);

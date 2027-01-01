@@ -205,6 +205,11 @@ export async function runnerMain(argv: readonly string[], io: RunnerIO): Promise
   io.signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const query = io.query ?? ((await import("@anthropic-ai/claude-agent-sdk")).query as unknown as QueryFn);
+    // Stopped while the config, the key or the SDK was read: that abort came before the listener.
+    if (io.signal?.aborted === true) {
+      io.stderr(`wim-agent-runner: job ${req.id} stopped`);
+      return RUNNER_EXIT.timeout;
+    }
     for await (const message of query({ prompt: promptFor(req), options: sdkOptions(config, profile, key, io, abort) })) {
       const m = message as { type?: string; subtype?: string; is_error?: boolean; result?: string; num_turns?: number; total_cost_usd?: number };
       if (m.type !== "result") continue;

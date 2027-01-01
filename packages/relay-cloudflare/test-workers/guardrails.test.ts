@@ -220,15 +220,42 @@ describe("keepalives", () => {
 });
 
 describe("keepalives after a wake", () => {
-  it("counts the wake as the last sign of life for a socket kept through an eviction", async () => {
+  it("does not count a wake as a sign of life, however often the object is evicted", async () => {
+    const m = await createMesh();
+    m.sock.close();
+    const quiet = new Session(m.mesh, m.admin, "quiet");
+    await quiet.connect(m.genesis);
+    const talker = new Session(m.mesh, m.admin, "talker");
+    await talker.connect(m.genesis);
+    for (let i = 0; i < 6; i++) {
+      clock.advance(STALE_MS / 5);
+      await evictDurableObject(meshStub(m.mesh));
+      // A frame counts also when it is what woke the object.
+      expect(await talker.sock.ask({ t: "peers" }, "peers")).toMatchObject({ t: "peers" });
+      expect(await runDurableObjectAlarm(meshStub(m.mesh))).toBe(true);
+    }
+    expect(await quiet.sock.closedWith()).toEqual({ code: 1001, reason: "no keepalive" });
+    expect(await talker.sock.ask({ t: "peers" }, "peers")).toMatchObject({ t: "peers" });
+  });
+
+  it("gives a socket from before the time was kept with it the whole time from its first sweep on", async () => {
     const m = await createMesh();
     m.sock.close();
     const root = new Session(m.mesh, m.admin, "root");
     await root.connect(m.genesis);
+    await runInDurableObject(meshStub(m.mesh), (_o, st) => {
+      for (const ws of st.getWebSockets()) {
+        const { id, mesh, state } = ws.deserializeAttachment() as Attachment;
+        ws.serializeAttachment({ id, mesh, state });
+      }
+    });
     clock.advance(STALE_MS + 1_000);
     await evictDurableObject(meshStub(m.mesh));
     expect(await runDurableObjectAlarm(meshStub(m.mesh))).toBe(true);
-    expect(await root.sock.ask({ t: "peers" }, "peers")).toMatchObject({ t: "peers" });
+    expect(root.sock.ws.readyState).toBe(WebSocket.OPEN);
+    clock.advance(STALE_MS + 1_000);
+    expect(await runDurableObjectAlarm(meshStub(m.mesh))).toBe(true);
+    expect(await root.sock.closedWith()).toMatchObject({ code: 1001 });
   });
 });
 
