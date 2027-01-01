@@ -34,9 +34,13 @@ on:
 permissions: {}
 
 # One run per thread at a time, so two runs never write the comment at once. Each run
-# reads the whole thread, so a queued run that is superseded loses nothing.
+# reads the whole thread, so a queued run that is superseded loses nothing. The runs for a
+# fork's pull request have a read-only token and no key, so they queue in a group of their
+# own, apart from the runs that keep the comment. `pull_request_target` is named in the
+# line because it is not one of them: it runs with both, also for a fork. This caller does
+# not use it; a caller that does takes the same line.
 concurrency:
-  group: public-hygiene-${{ github.event.release.id && format('release-{0}', github.event.release.id) || github.event.pull_request.number || github.event.issue.number || github.event.discussion.number }}
+  group: public-hygiene-${{ github.event.release.id && format('release-{0}', github.event.release.id) || github.event.pull_request.number || github.event.issue.number || github.event.discussion.number }}${{ startsWith(github.event_name, 'pull_request') && github.event_name != 'pull_request_target' && github.event.pull_request.head.repo.full_name != github.repository && '-fork' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -48,7 +52,7 @@ jobs:
       pull-requests: write # reviews, review comments and commits; the one comment on a pull request
       discussions: write # read a discussion; keep the one comment on it
       security-events: write # the zizmor job's SARIF upload to code scanning
-    uses: distronode-corporation/.github/.github/workflows/public-hygiene.yml@6533e356c71e4fbabb2e08de2809741db5746785 # v1.5.5
+    uses: distronode-corporation/.github/.github/workflows/public-hygiene.yml@ea2ada26f6318029a3fbe42d4cc79d06bf9f3826 # v1.5.6
     # The one secret the check uses, mapped by name (never `inherit`). Empty on a fork's
     # pull request; the check then skips only its `internal-name` rule.
     secrets:
