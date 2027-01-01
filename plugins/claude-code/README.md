@@ -158,8 +158,8 @@ and, each folded into one line with its number that opens with a press:
 - the advisory leases currently held;
 - other peers in the mesh, which the board does not list: terminals, bots and VS Code windows.
 
-While the pane is open, the board and the counts are read every 4 seconds, so what you see is never 5
-seconds old. That starts no turn, and nothing of it goes into the conversation. While the pane is closed,
+While the pane is open, the board and the counts are read every 3 seconds, so the board you see is
+never more than 5 seconds old. That starts no turn, and nothing of it goes into the conversation. While the pane is closed,
 nothing is read for it. When the board cannot be read, the pane says why instead of showing an old one.
 Peers, the held queue and leases refresh when the pane opens and on Refresh.
 
@@ -306,7 +306,7 @@ adds one hook, below) and `.mcp.json` (its MCP server).
 - `_internal`, the plugin's own tool, with the operations `hello` (the handshake, carrying this
   Claude Code session's id and permission mode, which stay on this machine), `mode` (the
   permission mode, at each turn's start and when it changes), `peers`, `route`, `held`, `leases`,
-  `board` (every 4 seconds while the pane is open) and `status`, which only read or report, and `confirm`, which has Claude Code ask you about a held task and approves it on your yes.
+  `board` (every 3 seconds while the pane is open) and `status`, which only read or report, and `confirm`, which has Claude Code ask you about a held task and approves it on your yes.
 - `_internal` with `permit-done`, when a tool call you were asked about runs or ends, with the tool's
   name and input, which stay on this machine: it closes the request at your other device.
 - `send`, for SendMessage to a mesh address and for another plugin's `$.session.send` (below).

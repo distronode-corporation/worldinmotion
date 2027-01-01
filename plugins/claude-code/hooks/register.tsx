@@ -83,10 +83,11 @@ const RECENT_MAX = 20
 const POLL_MS = 250
 // Refreshing the status line (held count) from disk.
 const STATUS_MS = 5000
-// While the pane shows, its board and counts are read this often: with the answer, never 5 seconds old.
-const PANE_MS = 4000
-// A board read longer ago than this is not drawn: the pane was closed, or nothing answers.
-const BOARD_OLD_MS = 2 * PANE_MS
+// While the pane shows, its board and counts are read this often, and a board that has not come after
+// BOARD_WAIT_MS is given up. Together they are the age no board is drawn beyond.
+const PANE_MS = 3000
+const BOARD_WAIT_MS = 2000
+const BOARD_OLD_MS = PANE_MS + BOARD_WAIT_MS
 // From this width on a board row is one line; below it, the words go under the name.
 const WIDE = 84
 const NAME_ROOM = 22
@@ -113,7 +114,7 @@ const EMPTY_PANEL: WimPanel = {
   leases: [],
   note: '',
   waiting: 0,
-  heldOnDisk: 0,
+  heldMore: 0,
 }
 
 // Change a shape tag when that value's fields change: a reload keeps what the
@@ -163,7 +164,7 @@ const teammates = atom({ plugin: 'worldinmotion', key: 'teammates' } as const, [
 const boardSeen = atom({ plugin: 'worldinmotion', key: 'boardSeen' } as const, null, { shape: 'board-1' })
 const unfolded = atom({ plugin: 'worldinmotion', key: 'unfolded' } as const, [], { shape: 'unfolded-1' })
 const panel = atom({ plugin: 'worldinmotion', key: 'panel' } as const, EMPTY_PANEL, {
-  shape: 'panel-3',
+  shape: 'panel-4',
 })
 
 // Guards one delivery pass at a time. A reload drops the timer with it.
@@ -190,10 +191,10 @@ let workWritten: Promise<unknown> = Promise.resolve()
 // of these may be put to the person's other device (isPermitHook).
 const prompts = new Set<AskedCall>()
 
-// The width the pane was last drawn in, which says how many columns the words get, and when a board
-// was asked for that has not come yet.
+// The width the pane was last drawn in, which says how many columns the words get, and whether a board
+// was asked for that has neither come nor been given up.
 let paneColumns = 60
-let boardAskedAt: number | undefined
+let isBoardAsked = false
 
 // Every op only reads: the person's decisions are mark files, written by `writeMark` below, so the
 // model cannot make one even when this plugin's hooks are not loaded.
@@ -1007,32 +1008,43 @@ async function tick($: EngineInterface): Promise<void> {
  */
 async function paneTick($: EngineInterface): Promise<void> {
   const panes = await $.ui.panes().catch(() => [])
-  if (!panes.some(pane => pane.id === PANE && pane.isPlaced)) return
+  if (!panes.some(pane => pane.id === PANE && pane.isPlaced)) {
+    // Forgotten, so it is never taken for a new one when the pane opens again, whatever the clock says.
+    if ((await read($, boardSeen)) !== null) await update($, boardSeen, () => null)
+    return
+  }
   const linked = await read($, link)
   if (linked === null) return
   void readBoard($).catch(() => undefined)
   const spool = await $.fs.list(linked.spool).catch(() => [])
   const waiting = newNames(spool.map(entry => entry.name), await read($, cursor)).length
-  const held = await $.fs.list(linked.held ?? `${sessionDir(linked.spool)}/held`).catch(() => [])
-  const heldOnDisk = held.filter(entry => entry.name.endsWith('.json')).length
+  const files = (await $.fs.list(linked.held ?? `${sessionDir(linked.spool)}/held`).catch(() => [])).map(entry => entry.name)
+  // Not listed yet. One with a mark is decided: the client takes it at its next pass.
+  const more = files.filter(name => name.endsWith('.json')).map(name => name.slice(0, -5)).filter(id => !['approve', 'refuse', 'resume'].some(verdict => files.includes(`${id}.${verdict}`)))
   const now = await read($, panel)
-  if (now.waiting === waiting && now.heldOnDisk === heldOnDisk) return
-  await update($, panel, value => ({ ...value, waiting, heldOnDisk }))
+  const heldMore = more.filter(id => !now.held.some(one => one.id === id)).length
+  if (now.waiting === waiting && now.heldMore === heldMore) return
+  await update($, panel, value => ({ ...value, waiting, heldMore }))
 }
 
 /**
  * Asks the client for the board. What it says replaces what was shown, a failure too: an old board is
- * never left standing as the current one.
+ * never left standing as the current one. An answer that does not come in time is given up, and what it
+ * still says later is ignored.
  */
 async function readBoard($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
   const say = (seen: Omit<WimBoardSeen, 'at'>) => update($, boardSeen, () => ({ at: now, ...seen }))
   // Such a Claude Code asks the person about each call of the plugin's own.
   if (await read($, engineWarned)) return void (await say({ why: `it needs Claude Code ${PROMPTLESS_FROM.join('.')} or later` }))
-  if (boardAskedAt !== undefined) return void (now - boardAskedAt < PANE_MS || (await say({ why: 'the client has not answered yet' })))
-  boardAskedAt = now
+  if (isBoardAsked) return
+  isBoardAsked = true
+  let timer: { cancel: () => void } | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = $.clock.after(BOARD_WAIT_MS, () => reject(new Error('the client has not answered yet')))
+  })
   try {
-    const answer = await callInternal($, 'board', { columns: paneColumns >= WIDE ? paneColumns - NAME_ROOM - STATE_ROOM - 4 : paneColumns - 4 })
+    const answer = await Promise.race([callInternal($, 'board', { columns: paneColumns >= WIDE ? paneColumns - NAME_ROOM - STATE_ROOM - 4 : paneColumns - 4 }), late])
     if (answer === undefined) return void (await say({ why: "the plugin's client is not running" }))
     if (answer.isError === true) return void (await say({ why: firstLine(toolText(answer)).replace(/\.$/, '') }))
     const shown = parseBoard(toolJson(answer))
@@ -1040,7 +1052,8 @@ async function readBoard($: EngineInterface): Promise<void> {
   } catch (error) {
     await say({ why: error instanceof Error ? error.message : String(error) })
   } finally {
-    boardAskedAt = undefined
+    timer?.cancel()
+    isBoardAsked = false
   }
 }
 
@@ -1071,7 +1084,7 @@ async function refreshPanel($: EngineInterface, note: string): Promise<void> {
     held: parseHeld(held),
     paused: parsePaused(held),
     leases: parseLeases(leases),
-    heldOnDisk: parseHeld(held).length,
+    heldMore: 0,
     note,
   }))
 }
@@ -1112,7 +1125,6 @@ async function decide($: EngineInterface, op: 'approve' | 'resume' | 'refuse', i
   await update($, panel, value => ({
     ...value,
     held: value.held.filter(one => one.id !== id),
-    heldOnDisk: Math.max(0, value.heldOnDisk - 1),
     note: `Message ${id} marked ${verb}. Press Refresh to see the queue as the client has it.`,
   }))
 }
@@ -1135,7 +1147,6 @@ async function decideSet($: EngineInterface, op: 'approve' | 'refuse', ids: read
   await update($, panel, value => ({
     ...value,
     held: value.held.filter(one => !done.includes(one.id)),
-    heldOnDisk: Math.max(0, value.heldOnDisk - done.length),
     note:
       failed.length === 0
         ? `${done.length} marked ${verb}. Anything held after the pane drew them stays held. Press Refresh to see the queue as the client has it.`
@@ -1593,8 +1604,9 @@ export const register: Register = on => {
     if (sub === 'name') return { text: await renameTab($, rest.join(' ')) }
     if (sub === 'test') return { text: await selfTest($, rest.filter(word => word !== '')) }
     if (sub !== '') return { text: WIM_USAGE }
-    await Promise.all([refreshPanel($, ''), readBoard($)])
+    await refreshPanel($, '')
     const opened = await $.ui.open({ id: PANE, title: 'worldinmotion' })
+    void readBoard($).catch(() => undefined)
     return { text: opened.isPlaced ? 'worldinmotion pane opened.' : `worldinmotion pane waits: ${opened.reason}` }
   })
 
@@ -1624,7 +1636,7 @@ export const register: Register = on => {
     const open = await read($, unfolded)
     const isWide = e.props.bodyColumns >= WIDE
     paneColumns = e.props.bodyColumns
-    const board = linked !== null && seen !== null && now - seen.at <= BOARD_OLD_MS ? seen.board : undefined
+    const board = linked !== null && seen !== null && now >= seen.at && now - seen.at <= BOARD_OLD_MS ? seen.board : undefined
     const needs = board?.rows.filter(row => row.needsPerson) ?? []
     const offline = board?.rows.filter(row => row.state === 'offline') ?? []
     const others = board?.rows.filter(row => !row.needsPerson && row.state !== 'offline') ?? []
@@ -1678,8 +1690,9 @@ export const register: Register = on => {
         {needs.map(boardRow)}
       </Box>
     )
+    const scope = board !== undefined && board.scope !== '' && <Text color="warning">{board.scope}</Text>
     // The small form of a minimized pane, where a press may not arrive. The oldest Claude Code knows no such seat.
-    if ((e.props.placement as string) === 'widget') return top
+    if ((e.props.placement as string) === 'widget') return <Box flexDirection="column">{top}{scope}</Box>
     const several = (board?.devices.length ?? 0) > 1
 
     return (
@@ -1687,11 +1700,11 @@ export const register: Register = on => {
         {top}
         {shown.note !== '' && <Text dimColor>{shown.note}</Text>}
 
-        {(shown.held.length > 0 || shown.heldOnDisk > 0 || shown.paused.length > 0) && (
+        {(shown.held.length > 0 || shown.heldMore > 0 || shown.paused.length > 0) && (
           <Box flexDirection="column">
-            <Text bold>{`Held for your approval (${shown.held.length || shown.heldOnDisk})`}</Text>
-            {shown.held.length === 0 && shown.heldOnDisk > 0 && (
-              <Text dimColor>{`${shown.heldOnDisk} held: press Refresh to list them.`}</Text>
+            <Text bold>{`Held for your approval (${shown.held.length + shown.heldMore})`}</Text>
+            {shown.heldMore > 0 && (
+              <Text color="warning">{`${shown.heldMore} more ${shown.heldMore === 1 ? 'waits: press Refresh to list it' : 'wait: press Refresh to list them'}.`}</Text>
             )}
             {shown.paused.map(one => (
               <Text>{`Paused by the loop breaker: ${one.from} (${one.why}), ${one.ends}`}</Text>
@@ -1744,7 +1757,7 @@ export const register: Register = on => {
               )
             })
           : others.length > 0 && <Box flexDirection="column">{others.map(boardRow)}</Box>}
-        {board !== undefined && board.scope !== '' && <Text dimColor>{board.scope}</Text>}
+        {scope}
 
         {(items.length > 0 || shown.waiting > 0) && (
           <Box flexDirection="column">

@@ -903,7 +903,7 @@ receipt from it arrives.
   `kind: worldinmotion`.
 - **Pane.** `/wim` opens a pane: the board (the `board` op), the held queue with approve and refuse
   right after the sessions that need the person, the last messages, and folded: offline sessions, relayed and
-  quiet items, leases, other peers. While it is open, a timer asks for the board every 4 seconds. A
+  quiet items, leases, other peers. While it is open, a timer asks for the board every 3 seconds and gives an answer up after 2. A
   failed, late or old answer is never left standing: the pane says that the board cannot be read.
 - **Remote approvals.** `hooks.json` has a `PermissionRequest` hook of type `mcp_tool` that calls
   `_internal` `permit`. Claude Code runs it beside its own dialog and takes the first answer; when

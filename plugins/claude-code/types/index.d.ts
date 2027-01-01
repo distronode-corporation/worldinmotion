@@ -165,7 +165,8 @@ export type WimPanel = {
   leases: WimLease[]
   note: string
   waiting: number
-  heldOnDisk: number
+  /** Held on disk and not in `held`: what arrived since the queue was listed. */
+  heldMore: number
 }
 
 declare module 'claude-code' {

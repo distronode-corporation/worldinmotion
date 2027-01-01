@@ -62,6 +62,8 @@ body line with a bracket.
 
 ### Fixed
 
+- **The `/wim` pane counts a message that is held while it is open.** Before, one that came after the pane listed
+  the queue did not show until Refresh.
 - **A night watch alert that no session takes is phoned on time when the computer's clock is set back.** The
   wait for the session went by that clock, so setting it back by an hour could delay the call by as much.
 - **A device that joins again after a refused join gets its answer.** `wim join` with a second invite

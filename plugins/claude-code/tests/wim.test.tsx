@@ -1395,6 +1395,43 @@ test('the pane lists peers, pauses and the held queue, and its buttons write app
   await ui.unmount()
 })
 
+test('what is held after the pane listed the queue is counted, and is in no button until Refresh lists it', async ($, on) => {
+  const clock = mock.clock(on)
+  const ids = [ulidOf(921), ulidOf(922), ulidOf(923)] as const
+  const item = (id: string) => ({ id, from: 'a@one', kind: 'msg', at: 0, preview: 'x', set: 'device:D1', set_title: 'device one' })
+  let held = [item(ids[0])]
+  const w = world(on, { isPaneShown: () => true, tools: { _held: () => json({ held }), _board: () => boardOf([]) } })
+  const arrive = (id: string) => w.files.set(`${HELD_DIR}/${id}.json`, '{}')
+  arrive(ids[0])
+  await $.session.start(START)
+  await $.command.run(WIM)
+  const { ui, lines } = await paneAt($, 100)
+  const top = async () => (await lines()).slice(2, 4)
+  await clock.advance(4000)
+  expect(await top()).toEqual(['Held for your approval (1)', expect.stringMatching(/^From device one: 1 message/)])
+  arrive(ids[1])
+  await clock.advance(4000)
+  expect(await top()).toEqual(['Held for your approval (2)', '1 more waits: press Refresh to list it.'])
+  arrive(ids[2])
+  await clock.advance(4000)
+  expect(await top()).toEqual(['Held for your approval (3)', '2 more wait: press Refresh to list them.'])
+  // Exactly what was drawn. An item that has its mark does not wait for the person any more.
+  await ui.press({ key: 'approveSet:device:D1' })
+  const marks = () => [...w.files.keys()].filter(path => path.endsWith('.approve'))
+  expect(marks()).toEqual([`${HELD_DIR}/${ids[0]}.approve`])
+  await clock.advance(4000)
+  expect(await lines()).toContain('Held for your approval (2)')
+  // One decided elsewhere and one new: the same number, and still not all listed.
+  held = [item(ids[1]), item(ids[2])]
+  await ui.press({ key: 'refresh' })
+  expect(await top()).toEqual(['Held for your approval (2)', expect.stringMatching(/^From device one: 2 messages/)])
+  w.files.delete(`${HELD_DIR}/${ids[1]}.json`)
+  arrive(ulidOf(924))
+  await clock.advance(4000)
+  expect(await lines()).toContain('1 more waits: press Refresh to list it.')
+  await ui.unmount()
+})
+
 test('the pane shows a set per sending device and Approve all marks exactly the ids it showed', async ($, on) => {
   const [a1, a2, a3, late, c1, p1, p2] = [ulidOf(911), ulidOf(912), ulidOf(913), ulidOf(914), ulidOf(915), ulidOf(916), ulidOf(917)]
   const one = { set: 'device:D1', set_title: 'device one (device id D1)', from: 'a@one', kind: 'msg' }
@@ -1570,9 +1607,10 @@ test('the pane starts with the board: what needs the person, then what is held, 
       _leases: () => json({ leases: [{ name: 'deploy', holder: 'web@desktop', expires_at: 60_000 }] }),
     },
   })
-  mock.clock(on)
+  const clock = mock.clock(on)
   await $.session.start(START)
   await $.command.run(WIM)
+  await clock.settle()
   // At the top: who needs the person, then what is held for them. All of it shows without scrolling.
   const wide = await paneAt($, 100)
   expect(await wide.lines()).toEqual([
@@ -1633,6 +1671,7 @@ test('a press on a row shows its program, folder and branch, a press on a fold w
   const clock = mock.clock(on)
   await $.session.start(START)
   await $.command.run(WIM)
+  await clock.settle()
   const { ui, lines } = await paneAt($, 100)
   const all = async () => (await lines()).join('\n')
   expect(await all()).not.toMatch(/billing|old@desktop|program/)
@@ -1662,9 +1701,10 @@ test('sessions of several devices stand under their device, as in wim board, and
   const far = boardRow('build@server', 'working', 'Working', 'not shared')
   let answer = boardOf([NEEDS[0]!, far, ...RUNS], { need: '1 needs you', devices: [{ device: 'desktop', busy: '1 of 4 busy' }, { device: 'server', busy: '1 of 1 busy' }, { device: 'attic', busy: '' }], scope: 'This computer only: the connection to the relay is down. It is tried again.' })
   world(on, { tools: { _board: () => answer } })
-  mock.clock(on)
+  const clock = mock.clock(on)
   await $.session.start(START)
   await $.command.run(WIM)
+  await clock.settle()
   const { ui, lines } = await paneAt($, 100)
   expect((await lines()).slice(0, 12)).toEqual([
     '1 needs you',
@@ -1680,6 +1720,12 @@ test('sessions of several devices stand under their device, as in wim board, and
     'This computer only: the connection to the relay is down. It is tried again.',
     '',
   ])
+  // The small form says it too: nobody knows whether a session over there needs the person.
+  answer = boardOf(RUNS, { scope: 'This computer only: the connection to the relay is down. It is tried again.' })
+  await ui.press({ key: 'refresh' })
+  const small = await paneAt($, 100, 'widget')
+  expect(await small.lines()).toEqual(['No session needs you', 'This computer only: the connection to the relay is down. It is tried again.'])
+  await small.ui.unmount()
   answer = boardOf(RUNS)
   await ui.press({ key: 'refresh' })
   expect((await lines())[0]).toBe('No session needs you')
@@ -1695,6 +1741,7 @@ test('a board that cannot be read says why, keeps the other parts, and is never 
   world(on, { isPaneShown: () => true, tools: { _board: () => answer(), _leases: () => json({ leases: [{ name: 'deploy', holder: 'a@b', expires_at: 60_000 }] }) } })
   await $.session.start(START)
   await $.command.run(WIM)
+  await clock.settle()
   const { ui, lines } = await paneAt($, 100)
   const top = async () => (await lines())[0]
   expect(await top()).toBe('2 need you')
@@ -1722,28 +1769,80 @@ test('a board that no answer came for, or that is from before the pane was close
   await $.command.run(WIM)
   const asked = () => w.calls.filter(c => c.tool === '_board').length
   const { ui } = await paneAt($, 100)
-  // Open: asked again every 4 seconds, so what shows is never 5 seconds old.
+  // Open: asked again every 3 seconds, and given up after 2, so what shows is never over 5 seconds old.
   expect(asked()).toBe(1)
   await clock.advance(12_000)
-  expect(asked()).toBe(4)
+  expect(asked()).toBe(5)
   // Closed: nothing is asked. Open again: not what it was then.
   isShown = false
   await clock.advance(60_000)
-  expect(asked()).toBe(4)
+  expect(asked()).toBe(5)
   await ui.unmount()
   const again = await paneAt($, 100)
   expect((await again.lines())[0]).toBe('Reading the board...')
   isShown = true
-  await clock.advance(4000)
+  await clock.advance(3000)
   expect((await again.lines())[0]).toBe('2 need you')
-  // The client takes the question and says nothing: one period later the old answer is gone.
+  // The client takes the question and says nothing: the old answer is gone when it is 5 seconds old.
   isHanging = true
-  await clock.advance(8000)
+  await clock.advance(5000)
   expect((await again.lines())[0]).toBe('The board cannot be read: the client has not answered yet.')
+  // It answers again: the next question is asked and shown, whatever became of the first.
+  isHanging = false
+  await clock.advance(3000)
+  expect((await again.lines())[0]).toBe('2 need you')
   // None of it was a turn, a message or anything the model reads.
   expect(w.submitted).toEqual([])
   expect(w.toasts).toEqual([])
   await again.ui.unmount()
+})
+
+test('/wim opens the pane without waiting for the board, and Refresh asks again after a question with no answer', async ($, on) => {
+  const clock = mock.clock(on)
+  let isHanging = true
+  world(on, { isHanging: op => isHanging && op === 'board', tools: { _board: () => boardOf(NEEDS, { need: '2 need you' }) } })
+  await $.session.start(START)
+  expect((await $.command.run(WIM)).text).toBe('worldinmotion pane opened.')
+  const { ui, lines } = await paneAt($, 100)
+  expect((await lines())[0]).toBe('Reading the board...')
+  await clock.advance(2000)
+  expect((await lines())[0]).toBe('The board cannot be read: the client has not answered yet.')
+  isHanging = false
+  await ui.press({ key: 'refresh' })
+  expect((await lines())[0]).toBe('2 need you')
+  await ui.unmount()
+})
+
+test('a board is not drawn as current after the clock was set back', async ($, on) => {
+  const clock = mock.clock(on)
+  const key = { plugin: 'worldinmotion', key: 'boardSeen' } as const
+  let ahead = 0
+  const kept: unknown[] = []
+  on('state.get', key, async (_, e, next) => {
+    const got = await next(e)
+    const seen = got.value?.value?.value
+    return ahead === 0 || !seen ? got : ({ value: { ...got.value, value: { ...got.value!.value, value: { ...seen, at: seen.at + ahead } } } } as never)
+  })
+  on('state.set', key, (_, e, next) => {
+    kept.push((e.value as { value: unknown }).value)
+    return next(e)
+  })
+  world(on, { tools: { _board: () => boardOf(NEEDS, { need: '2 need you' }) } })
+  await $.session.start(START)
+  await $.command.run(WIM)
+  await clock.settle()
+  const wide = await paneAt($, 100)
+  expect((await wide.lines())[0]).toBe('2 need you')
+  await wide.ui.unmount()
+  // Read at a time that the clock has yet to reach: it was set back since.
+  ahead = 1
+  const again = await paneAt($, 100)
+  expect((await again.lines())[0]).toBe('Reading the board...')
+  await again.ui.unmount()
+  // With the pane closed it is forgotten, so no clock can make it look new again.
+  expect(kept.at(-1)).not.toBe(null)
+  await clock.advance(3000)
+  expect(kept.at(-1)).toBe(null)
 })
 
 test('a Claude Code that would ask about each read is not asked to', async ($, on) => {

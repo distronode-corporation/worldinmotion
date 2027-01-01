@@ -69,7 +69,11 @@ In a narrow pane the words go under the name:
 - A press on a name shows its program, folder and branch. A press on a line with `▸` opens it.
 - While the pane is open, the board is never older than 5 seconds. Reading it starts no turn and puts
   nothing into the conversation. While the pane is closed, nothing is read for it.
-- When the board cannot be read, the pane says so instead of showing an old one.
+- When the board cannot be read, or the client does not answer within 2 seconds, the pane says so instead of
+  showing an old one, and asks again.
+- While the connection to the relay is down, every form of the pane says that it shows this computer only.
+- A message held after the pane listed the queue is counted in the heading. Refresh lists it; until then no
+  button covers it.
 - Nothing in the board approves, answers or starts anything.
 
 ## What the states mean
