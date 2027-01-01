@@ -432,6 +432,28 @@ describe("a name that another terminal session of this device has at the relay",
     expect([(await aside()).sid === second.sid, await count()]).toEqual([false, before + 1]);
   }, 30_000);
 
+  it.each(["open", "send"] as const)("leaves no session busy when its %s lock cannot be removed", async (which) => {
+    const w = await unused();
+    if (which === "send") {
+      const holder = await older(w);
+      cleanup.push(() => holder.stop());
+    }
+    const lock = which === "send" ? w.files.sendLock(NAME) : w.files.openLock(NAME);
+    const rm = fsOps.rm;
+    let failed = 0;
+    vi.spyOn(fsOps, "rm").mockImplementation(async (path) => {
+      if (path === lock && failed++ === 0) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+      return rm(path);
+    });
+    const t = term(w.one.root, w.relay);
+    expect(await run(t, "send", "peer@two", "hello", "--as", NAME)).toBe(1);
+    expect(said(t)).toContain("EIO");
+    vi.restoreAllMocks();
+    for (const s of await named(w.files, NAME)) expect(await s.files.holds()).toBe(false);
+    await releaseLock(lock, FS);
+    expect(await run(term(w.one.root, w.relay), "send", "peer@two", "hello", "--as", NAME)).toBe(0);
+  }, 30_000);
+
   it("reopens exactly the session it is given", async () => {
     const w = await unused();
     const made = await older(w);

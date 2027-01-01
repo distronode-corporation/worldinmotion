@@ -529,7 +529,7 @@ class Ctx {
     // A lock of its own: a command that hangs as it opens `name` stops no send. Never done without it,
     // or two would make a session for one key. It is held for a few file calls only.
     const lock = o.mesh.sendLock(name);
-    return withLock(lock, first, this.fsEnv, CHECK_WAIT_MS).catch((error: unknown) => {
+    return openLocked(lock, first, this.fsEnv, CHECK_WAIT_MS).catch((error: unknown) => {
       if (error instanceof LockTimeout && error.path === lock) throw new SetupError(`nothing was sent: another wim command on this device is getting a session to send from as ${name}, and has not finished in ${CHECK_WAIT_MS / 1000} seconds. Try again, or use --as <name>`);
       throw error;
     });
@@ -717,7 +717,7 @@ async function whenFree(mesh: MeshFiles, name: string, env: FsEnv, open: () => P
   const until = performance.now() + CHECK_WAIT_MS;
   const lock = mesh.openLock(name);
   for (;;) {
-    const got = await withLock(
+    const got = await openLocked(
       lock,
       async () => {
         const holder = await liveHolder(mesh, name, env);
@@ -763,6 +763,15 @@ async function orStop<T>(s: MeshSession, use: () => Promise<T>): Promise<T> {
     await s.stop().catch(() => undefined);
     throw error;
   }
+}
+
+/** `open` under `lock`. When the lock cannot be let go of, nobody gets the session it opened, so that is stopped (never ended). */
+async function openLocked<T>(lock: string, open: () => Promise<T>, env: FsEnv, timeoutMs: number): Promise<T> {
+  let opened: T | undefined;
+  return withLock(lock, async () => (opened = await open()), env, timeoutMs).catch((error: unknown) => {
+    const failed = (): Promise<T> => Promise.reject(error);
+    return opened instanceof MeshSession ? orStop(opened, failed) : failed();
+  });
 }
 
 /** How many items wait unread in a spool on this device, the client's own notices left out; undefined when that cannot be told now. */
