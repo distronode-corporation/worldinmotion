@@ -62,6 +62,8 @@ body line with a bracket.
 
 ### Fixed
 
+- **The board keeps its settings when their file cannot be read.** `wim board on`, `off`, `lang` and `slots`
+  now say so and change nothing. Before, they could write over the saved slot counts.
 - **VS Code shows a session's new name on its messages right after a rename,** and no longer misses messages when a
   long history was rotated while the computer slept.
 - **`wim history` shows a receipt that came very fast also with a small `--limit`.**
