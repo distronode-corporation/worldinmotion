@@ -184,7 +184,8 @@ export async function writeNew(path: string, data: string, env: FsEnv = realFsEn
     if (code(error) === "EEXIST") throw error;
     await fs.writeFile(path, data, { mode, flag: "wx", flush: durability.flush });
   } finally {
-    await fs.rm(tmp, { force: true });
+    // The file is there, or the error says why not: a temp file that is busy now changes neither.
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
   }
 }
 

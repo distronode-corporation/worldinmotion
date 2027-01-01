@@ -3389,6 +3389,8 @@ export class MeshSession extends EventEmitter {
       // Notices are the client's own, and CI notices (no device) get no receipt. A direct item
       // whose `delivered` went may get a `read` after it, once its agent is shown it.
       for (const item of await this.spool.sweep(this.readRelayed)) {
+        // Its file was the proof that it was delivered: kept until settleDelivered looked.
+        if (this.unsettled !== undefined) this.spooled.add(item.id);
         if (item.kind === "notice" || item.device === "") continue;
         if (this.receipt(item.id, "delivered") && item.direct === true) remember(this.readable, item.id);
       }
@@ -3897,41 +3899,72 @@ export class MeshSession extends EventEmitter {
     // Written to the spool before it leaves held/, so a process that stops in between loses
     // nothing: the next one finds it delivered (its mark, or the spool) and only takes it out of
     // held/ (settleDelivered), and one that cannot be delivered (a full disk) simply stays held.
-    if (this.unsettled !== undefined) {
-      await this.settleDelivered();
+    if (this.halfDone) {
+      const unreadable = await this.uncertain();
       if ((await this.held.get(id)) === undefined) return;
-      if (this.unsettled !== undefined) throw new ClientError(staysHeld(id, this.unsettled), "busy");
+      if (unreadable !== undefined) throw new ClientError(staysHeld(id, unreadable), "busy");
     }
-    if (!(await this.held.wasDelivered(id))) await this.release(item, item.fileInfo, () => this.held.markDelivered(id), by);
+    const written = (): Promise<void> => {
+      this.spooled.add(id);
+      return this.held.markDelivered(id);
+    };
+    if (!this.spooled.has(id) && !(await this.held.wasDelivered(id))) await this.release(item, item.fileInfo, written, by);
     await this.decided(item);
     await this.held.settle(id);
+    this.spooled.delete(id);
   }
 
   /**
-   * Finishes what an earlier process of this session left half done: an item that is in the spool
-   * (or marked delivered) and still in held/ is taken out of held/, never delivered again, and a
-   * delivered mark whose entry is gone is cleared. While a spool file cannot be read, the items it may
-   * be stay held, undelivered (decideItem), and a later pass looks again.
+   * Finishes what an earlier process of this session, or a step that failed in this one, left half done:
+   * an item that is in the spool (or marked delivered) and still in held/ is taken out of held/, never
+   * delivered again, and a delivered mark whose entry is gone is cleared. By the names in held/: what an
+   * entry holds is not needed, so one that cannot be read is taken out too. One that cannot be taken out
+   * now is not delivered either, and a later pass tries again. While a spool file cannot be read, the items
+   * it may be stay held, undelivered (decideItem), and a later pass looks again. Between two sweeps, as a
+   * sweep takes from the spool what this reads.
    */
-  private async settleDelivered(): Promise<void> {
-    const { ids, unreadable } = await this.held.deliveredIn(this.spool);
-    this.unsettled = unreadable;
-    for (const item of await this.held.list()) {
-      if (!ids.has(item.id)) continue;
-      await this.decided(item);
-      await this.held.settle(item.id);
-    }
-    for (const id of await this.held.deliveredMarks()) await this.held.settle(id);
+  private settleDelivered(): Promise<void> {
+    const run = this.sweeping.then(async () => {
+      const { ids, unreadable } = await this.held.deliveredIn(this.spool);
+      this.unsettled = unreadable;
+      const names = new Set(await listDir(this.files.heldDir));
+      for (const id of new Set([...ids, ...this.spooled])) {
+        try {
+          // Its time is in the entry. Counted from now it is kept a little longer, which does no harm.
+          if (names.has(`${id}.json`)) await this.decided({ id, at: this.now() });
+          if (names.has(`${id}.json`) || names.has(`${id}.delivered`)) await this.held.settle(id);
+          this.spooled.delete(id);
+        } catch (error) {
+          if (!this.spooled.has(id)) this.log(`wim: held message ${id} was delivered and could not be taken out of the held ones: ${(error as Error).message}; tried again later`);
+          this.spooled.add(id);
+        }
+      }
+    });
+    this.sweeping = run.catch(ignore);
+    return run;
   }
 
   /** The spool file that could not be read when settleDelivered last looked, if any. */
   private unsettled: string | undefined;
+  /** Ids known here to be delivered that may still be in held/, whatever is in the spool by now (settleDelivered). */
+  private readonly spooled = new Set<string>();
+
+  /** Whether settleDelivered has something left to do. */
+  private get halfDone(): boolean {
+    return this.unsettled !== undefined || this.spooled.size > 0;
+  }
+
+  /** The spool file that keeps it unknown which held items were delivered, if one still cannot be read. */
+  private async uncertain(): Promise<string | undefined> {
+    if (this.halfDone) await this.settleDelivered();
+    return this.unsettled;
+  }
 
   /**
    * A held item was decided: its id is recorded as seen, so a copy the relay brings again (its
    * frame was not acknowledged) is dropped, never held or delivered a second time.
    */
-  private decided(item: HeldItem): Promise<void> {
+  private decided(item: Pick<HeldItem, "id" | "at">): Promise<void> {
     this.assignments.delete(item.id);
     return this.seen.add(item.id, this.replayKey, dedupeExpiry(item.at), this.now());
   }
@@ -4109,7 +4142,7 @@ export class MeshSession extends EventEmitter {
     this.releaseQueued = true;
     void this.onQueue(async () => {
       this.releaseQueued = false;
-      if (this.unsettled !== undefined) await this.settleDelivered();
+      await this.uncertain();
       await this.releaseDue();
       await this.reviewHeld();
     }).catch((e: unknown) => this.log(`wim: housekeeping: ${(e as Error).message}`));

@@ -182,6 +182,7 @@ body line with a bracket.
   took its place, and the answers stayed where nobody looked.
 - **A held message is not delivered twice when a stored one cannot be read as the session starts.** It stays held, and is
   settled as soon as the file can be read.
+  Nor when its own copy cannot be read or removed then, or when the agent read it before the session looked again.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.

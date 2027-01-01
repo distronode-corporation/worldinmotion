@@ -79,6 +79,8 @@ describe("a stop between the spool and held/", () => {
 
   it("before the mark: the item is in the spool, which the next process reads, and it is not delivered again", async () => {
     const { relay, mesh, devices, b, id, holder } = await heldTwo();
+    // The process does nothing more.
+    b.tick = () => Promise.resolve();
     const box = b.held as unknown as { markDelivered: (id: string) => Promise<void> };
     box.markDelivered = () => Promise.reject(crash());
     await expect(b.decide(id, "approve")).rejects.toThrow(/stopped here/);
@@ -163,6 +165,118 @@ describe("a stop between the spool and held/", () => {
     if (by === "an approve") await again.decide(id, "approve");
     await until(async () => (await again.held.list()).length === 0, 5000, "the item out of held/");
     expect(await msgs(again)).toEqual(["1", "2"]);
+  }, 30_000);
+
+  /** `wim held approve` while nothing runs the session: stopped once the item is in the spool, before the mark. */
+  async function halfApproved(more: Record<string, unknown> = {}) {
+    const w = await heldTwo();
+    await w.b.stop();
+    const files = new MeshFiles(w.devices[1]!.home.meshDir(w.mesh), FS);
+    const mark = vi.spyOn(HeldBox.prototype, "markDelivered").mockRejectedValueOnce(crash());
+    await expect(decideHeld(files, w.id, "approve", FS, Date.now)).rejects.toThrow(/stopped here/);
+    mark.mockRestore();
+    return { ...w, files, again: () => session(w.devices[1]!, w.mesh, w.relay, { ...w.holder, tickMs: 3_600_000, ...more }) };
+  }
+  /** Reads of what `which` accepts fail as on a bad disk, until the function returned is called. */
+  function unreadable(which: (path: string, text: string) => boolean): () => void {
+    const read = fsOps.readFile;
+    const spy = vi.spyOn(fsOps, "readFile").mockImplementation(async (path) => {
+      const text = await read(path);
+      if (which(path, text)) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      return text;
+    });
+    return () => void spy.mockRestore();
+  }
+  const pass = async (s: MeshSession): Promise<void> => {
+    await s.tick();
+    await (s as unknown as { onQueue(fn: () => Promise<void>): Promise<void> }).onQueue(() => Promise.resolve());
+  };
+
+  it("with its copy in held/ unreadable as the next process starts: the spool proves it was delivered, and it is taken out and not taken again", async () => {
+    const { b, id, again } = await halfApproved();
+    // The relay may bring it again when the process stopped before it was noted as seen.
+    await fs.rm(b.mesh.seenPath);
+    const readable = unreadable((path) => path === join(b.files.heldDir, `${id}.json`));
+    const next = await again();
+    readable();
+    expect(await next.held.count()).toBe(0);
+    expect(await next.resumePeer("a@one")).toBe(0);
+    expect(await msgs(next)).toEqual(["1", "2"]);
+    expect(await fs.readFile(b.mesh.seenPath, "utf8")).toContain(id);
+  }, 30_000);
+
+  it("with its copy in held/ that cannot be removed as the next process starts: the session opens, never delivers it again, and takes it out later", async () => {
+    const logs: string[] = [];
+    const { b, id, again } = await halfApproved({ log: (l: string) => void logs.push(l) });
+    const rm = fsOps.rm;
+    const stuck = vi.spyOn(fsOps, "rm").mockImplementation((path) => (path === join(b.files.heldDir, `${id}.json`) ? Promise.reject(Object.assign(new Error("in use"), { code: "EBUSY" })) : rm(path)));
+    const next = await again();
+    // The agent reads it, and it leaves the spool.
+    await next.inbox(false);
+    await expect(next.decide(id, "approve")).rejects.toThrow("in use");
+    await pass(next);
+    expect(await msgs(next)).toEqual([]);
+    expect(logs.filter((l) => l.includes(id))).toEqual([`wim: held message ${id} was delivered and could not be taken out of the held ones: in use; tried again later`]);
+    stuck.mockRestore();
+    await pass(next);
+    expect(await next.held.count()).toBe(0);
+    expect(await msgs(next)).toEqual([]);
+  }, 30_000);
+
+  it("with the item in the spool unreadable as the next process starts, and read by the agent before the next look: not delivered again", async () => {
+    const { b, id, again } = await halfApproved();
+    await fs.writeFile(join(b.files.spoolDir, "cursor"), (await fs.readdir(b.files.spoolDir)).filter((n) => n.endsWith(".json")).sort().at(-1)!);
+    const readable = unreadable((path, text) => path.startsWith(b.files.spoolDir) && text.includes(id));
+    const next = await again();
+    expect(await next.held.count()).toBe(1);
+    readable();
+    // The pass sweeps it first: the only proof goes.
+    await pass(next);
+    expect(await next.held.count()).toBe(0);
+    expect(await msgs(next)).toEqual([]);
+  }, 30_000);
+
+  it("with the item set aside from the spool, as it could not be read for 10 minutes: what can be read there later proves it too", async () => {
+    const { b, id, again } = await halfApproved();
+    for (const name of (await fs.readdir(b.files.spoolDir)).filter((n) => n.endsWith(".json"))) {
+      if (!(await fs.readFile(join(b.files.spoolDir, name), "utf8")).includes(id)) continue;
+      await fs.mkdir(join(b.files.dir, "relayed"), { recursive: true });
+      await fs.rename(join(b.files.spoolDir, name), join(b.files.dir, "relayed", name));
+    }
+    const next = await again();
+    expect(await next.held.count()).toBe(0);
+  }, 30_000);
+
+  it("when only the mark fails, in a process that lives on: the next pass takes the item out, though the agent read it meanwhile", async () => {
+    const { b, id } = await heldTwo();
+    const tick = b.tick.bind(b);
+    b.tick = () => Promise.resolve();
+    vi.spyOn(b.held, "markDelivered").mockRejectedValueOnce(Object.assign(new Error("full"), { code: "ENOSPC" }));
+    await expect(b.decide(id, "approve")).rejects.toThrow("full");
+    expect(await msgs(b)).toEqual(["1", "2"]);
+    await b.inbox(false);
+    b.tick = tick;
+    await pass(b);
+    expect(await b.held.count()).toBe(0);
+    expect(await msgs(b)).toEqual([]);
+  }, 30_000);
+
+  it("when the spool file is there and only its temporary file cannot be removed: it was delivered, once", async () => {
+    const { b, id } = await heldTwo();
+    const rm = fs.rm.bind(fs);
+    vi.spyOn(fs, "rm").mockImplementation((path, o) => (String(path).startsWith(b.files.spoolDir) && String(path).endsWith(".tmp") ? Promise.reject(Object.assign(new Error("in use"), { code: "EBUSY" })) : rm(path, o)));
+    await b.decide(id, "approve");
+    expect(await b.held.count()).toBe(0);
+    expect(await msgs(b)).toEqual(["1", "2"]);
+  }, 30_000);
+
+  it("at the command line, of a message whose frame was not acknowledged yet: it is noted as seen, so the relay's copy is dropped", async () => {
+    const { mesh, devices, b, id } = await heldTwo();
+    await b.stop();
+    // The process stopped after it held the message, before it noted it.
+    await fs.rm(b.mesh.seenPath);
+    await decideHeld(new MeshFiles(devices[1]!.home.meshDir(mesh), FS), id, "approve", FS, Date.now);
+    expect(await fs.readFile(b.mesh.seenPath, "utf8")).toContain(`${id} session ${b.sid}`);
   }, 30_000);
 
   it.each(["markDelivered", "settle"] as const)("at the command line, when an approve that stopped before %s is given again: delivered once", async (step) => {

@@ -8,7 +8,7 @@
 
 import { isUlid, sanitizeForDisplay, type FileInfo } from "@worldinmotion/protocol";
 import { join } from "node:path";
-import { listDir, listFiles, readJson, readText, readUndamaged, removeFile, tryRemove, withLock, writeAtomic, writeEmpty, writeJson, type FsEnv } from "./fsx.ts";
+import { listDir, listFiles, readJson, readUndamaged, removeFile, tryRemove, withLock, writeAtomic, writeEmpty, writeJson, type FsEnv } from "./fsx.ts";
 import type { Pause } from "./breaker.ts";
 import type { Decision } from "./decisions.ts";
 import type { HistoryEntry } from "./history.ts";
@@ -115,19 +115,22 @@ export class HeldBox {
     await writeEmpty(join(this.dir, `${id}.delivered`), this.env);
   }
 
-  /** Whether `id` was written to the spool already (markDelivered). */
+  /** Whether `id` was written to the spool already (markDelivered). By the mark's name: it has no content to read. */
   async wasDelivered(id: string): Promise<boolean> {
-    return (await readText(join(this.dir, `${id}.delivered`))) !== undefined;
+    return (await this.deliveredMarks()).includes(id);
   }
 
   /**
-   * The ids that were delivered already, by their marks and by what is in the spool. `unreadable`: a spool
-   * file that cannot be read now. Any id that is not listed may be in it: what is not known to be
-   * undelivered stays held, or the agent gets it twice.
+   * The ids that were delivered already, by their marks and by what is in the spool and the relayed box,
+   * where a sweep or `setAside` moves an item. `unreadable`: a spool file that cannot be read now. Any id
+   * that is not listed may be in it: what is not known to be undelivered stays held, or the agent gets it
+   * twice. One in the box is not waited for: it was given up, or waits there for long.
    */
-  async deliveredIn(spool: { onDiskNow(): Promise<{ items: readonly { id: string }[]; unreadable?: string }> }): Promise<{ ids: ReadonlySet<string>; unreadable?: string }> {
-    const [{ items, ...rest }, marks] = await Promise.all([spool.onDiskNow(), this.deliveredMarks()]);
-    return { ids: new Set([...items.map((i) => i.id), ...marks]), ...rest };
+  async deliveredIn(spool: { onDiskNow(): Promise<{ items: readonly { id: string }[]; unreadable?: string }>; relayed(): Promise<readonly { id: string }[]> }): Promise<{ ids: ReadonlySet<string>; unreadable?: string }> {
+    const { items, ...rest } = await spool.onDiskNow();
+    // After the spool: an item is written there before it goes from here.
+    const box = await spool.relayed();
+    return { ids: new Set([...[...items, ...box].map((i) => i.id), ...(await this.deliveredMarks())]), ...rest };
   }
 
   /** Takes a delivered item out of held/: its entry first, then its mark. */
