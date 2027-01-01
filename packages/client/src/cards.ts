@@ -16,6 +16,9 @@ export type { Card, ClientInfo };
 const limit = (field: "cwd" | "branch" | "title"): number => cardSchema.shape[field].unwrap().maxLength!;
 export const CARD_LIMITS = { cwd: limit("cwd"), branch: limit("branch"), title: limit("title") } as const;
 
+/** The first `max` characters, none of them cut in half: a card with half a character in it cannot be sent. */
+const cut = (text: string, max: number): string => [...text].slice(0, max).join("");
+
 /** The branch checked out at `cwd`, from `.git/HEAD` in it or the nearest parent, or undefined. */
 export async function readBranch(cwd: string): Promise<string | undefined> {
   let dir = resolve(cwd);
@@ -34,7 +37,7 @@ export async function readBranch(cwd: string): Promise<string | undefined> {
     if (head !== undefined) {
       const text = head.trim();
       const ref = /^ref: refs\/heads\/(.+)$/.exec(text);
-      if (ref !== null) return ref[1]!.slice(0, CARD_LIMITS.branch);
+      if (ref !== null) return cut(ref[1]!, CARD_LIMITS.branch);
       return /^[0-9a-f]{7,64}$/.test(text) ? `detached ${text.slice(0, 12)}` : undefined;
     }
     const up = dirname(dir);
@@ -51,7 +54,7 @@ export async function readBranch(cwd: string): Promise<string | undefined> {
 export async function cardFor(cwd: string, full: boolean, home: string): Promise<Card> {
   const branch = await readBranch(cwd);
   const shown = full ? cwd : basename(resolve(cwd));
-  return { ...(resolve(cwd) === resolve(home) ? {} : { cwd: shown.slice(0, CARD_LIMITS.cwd) }), ...(branch === undefined ? {} : { branch }) };
+  return { ...(resolve(cwd) === resolve(home) ? {} : { cwd: cut(shown, CARD_LIMITS.cwd) }), ...(branch === undefined ? {} : { branch }) };
 }
 
 export function sameCard(a: Card | undefined, b: Card): boolean {
