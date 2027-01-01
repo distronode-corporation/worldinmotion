@@ -59,6 +59,27 @@ describe("another device's session", () => {
     expect(see("idle", info({ state: "waiting", why: "job" }))).toMatchObject({ state: "waiting", why: "job" });
   });
 
+  it("is idle by the relay's word once it reported a turn's end after a card that knows nothing yet, and by no older or weaker word", () => {
+    // The card as the session opened it; the relay's row changed since: the first turn, which is over.
+    const card = { state: "unknown", since: NOW - 9 * MIN, at: NOW - 8 * MIN };
+    const at = (row: Partial<Peer>, i: object = {}, skew = 0) => theirWork({ ...peer("idle"), presence: true, ...row }, false, { ...card, ...i }, skew, NOW);
+    expect(at({})).toEqual({ state: "idle", since: NOW - 7 * MIN, needs_person: false });
+    expect(at({}, { title: "Building", said: NOW - 8 * MIN })).toMatchObject({ state: "idle", said: { text: "Building" } });
+    expect(at({ status: "busy" })).toMatchObject({ state: "working", since: NOW - 7 * MIN });
+    expect(at({ status: "offline" })).toMatchObject({ state: "offline" });
+    expect(at({ since: NOW + 3 * MIN }, { since: NOW + MIN, at: NOW + 2 * MIN }, 10 * MIN)).toMatchObject({ state: "idle", since: NOW - 7 * MIN });
+    // Idle only because it connected: the relay lists every session so, also one that never says when a turn runs.
+    expect(at({ presence: undefined })).toMatchObject({ state: "unknown" });
+    // A card made after the change, or whose state began after it, is the newer word.
+    expect(at({}, { at: NOW - 6 * MIN })).toMatchObject({ state: "unknown" });
+    expect(at({}, { since: NOW - 6 * MIN })).toMatchObject({ state: "unknown" });
+    // A card that says something keeps its say.
+    expect(at({}, { why: "turn_ended" })).toMatchObject({ state: "unknown", why: "turn_ended" });
+    expect(at({}, { state: "dreaming" })).toMatchObject({ state: "unknown" });
+    expect(at({}, { state: "stopped", why: "limit" })).toMatchObject({ state: "stopped" });
+    expect(at({}, { state: "needs_you", why: "said", title: "Which?", said: NOW - 8 * MIN, needs_you: true })).toMatchObject({ state: "needs_you" });
+  });
+
   it("shows what the agent said, busy or idle, and only while it says that it needs the person", () => {
     const asks = info({ state: "needs_you", why: "said", title: "Which database?", said: NOW - 2 * MIN, needs_you: true });
     for (const status of ["busy", "idle"] as const) expect(see(status, asks)).toMatchObject({ state: "needs_you", why: "said", since: NOW - 2 * MIN, needs_person: true });
@@ -151,6 +172,28 @@ const working = (over: Partial<Work> = {}): Work => ({ v: 1, state: "working", d
 const write = (s: MeshSession, w: Work): Promise<void> => fs.writeFile(join(s.files.dir, WORK_FILE), JSON.stringify(w));
 
 describe("sharing between real sessions", () => {
+  it("shows idle on the other device right after a short first turn, before the next card", async () => {
+    const w = await three();
+    const near = await w.open(w.two, "near", { tickMs: 3_600_000 });
+    await cardsSent(near);
+    const web = await w.open(w.one, "web", { cwd: w.one.root, sharesWork: async () => true, tickMs: 3_600_000 });
+    await until(() => knowsPrekey(web, w.two.device.id), 5000, "its prekey");
+    await write(web, { v: 1, state: "unknown", since: Date.now(), seen: Date.now() } as Work);
+    await cardsSent(web);
+    const row = () => near.knownPeers().find((p) => p.address === "web@one")?.work;
+    // The first card, as it opened.
+    await until(async () => (await near.listPeers(), row()?.state === "unknown"), 5000, "the first card");
+    for (const mark of ["busy", "idle 1"]) {
+      await fs.writeFile(web.files.presencePath, mark);
+      await web.tick();
+    }
+    await until(() => row()?.state === "idle", 3000, "idle");
+    // A device that looks only now, as wim board does, sees the same.
+    const late = await w.open(w.two, "late", { tickMs: 3_600_000 });
+    await late.listPeers();
+    await until(() => late.knownPeers().find((p) => p.address === "web@one")?.work?.state === "idle", 3000, "idle for a later look");
+  });
+
   it("seals the card for this device and those whose policy is deliver, and follows trust, sharing and the work", async () => {
     const w = await three();
     let ahead = 0;

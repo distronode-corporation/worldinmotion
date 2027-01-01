@@ -626,7 +626,8 @@ told once. With sharing on and `share_cards` not `false`, `cardWork` puts the li
 and the card gets boxes for this device and those whose policy is `deliver` alone. `deliver-relayed` is not among
 them: such a device passes on text from bots and CI, and the requirement names `deliver`.
 A card is compared without its last sign of life and activity; those alone send it again every 5 minutes of a
-turn. The reader (`theirWork`) goes by the relay's presence first, and `MeshSession` drops what an older
+turn. The reader (`theirWork`) goes by the relay's presence first, also for `idle` after a card that still says
+`unknown` with no reason, when the session reported that itself since (`presence`), and `MeshSession` drops what an older
 card said when a newer one, verified, cannot be opened. An awaited session's address is not put in the
 card. A line's `earlier` is known to a reader only while a turn runs, since the card has no field for
 when the latest turn began.

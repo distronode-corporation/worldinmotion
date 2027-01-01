@@ -34,7 +34,6 @@ import {
   type ExpiredNoticeFrame,
   type Card,
   type ClientInfo,
-  type WorkInfo,
   type Poll,
   type CiClaims,
   type CiNotice,
@@ -70,7 +69,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { sessionName } from "./approvals.ts";
 import { Breaker, pauseNotice, pauseNoticeForAgent, pauseRule, releasedNotice, clock, type Pause } from "./breaker.ts";
 import { cardFor, sameCard } from "./cards.ts";
-import { beatDue, cardWork, theirWork, type Shown } from "./work.ts";
+import { type CardWork, beatDue, cardWork, theirWork, type Shown } from "./work.ts";
 import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciLabel, CiParked, ciPauseNotices, fetchJwks, jtiKey, noticeId } from "./cireceive.ts";
 import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
@@ -731,7 +730,7 @@ export class MeshSession extends EventEmitter {
   /** The client each session says it runs, by the same key as `cards`. */
   private readonly clients = new Map<string, ClientInfo>();
   /** What the sessions that share it do, with the line in their card's title, by the same key. */
-  private readonly works = new Map<string, WorkInfo & { title?: string }>();
+  private readonly works = new Map<string, CardWork>();
   /** When the newest card of each session was sealed, by the same key: an older one that cannot be opened drops nothing. */
   private readonly cardTimes = new Map<string, number>();
   /**
@@ -2084,7 +2083,7 @@ export class MeshSession extends EventEmitter {
     const { poll, client, work, ...labels } = opened.value.card;
     this.cardTimes.set(key, frame.at);
     if (work === undefined) this.works.delete(key);
-    else this.works.set(key, { ...work, ...(labels.title === undefined ? {} : { title: labels.title }) });
+    else this.works.set(key, { ...work, at: frame.at, ...(labels.title === undefined ? {} : { title: labels.title }) });
     if (client === undefined) this.clients.delete(key);
     else this.clients.set(key, client);
     if (poll === undefined) this.polls.delete(key);

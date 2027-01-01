@@ -236,12 +236,24 @@ export function beatDue(last: WorkInfo | undefined, next: WorkInfo | undefined, 
 const NO_AGENT: ReadonlySet<string> = new Set(["cli", "vscode", "approvals"]);
 const known = <T extends string>(list: readonly T[], x: string | undefined): T | undefined => list.find((w) => w === x);
 
+/** What a card says of its session's work, and when it was made, by its device's clock. */
+export type CardWork = WorkInfo & { title?: string; at?: number };
+
+/**
+ * Whether the relay knows that no turn runs while the card knows nothing yet: it was made as the session
+ * opened, and a turn ended since. The session said so itself on this connection (`presence`: every other one is
+ * listed as idle too), and after the card was made. A card that gives a reason is not one that knows nothing.
+ * Where the card's device has its clock ahead, the card seems newer and is waited for, a minute at most.
+ */
+const idleSince = (p: Pick<Peer, "status" | "since" | "presence">, info: CardWork): boolean =>
+  p.status === "idle" && p.presence === true && info.state === "unknown" && info.why === undefined && p.since > Math.max(info.since, info.at ?? 0);
+
 /**
  * What to show of a session on another device: the relay's presence, which is newer, and what its card
  * adds (SPEC section 17). `info` is undefined when its device shares nothing with this one. Undefined
  * for a session no agent runs in.
  */
-export function theirWork(p: Pick<Peer, "kind" | "status" | "since">, standby: boolean, info: (WorkInfo & { title?: string }) | undefined, skew: number, now: number): Shown | undefined {
+export function theirWork(p: Pick<Peer, "kind" | "status" | "since" | "presence">, standby: boolean, info: CardWork | undefined, skew: number, now: number): Shown | undefined {
   if (info === undefined && NO_AGENT.has(p.kind)) return undefined;
   const here = (t: number): number => t - skew;
   const since = here(p.since);
@@ -257,7 +269,7 @@ export function theirWork(p: Pick<Peer, "kind" | "status" | "since">, standby: b
   const work: Work =
     p.status === "busy" && state !== "working" && !prompt
       ? { v: 1, state: "working", since, seen: now }
-      : p.status === "idle" && (state === "working" || prompt)
+      : (p.status === "idle" && (state === "working" || prompt)) || idleSince(p, info)
         ? { v: 1, state: "idle", since, seen: now }
         : compact<Work>({ v: 1, state: prompt || state !== "needs_you" ? state : "unknown", why, doing: known(WORK_DOINGS, info.doing), since: here(info.since), seen: here(info.seen ?? info.since), turn: state === "working" ? here(info.since) : undefined, person: undefined, beats: info.seen === undefined ? undefined : true });
   const { seen: _seen, ...s } = shown({ work, said, live: true, gone: now, pending: undefined }, now);
