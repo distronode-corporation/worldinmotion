@@ -62,6 +62,8 @@ body line with a bracket.
 
 ### Fixed
 
+- **Two `wim signer encrypt` or `decrypt` at the same time no longer lose keys.** The second waits for the first and
+  then says what it found. A signer that is starting meanwhile does not go on with the old key file.
 - **`wim bot`, `wim a2a`, `wim ci` and `wim alerts` end with an error once the relay refuses them for good,** for a
   revoked device for one. Before, they kept running and did nothing.
 - **`wim bot` and `wim a2a` no longer miss what waited for them.** A message that came while they still read their

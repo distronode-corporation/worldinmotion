@@ -240,6 +240,8 @@ async function runSigner(ctx: AgentCtx, passphrase: string, ready: (line: string
     bound = await withLock(
       startLockPath(root),
       async () => {
+        // An encrypt or decrypt holds this lock too, and may have written another key file since it was read.
+        if (JSON.stringify(await sealedFile(ctx)) !== JSON.stringify(file)) throw new SetupError("the key file changed while the signer was starting: start it again");
         const before = await agentEndpoint(root, env, false);
         if (before !== undefined && (await answers(before))) {
           if ((await proven(before, b64u.decode(file.signPub))) !== undefined) throw new SetupError(`a signer is already running at ${before}`);
@@ -598,6 +600,29 @@ async function withPrekeyFiles<T>(home: Home, then: (files: PrekeyFile[]) => Pro
 
 const isClear = (e: PrekeyFile["keys"][number]): boolean => typeof e["secret"] === "string";
 
+type KeyFile = NonNullable<Awaited<ReturnType<Home["readKeyFile"]>>>;
+
+/**
+ * Runs `then` with the device's key file as it is once no other encrypt, decrypt or signer start is at
+ * work: read before, it could be one that another has replaced since, along with the key that the
+ * prekeys are sealed with. Each takes this lock first and the prekeys' after it, and whoever holds a
+ * prekey lock never waits for this one, so they cannot block each other.
+ */
+async function withKeyFile<T>(home: Home, then: (file: KeyFile) => Promise<T>): Promise<T> {
+  const read = async (): Promise<KeyFile> => {
+    const file = await home.readKeyFile();
+    if (file === undefined) throw new SetupError(`no device keys at ${home.devicePath}: run \`wim init\` first`);
+    return file;
+  };
+  // Before the lock too, whose folder would be made on a device that is not set up.
+  await read();
+  let held = false;
+  const run = async (): Promise<T> => ((held = true), then(await read()));
+  return withLock(startLockPath(home.root), run, home.env).catch((error: unknown) => {
+    throw held ? error : new SetupError(`another \`wim signer\` command is using this device's keys, so nothing was changed: try again once it is done (${(error as Error).message})`);
+  });
+}
+
 /** Whether an encrypt ended before its last write: the key file is encrypted, and something it does after that is not done. */
 function encryptUnfinished(home: Home): Promise<boolean> {
   return withPrekeyFiles(home, async (files) => (await readAgentSettings(home.root)).require_signer !== true || files.some((f) => f.keys.some(isClear)));
@@ -611,8 +636,10 @@ function encryptUnfinished(home: Home): Promise<boolean> {
  * on its next rotation), and a second encrypt with the same passphrase finishes it.
  */
 export async function encryptDevice(home: Home, passphrase: string, kdf?: { N: number; r: number; p: number }): Promise<SealedKeyFile> {
-  const file = await home.readKeyFile();
-  if (file === undefined) throw new SetupError(`no device keys at ${home.devicePath}: run \`wim init\` first`);
+  return withKeyFile(home, (file) => encryptFrom(home, file, passphrase, kdf));
+}
+
+async function encryptFrom(home: Home, file: KeyFile, passphrase: string, kdf: { N: number; r: number; p: number } | undefined): Promise<SealedKeyFile> {
   if (!("plain" in file) && !(await encryptUnfinished(home))) throw new SetupError(`${home.devicePath} is already encrypted`);
   return withPrekeyFiles(home, async (files) => {
     let sealed: SealedKeyFile;
@@ -653,16 +680,27 @@ async function unlocked(sealed: SealedKeyFile, passphrase: string): ReturnType<t
  * goes last: until then a second decrypt finishes one that was interrupted.
  *
  * A secret that does not open, of a prekey that a message on its way may still be sealed to, is dropped
- * only when `drop` says so, told how many there are; otherwise nothing is changed.
+ * only when `drop` says so, told how many there are; otherwise nothing is changed. It is asked with no
+ * lock held, since a person may take their time, and again should there be more by then.
  */
 export async function decryptDevice(home: Home, passphrase: string, o: { drop?: (n: number) => Promise<boolean>; now?: number } = {}): Promise<void> {
-  const file = await home.readKeyFile();
-  if (file === undefined) throw new SetupError(`no device keys at ${home.devicePath}: run \`wim init\` first`);
+  for (let allowed = 0; ; ) {
+    const lost = await withKeyFile(home, (file) => decryptFrom(home, file, passphrase, allowed, o.now ?? Date.now()));
+    if (lost === 0) return;
+    if ((await o.drop?.(lost)) !== true) {
+      throw new SetupError(`${unopened(lost)} and a message on its way may still need ${lost === 1 ? "it" : "them"}, so nothing was changed`);
+    }
+    allowed = lost;
+  }
+}
+
+/** One try of decryptDevice: 0 when it is done, else how many secrets do not open, more than `allowed`, with nothing changed. */
+async function decryptFrom(home: Home, file: KeyFile, passphrase: string, allowed: number, now: number): Promise<number> {
   if ("plain" in file) throw new SetupError(`${home.devicePath} is not encrypted`);
   const at = await agentEndpoint(home.root, home.env, false);
   if (at !== undefined && (await answers(at))) throw new SetupError("a signer is running: `wim signer stop` first");
   const { keys, data } = await unlocked(file.sealed, passphrase);
-  await withPrekeyFiles(home, async (files) => {
+  const left = await withPrekeyFiles(home, async (files) => {
     const next = files.map(({ path, keys: entries }) => ({
       path,
       keys: entries.flatMap((e) => {
@@ -672,19 +710,18 @@ export async function decryptDevice(home: Home, passphrase: string, o: { drop?: 
       }),
     }));
     // Each mesh's prekeys still in their time of which no entry has the secret any more.
-    const now = o.now ?? Date.now();
     const lost = files.reduce((n, f, i) => n + new Set(f.keys.filter((e) => prekeyDeleteAt(e.prekey) > now && !next[i]!.keys.some((k) => k.prekey.id === e.prekey.id)).map((e) => e.prekey.id)).size, 0);
-    if (lost > 0 && (await o.drop?.(lost)) !== true) {
-      throw new SetupError(`${unopened(lost)} and a message on its way may still need ${lost === 1 ? "it" : "them"}, so nothing was changed`);
-    }
+    if (lost > allowed) return lost;
     for (const f of next) await writeJson(f.path, { v: 1, keys: f.keys }, home.env);
     await writeAgentSettings(home.root, { require_signer: false }, home.env);
     const encoded = JSON.parse(encodeKeys(keys)) as Record<string, unknown>;
     await writeAtomic(home.devicePath, `${JSON.stringify({ ...encoded, name: file.sealed.name })}\n`, home.env);
+    return 0;
   });
   keys.signSec.fill(0);
   keys.boxSec.fill(0);
   data.fill(0);
+  return left;
 }
 
 const unopened = (n: number): string => `${n} prekey secret${n === 1 ? "" : "s"} of this device ${n === 1 ? "does" : "do"} not open with its key (damaged, or left from an earlier encrypt),`;

@@ -6,16 +6,16 @@
 // secret-key operation is a call to `wim signer`, against the in-process relay. Lock, unlock,
 // fallback to a plaintext key file, require_signer, and the way back (decrypt).
 
-import { b64u, createPrekey, generateDeviceKeys, randomBytes, sealMessage, type PrekeyBox, type SendFrame } from "@worldinmotion/protocol";
+import { b64u, createPrekey, encodeKeys, generateDeviceKeys, randomBytes, sealMessage, type PrekeyBox, type SendFrame } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentServer, Signer, type LogEntry } from "../src/agent.ts";
-import { agentDir, agentEndpoint, endpointFiles, writeAgentSettings } from "../src/agentpath.ts";
+import { agentDir, agentEndpoint, endpointFiles, startLockPath, writeAgentSettings } from "../src/agentpath.ts";
 import { decryptDevice, encryptDevice } from "../src/agentcli.ts";
 import { promoteDevice } from "../src/admin.ts";
 import type { MeshSession } from "../src/client.ts";
-import { fsOps } from "../src/fsx.ts";
+import { fsOps, withLock } from "../src/fsx.ts";
 import { Home, type Device } from "../src/home.ts";
 import { localDeviceKeyring, NeedsSigner } from "../src/keyring.ts";
 import { MeshFiles } from "../src/mesh.ts";
@@ -368,7 +368,7 @@ describe("sessions through the signer", () => {
     await fs.writeFile(a.files.behindDir, "not a directory");
     inner.retryParkedLater();
     await inner.inbound;
-    expect(logs.some((l) => l.startsWith("wim: parked: "))).toBe(true);
+    expect(logs.some((l) => l.startsWith("wim: parked messages kept for the next retry: ENOTDIR"))).toBe(true);
     await fs.rm(a.files.behindDir);
     await fs.rename(`${a.files.behindDir}.aside`, a.files.behindDir);
     // Unlocked (a new signer): the next connection's ready retries it.
@@ -634,6 +634,69 @@ describe("loading the device: fallback and require_signer", () => {
     await decryptDevice(d.home, PASS);
     expect((await now()).slice(1).map((t) => JSON.parse(t) as unknown)).toEqual(clear.slice(1).map((t) => JSON.parse(t) as unknown));
   });
+
+  it("two at the same time never leave a prekey sealed with a key that is gone", async () => {
+    const { d, now } = await twoMeshes();
+    const clear = (await now()).slice(1).map((t) => JSON.parse(t) as unknown);
+    const both = async (...runs: Promise<unknown>[]): Promise<string[]> => (await Promise.allSettled(runs)).map((r) => (r.status === "fulfilled" ? "done" : (r.reason as Error).message.replace(/^.* is /, "is ")));
+    // The second waits, and then reads what the first left.
+    expect((await both(encryptDevice(d.home, PASS, KDF), encryptDevice(d.home, "another phrase", KDF))).sort()).toEqual(["done", "is already encrypted"]);
+    const pass = (await openKeyFile(((await d.home.readKeyFile()) as { sealed: Parameters<typeof openKeyFile>[0] }).sealed, PASS).then(() => true, () => false)) ? PASS : "another phrase";
+    expect((await both(decryptDevice(d.home, pass), decryptDevice(d.home, pass))).sort()).toEqual(["done", "is not encrypted"]);
+    expect((await now()).slice(1).map((t) => JSON.parse(t) as unknown)).toEqual(clear);
+    await encryptDevice(d.home, PASS, KDF);
+    // A decrypt and an encrypt, in either order: one of them may be refused, and every secret still opens.
+    await both(decryptDevice(d.home, PASS), encryptDevice(d.home, PASS, KDF));
+    if ("sealed" in (await d.home.readKeyFile())!) await decryptDevice(d.home, PASS);
+    expect((await now()).slice(1).map((t) => JSON.parse(t) as unknown)).toEqual(clear);
+  });
+
+  it("says so when another command still holds the keys, and holds them for no question", async () => {
+    const { d, paths } = await twoMeshes();
+    await withLock(startLockPath(d.root), async () => {
+      const real = Date.now;
+      let ahead = 0;
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + (ahead += 6000));
+      await expect(encryptDevice(d.home, PASS, KDF)).rejects.toThrow("another `wim signer` command is using this device's keys");
+      clock.mockRestore();
+    });
+    await encryptDevice(d.home, PASS, KDF);
+    await fs.writeFile(paths[1]!, (await fs.readFile(paths[1]!, "utf8")).replace(/"sealed": "[^"]*"/, '"sealed": "damaged"'));
+    const drop = async (): Promise<boolean> => {
+      // A session can rotate its prekey and a signer can start while the person thinks.
+      for (const lock of [startLockPath(d.root), `${paths[1]!}.lock`]) expect(await fs.stat(lock).catch(() => undefined)).toBeUndefined();
+      return true;
+    };
+    await decryptDevice(d.home, PASS, { drop });
+    expect((await d.home.readKeyFile())!).toHaveProperty("plain");
+  });
+
+  it("a signer that starts meanwhile does not go on with the key file it read before", async () => {
+    const { d } = await twoMeshes();
+    await encryptDevice(d.home, PASS, KDF);
+    const old = await fs.readFile(d.home.devicePath, "utf8");
+    const start = async (change: () => Promise<void>): Promise<string> => {
+      const t = term(d.root, new RelayHarness());
+      t.answers.push(PASS);
+      let done!: Promise<number>;
+      await withLock(startLockPath(d.root), async () => {
+        const waits = vi.spyOn(fsOps, "sleep");
+        done = run(t, "signer", "start", "--foreground", "--passphrase-stdin");
+        await until(() => waits.mock.calls.length > 0, undefined, "the signer to wait for the lock");
+        waits.mockRestore();
+        await change();
+      });
+      const code = await Promise.race([done, new Promise((r) => setTimeout(() => r("running"), 1500))]);
+      t.stop.abort();
+      await done;
+      expect(code).toBe(1);
+      return said(t);
+    };
+    const keys = keysOf(d.device);
+    expect(await start(async () => fs.writeFile(d.home.devicePath, JSON.stringify(await sealKeyFile({ name: "one", keys, passphrase: PASS, kdf: KDF }))))).toContain("the key file changed while the signer was starting");
+    await fs.writeFile(d.home.devicePath, old);
+    expect(await start(() => fs.writeFile(d.home.devicePath, `${encodeKeys(keys).slice(0, -1)},"name":"one"}`))).toContain("is not encrypted");
+  }, 20_000);
 
   it("a second encrypt or decrypt finishes one that ended at any of its writes, and no secret is lost", async () => {
     const { d, now } = await twoMeshes();

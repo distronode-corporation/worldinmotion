@@ -312,6 +312,10 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   writes one, and writes the key file last, so a second decrypt finishes one that was interrupted. A
   secret that does not open, of a prekey still in its time, is dropped only after a yes: the command
   says how many, and without an answer it changes nothing. It also clears `require_signer`.
+  An encrypt, a decrypt and the last steps of a signer start run one at a time, under `agent/start.lock`,
+  and read the key file once they hold it. A second encrypt then says that the device is already
+  encrypted, a second decrypt that it is not encrypted, and one that waited 10 seconds that another
+  command is using the keys. A signer whose key file changed while it was starting does not run.
 - `wim signer start` asks for the passphrase and starts `wim signer serve` detached from the
   terminal; the child reads the passphrase on stdin and prints `ready <pid> <endpoint>` or
   `error <why>`. Detached, it keeps running after the terminal or VS Code closes, and ends at log
@@ -421,7 +425,7 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   (`formerly` in `session.json`, at most 16, each for as long as a message can still be fresh) and takes a
   message, or a CI notice, that names one and was sent before the address was given up. The same holds
   when a `ready` gives it another name. An address it only asked for is never one of them.
-- **A file whose reads fail** is never taken as an empty one. In the spool, the list of unread items ends
+- **A file whose reads fail** (or the folder of the parked messages) is never taken as an empty one. In the spool, the list of unread items ends
   before it, so nothing is taken past it, and it is neither deleted nor receipted; a parked one ends the
   retry. Housekeeping looks again at each pass. After 10 minutes in which every read failed it is given
   up, once, so it does not hold back later mail for ever. The time counts from the first failed read, on a
@@ -429,6 +433,8 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   read that works ends it.
   - The session's log (stderr of `wim mcp`, `wim watch`) then has one line that starts with "wim: gave up
     on" and names the file. Nothing else tells the person.
+  - A signed decision waits in the same way while a held message it covers cannot be read. Given up, it is
+    carried out for the others; that message stays held, to be decided again.
   - An unread item is moved to the relayed box. `inbox` returns it from there if it can be read later; it
     starts no turn, and its sender gets no `delivered`.
   - A parked message stays where it is. Once a later message of the same sender is taken, it is refused if
