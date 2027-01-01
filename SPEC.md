@@ -139,6 +139,12 @@ table in section 9) is per mesh on the receiving device, counted across all of i
 reference client held 64 per session. Receiver state only, so every existing client and relay is
 compatible and this is a `wim/1` change.
 
+Version note, unreleased: section 6 (step 5) lets a session take a message sent to an address it had
+when the message was sent. Before, mail that was on its way or queued during a `rename` was refused for
+the old address and acknowledged, and so lost. The relay queues by session, so no other session gets
+that mail, and mail sent to the name later goes to whoever has it then. Receiver state only, so every
+existing client and relay is compatible and this is a `wim/1` change.
+
 Version note, unreleased: section 6 keys a receiver's dedupe and seq stores by the receiving
 session's `sid` instead of its address, whose name the relay assigns: a relay that named a session
 anew, or a rename, made an empty store, and a message still fresh was accepted a second time. It is
@@ -672,7 +678,9 @@ A session sends:
    the receiver MUST fetch and verify the chain up to that seq before going on, parking the message
    as above. If the seq is equal but the hash differs, the mesh is forked (section 4). A lower seq
    is fine.
-5. **Addressing.** `to` contains the receiver's own current address, or it contains `*` or a room
+5. **Addressing.** `to` contains the receiver's own current address, or an address this same session
+   had before (the relay gave it, in `ready` or by a `rename`) when `at` is no more than 5 minutes after
+   the session gave it up, or it contains `*` or a room
    the receiving session is a member of and the message is not from the receiving session itself
    (same device and sid). History (section 13) keeps the receiving session's own messages.
 6. **Freshness.** `at` is no more than 47 hours before the receiver's clock and no more than 10

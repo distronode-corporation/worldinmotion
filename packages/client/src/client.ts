@@ -90,7 +90,7 @@ import { countExpired, expiredLine } from "./expired.ts";
 import { PeerPrekeys, PrekeyStore } from "./prekeys.ts";
 import { isTrusted, noticeText, policyFor, policyLevel } from "./render.ts";
 import { receiverKey, SeenStore, SeqStore } from "./replay.ts";
-import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
+import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type FormerAddress, type SessionState } from "./session.ts";
 import { checkIn, endHeard, openPoll, pollFile, pollNow, type CheckIn, type PollFile } from "./standby.ts";
 import { NeedsSigner } from "./keyring.ts";
 import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
@@ -102,6 +102,9 @@ import { Connection, errorFor, relayCode, relayText, WireError, type Dialer, typ
 
 /** How many times a delivered frame may fail for a reason of its own before it is let go. */
 const FRAME_ATTEMPTS = 3;
+
+/** How many of its former addresses a session remembers, the newest. */
+const FORMERLY_MAX = 16;
 
 /** The backoff before a held frame is brought again (inboundFailed): first, and at most. */
 const RETRY_FIRST_MS = 1000;
@@ -1242,6 +1245,32 @@ export class MeshSession extends EventEmitter {
     return this.state.address ?? `${this.state.name}@${this.device.name}`;
   }
 
+  /**
+   * The address a message reached this session by: the present one, or one it gave up, when the message
+   * names that one and not the present, and was sent before (`at`). The relay queues by session and not
+   * by address, so what it took before a rename still comes here, and nobody else gets it. Only an
+   * address this session held itself counts, and only for mail as old as that: what is sent to the name
+   * later is for whoever has it then.
+   */
+  private addressFor(m: { to?: unknown; at?: unknown }): string {
+    const names = (address: string): boolean => Array.isArray(m.to) && m.to.includes(address);
+    const former = (this.state.formerly ?? []).find((f) => names(f.address) && (m.at as number) <= f.until);
+    return former === undefined || names(this.address) ? this.address : former.address;
+  }
+
+  /**
+   * What to save along with the address `next`: the one it takes the place of, if this session had one,
+   * beside those before it. Each is kept for as long as a message sent to it can still be fresh.
+   */
+  private giveUp(next: string): { formerly?: FormerAddress[] } {
+    const old = this.state.address;
+    if (old === undefined || old === next) return {};
+    const now = this.now() + this.relayOffset;
+    const before = (this.state.formerly ?? []).filter((f) => f.address !== old && f.address !== next && f.until > now - LIMITS.messageMaxAgeMs);
+    // A sender's clock may be ahead of the relay's by this much.
+    return { formerly: [...before, { address: old, until: now + LIMITS.authSkewMs }].slice(-FORMERLY_MAX) };
+  }
+
   get roster(): Roster {
     return this.book.current;
   }
@@ -1506,7 +1535,7 @@ export class MeshSession extends EventEmitter {
     const was = this.state.address ?? `${this.state.name}@${this.device.name}`;
     // The name asked for is kept beside the one assigned, so a `name-N` is taken back as `name`.
     const asked = this.state.asked ?? this.state.name;
-    await this.save({ name: ready.name, asked, address, cursor: Math.max(this.state.cursor, ready.cursor) });
+    await this.save({ name: ready.name, asked, address, ...this.giveUp(address), cursor: Math.max(this.state.cursor, ready.cursor) });
     // The relay gave another name (another session on this device holds the one asked for): the
     // agent must learn its own address, or it gives peers one that does not reach it (issue #36).
     // The stranded sessions first: that notice names this session's address too.
@@ -1943,11 +1972,11 @@ export class MeshSession extends EventEmitter {
 
   // ---- receiving ----
 
-  private receiver() {
+  private receiver(msg: SendFrame) {
     return {
       deviceId: this.device.id,
       keyring: this.prekeys.opener(),
-      address: this.address,
+      address: this.addressFor(msg),
       sid: this.state.sid,
       rooms: this.state.rooms,
     };
@@ -1956,7 +1985,7 @@ export class MeshSession extends EventEmitter {
   private async open(msg: SendFrame, history = false) {
     // A device that refuses v0.1 boxes drops them as `legacy_box`, the reason 1.0 gives (SPEC section 6b).
     const legacy = !(await this.refusesLegacy());
-    return openMessageWith(msg, { roster: this.roster, me: this.receiver(), now: this.now(), history, legacy });
+    return openMessageWith(msg, { roster: this.roster, me: this.receiver(msg), now: this.now(), history, legacy });
   }
 
   /** Whether this device refuses v0.1 boxes now (`wim legacy-boxes`): read each time, so a change reaches a running session. */
@@ -2479,8 +2508,10 @@ export class MeshSession extends EventEmitter {
    */
   private async checkCi(raw: CiNotice): Promise<"unreachable" | undefined> {
     const now = this.now();
+    // A notice names the session without its device; one sent before a rename names the old name.
+    const address = this.addressFor({ to: [`${raw.to}@${this.device.name}`], at: raw.at });
     const r = await checkCiNotice(raw, {
-      me: { mesh: this.config.mesh, device: this.device.id, name: this.state.name },
+      me: { mesh: this.config.mesh, device: this.device.id, name: address.slice(0, address.indexOf("@")) },
       open: (req) => this.openCi(req),
       keys: this.ciKeys.lookup,
       rules: (await this.ciRulesNow()) ?? [],
@@ -2574,7 +2605,7 @@ export class MeshSession extends EventEmitter {
       });
     }
     // Addressed by name, not only through a room or `*`: the one kind of item a `read` receipt is for.
-    const direct = p.to.includes(this.address);
+    const direct = p.to.includes(this.addressFor(p));
     const entry: HistoryEntry = { ...entryOf(p, from), ...(unsolicited ? { unsolicited: true as const } : {}), ...(direct ? { direct: true as const } : {}) };
     if (p.kind === "task") await this.recordTask(p.id, from, p.at);
     const held: Omit<HeldItem, "reason"> = {
@@ -4575,7 +4606,7 @@ export class MeshSession extends EventEmitter {
     if (answer.t === "error") throw relayRefusal("rename refused", answer);
     // The first name is kept across renames, so a restart that asks for it again finds this session
     // (renamedHere). `asked` is saved at every ready, which this waited for.
-    await this.save({ name, asked: name, address: want, origin: this.state.origin ?? this.state.asked! });
+    await this.save({ name, asked: name, address: want, ...this.giveUp(want), origin: this.state.origin ?? this.state.asked! });
     return want;
   }
 

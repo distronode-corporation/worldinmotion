@@ -416,6 +416,11 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
     against another frame. A local fault ends the retry there, and a new message meets it too (not
     acknowledged, delivered again): taken first, it would have the parked ones of its sender refused
     for a `seq` that is not new.
+- **Mail from before a rename.** The relay answers a rename at once, while mail for the old name may still be
+  queued, on its way or waiting here to be checked. So the session keeps the addresses it had
+  (`formerly` in `session.json`, at most 16, each for as long as a message can still be fresh) and takes a
+  message, or a CI notice, that names one and was sent before the address was given up. The same holds
+  when a `ready` gives it another name. An address it only asked for is never one of them.
 - **A file whose reads fail** is never taken as an empty one. In the spool, the list of unread items ends
   before it, so nothing is taken past it, and it is neither deleted nor receipted; a parked one ends the
   retry. Housekeeping looks again at each pass. After 10 minutes in which every read failed it is given
