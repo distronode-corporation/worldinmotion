@@ -62,6 +62,7 @@ body line with a bracket.
 
 ### Fixed
 
+- **`wim ci` watching GitHub no longer uses more memory with every run.**
 - **The A2A gateway keeps a canceled task canceled, and its time limit counts from the start.** A cancel during the
   send to the mesh was undone when the send ended, and a send that hung held the task for ever.
 - **A restart of `wim bot` no longer resets what a cut-short call may have cost.** The cost of a call is written

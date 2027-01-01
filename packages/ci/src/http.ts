@@ -67,10 +67,13 @@ export function parseRetryAfter(value: string | undefined, now: number): number 
   return Number.isNaN(at) ? undefined : Math.max(0, at - now);
 }
 
+/** An answer not asked for again in this long is forgotten: a watcher asks each run's jobs a few times and then never more. */
+const CACHE_MS = 60 * 60_000;
+
 /** A tiny JSON-over-HTTPS GET client with a timeout, conditional requests and rate-limit reading. */
 export class HttpClient {
   rate: RateInfo = {};
-  private readonly cache = new Map<string, { etag: string; body: unknown }>();
+  private readonly cache = new Map<string, { etag: string; body: unknown; at: number }>();
   private readonly options: HttpOptions;
 
   constructor(options: HttpOptions) {
@@ -80,6 +83,8 @@ export class HttpClient {
   async getJson(url: string): Promise<unknown> {
     const { timeoutMs } = this.options;
     const headers: Record<string, string> = { ...this.options.headers };
+    const now = this.options.now();
+    for (const [key, { at }] of this.cache) if (now - at > CACHE_MS) this.cache.delete(key);
     const cached = this.options.etag === true ? this.cache.get(url) : undefined;
     if (cached !== undefined) headers["If-None-Match"] = cached.etag;
     const signals = [AbortSignal.timeout(timeoutMs)];
@@ -99,6 +104,7 @@ export class HttpClient {
 
     if (res.status === 304 && cached !== undefined) {
       await discard(res);
+      cached.at = now;
       return cached.body;
     }
     if (!res.ok) {
@@ -114,7 +120,7 @@ export class HttpClient {
       throw new CiHttpError(`GET ${url} returned malformed JSON`, res.status);
     }
     const etag = header(res, "etag");
-    if (this.options.etag === true && etag !== undefined) this.cache.set(url, { etag, body });
+    if (this.options.etag === true && etag !== undefined) this.cache.set(url, { etag, body, at: now });
     return body;
   }
 
