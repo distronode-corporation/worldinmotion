@@ -255,7 +255,7 @@ id, secret, directory, queue, rooms, address and leases stay its own. A damaged 
 - **The copy is the whole state, never a choice of fields.** One function writes both, each atomically:
   the copy first, and only when something other than `seq`, `cursor` or `spool` changed since this process
   wrote one (each open writes one), then session.json. So a message costs no second write.
-- **session.json is what counts while it is whole,** also when the copy is newer (a stop between the two
+- **session.json is what counts while it is whole,** but for an `ended` in the copy, also when the copy is newer (a stop between the two
   writes) or older (a run of an earlier version of wim, which writes no copy). A copy left by such a run
   is used only when session.json is lost too, and then says what was so before that run.
 - **Only who holds `live.lock` goes on from the copy.** Commands that look may read it, but never write a
@@ -277,7 +277,7 @@ What each field of session.json is after a loss, and after a stop between the tw
 | `rooms` | the copy's | the older list. A join is written before the relay is asked and a leave after its answer, so the list has every room the relay has this session in |
 | `leases`, `leaseUntil` | the copy's | the older ones, checked with the relay at `ready` |
 | `claims` | the copy's | that claim is not in `wim status` |
-| `ended` | the copy's: a new session | not ended here, as after a stop before both writes |
+| `ended` | the copy's: a new session | ended, by the copy alone when its `resume` is the same: an end is for good |
 | `restored` (said at the next `ready`) | set by the opener | the copy is used again, and it is set again |
 | `seq` | the time in ms, or 2^32 above the copy's if that is higher | raised once more, which receivers accept |
 | `cursor` | the copy's older one; the higher of it and the relay's at `ready` | what comes again is dropped by the seen records (`seen.json` of the mesh) |

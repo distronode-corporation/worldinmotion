@@ -300,7 +300,12 @@ export class SessionFiles {
   /** The saved state, from the copy when session.json is gone or damaged. Rejects as readState does. */
   async look(): Promise<Saved> {
     const first = await this.readState(this.statePath);
-    if (typeof first !== "string") return { state: first };
+    if (typeof first !== "string") {
+      // An end is for good, and the relay heard of it before it was written: also when only the copy says so.
+      const copy = first.ended === true ? undefined : await this.readState(this.copyPath).catch(() => undefined);
+      const over = typeof copy === "object" && copy.resume === first.resume && copy.ended === true;
+      return { state: over ? { ...first, ended: true } : first };
+    }
     const copy = first === "newer" ? first : await this.readState(this.copyPath);
     if (typeof copy !== "string" && copy.seq <= Number.MAX_SAFE_INTEGER - 2 * COUNT_STEP) return { state: copy, lost: first as Lost };
     return { none: copy === "newer" ? copy : first };

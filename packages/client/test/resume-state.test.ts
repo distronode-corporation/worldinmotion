@@ -421,6 +421,25 @@ describe("a session whose key is known", () => {
     expect([next.sid === w.old.sid, next.address, await notices(next)]).toEqual([false, "one-key@one", []]);
   }, 30_000);
 
+  it("is a new session when it had ended and session.json could not be written with that", async () => {
+    const w = await world("key");
+    const s = await ready(await w.open());
+    const rename = fsOps.rename;
+    vi.spyOn(fsOps, "rename").mockImplementation(async (from, to) => {
+      if (to === s.files.statePath) throw new Error("disk full");
+      return rename(from, to);
+    });
+    await expect(s.stop({ ended: true })).rejects.toThrow("disk full");
+    vi.restoreAllMocks();
+    // Another session's copy, restored into this directory, ends nothing.
+    const copy = await fs.readFile(s.files.copyPath, "utf8");
+    await fs.writeFile(s.files.copyPath, JSON.stringify({ ...JSON.parse(copy), resume: "another" }));
+    expect((await s.files.load())!.ended).toBeUndefined();
+    await fs.writeFile(s.files.copyPath, copy);
+    const next = await ready(await w.open());
+    expect([next.sid === s.sid, next.address, await notices(next)]).toEqual([false, "one-key@one", []]);
+  }, 30_000);
+
   it("is not touched while another process runs it", async () => {
     const w = await world("key");
     await fs.rm(w.old.files.statePath);
