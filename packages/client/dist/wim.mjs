@@ -103961,8 +103961,6 @@ async function takeLocked(dir, name, now, spool, random, all, sid) {
       logs.push(`wim: night watch: drop ${body2.id} was withdrawn before it was taken`);
       continue;
     }
-    if (check5 !== void 0) await writeAtomic(join3(dir, CHECKIN_FILE), `${JSON.stringify({ id: body2.id, outcome: quiet2 ? "quiet" : "turn" })}
-`);
     seen[body2.id] = now;
     await writeAtomic(join3(dir, "seen.json"), `${JSON.stringify(seen)}
 `);
@@ -103971,6 +103969,8 @@ async function takeLocked(dir, name, now, spool, random, all, sid) {
       await writeAtomic(join3(dir, file2), `${JSON.stringify(turns)}
 `);
     }
+    if (check5 !== void 0) await writeAtomic(join3(dir, CHECKIN_FILE), `${JSON.stringify({ id: body2.id, outcome: quiet2 ? "quiet" : "turn" })}
+`);
     try {
       await spool({ id: body2.id, rendered, quiet: quiet2, ...quiet2 ? { why } : {}, ...check5 === void 0 ? {} : { checkin: true } });
     } catch (error64) {

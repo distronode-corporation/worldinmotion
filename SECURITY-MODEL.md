@@ -2273,7 +2273,7 @@ the phone ring, so:
   keeps taking alerts, and a schedule never goes with a later grant.
   Only `enable` typed at a terminal, which prints the schedule, can allow it; the VS Code view, whose
   question does not show it, cannot. A check-in names the session it was counted in, and no other takes it.
-  The client writes down what became of it before it spools it, so a lost receipt starts no second turn; a
+  The client writes down what became of it after its other records, right before it spools it, so a lost receipt starts no second turn; a
   client that dies in that very moment starts none.
 - **Only the key press, or the alert resolving, stops a wake.** A wake always places a call: the
   config refuses `sms` and `session` as a wake's channel or quiet channel, so no text and no

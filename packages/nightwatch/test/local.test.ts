@@ -361,6 +361,25 @@ describe("takeDrops", () => {
       expect(await settleCheckin(dir, left, 4242, (pid) => pid === 777)).toBe("busy");
     });
 
+    it.each(["seen.json", "checkin-turns.json", "checkin.json"])("is not said to be taken when %s could not be written, and starts one turn when it is sent again", async (file) => {
+      const dir = await allowed();
+      const id = await dropOne(dir, 1000, checkin());
+      // Nothing can be renamed over a directory.
+      mkdirSync(join(dir, file));
+      const spooled: string[] = [];
+      const spool = async (t: Taken): Promise<void> => void spooled.push(t.id);
+      await expect(takeAs(dir, 1000, "s1", spool)).rejects.toThrow();
+      rmSync(join(dir, file), { recursive: true });
+      expect(await settleCheckin(dir, id)).toBeUndefined();
+      await takeAs(dir, 1000, "s1", spool);
+      expect(spooled).toEqual([]);
+      const again = await dropOne(dir, 1000, checkin());
+      await takeAs(dir, 1000, "s1", spool);
+      await takeAs(dir, 1000, "s1", spool);
+      expect(spooled).toEqual([again]);
+      expect(await settleCheckin(dir, again)).toBe("turn");
+    });
+
     it("may be sent again when it could not be put in the spool", async () => {
       const dir = await allowed();
       const id = await dropOne(dir, 1000, checkin());

@@ -466,14 +466,15 @@ async function takeLocked(dir: string, name: string, now: number, spool: (t: Tak
       logs.push(`wim: night watch: drop ${body.id} was withdrawn before it was taken`);
       continue;
     }
-    // A check-in's outcome stays, so a watcher that missed the receipt never sends it again.
-    if (check !== undefined) await writeAtomic(join(dir, CHECKIN_FILE), `${JSON.stringify({ id: body.id, outcome: quiet ? "quiet" : "turn" })}\n`);
     seen[body.id] = now;
     await writeAtomic(join(dir, "seen.json"), `${JSON.stringify(seen)}\n`);
     if (!quiet) {
       turns.push(now);
       await writeAtomic(join(dir, file), `${JSON.stringify(turns)}\n`);
     }
+    // A check-in's outcome stays, so a watcher that missed the receipt never sends it again. Written
+    // last before the spool: when a write above fails, the watcher finds no outcome and may send it again.
+    if (check !== undefined) await writeAtomic(join(dir, CHECKIN_FILE), `${JSON.stringify({ id: body.id, outcome: quiet ? "quiet" : "turn" })}\n`);
     try {
       await spool({ id: body.id, rendered, quiet, ...(quiet ? { why: why! } : {}), ...(check === undefined ? {} : { checkin: true as const }) });
     } catch (error) {
