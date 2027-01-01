@@ -89,20 +89,20 @@ function sameMoment(): { firstIsThere: Promise<void> } {
 }
 
 describe("a terminal session whose state file is no state", () => {
-  it("starts anew once when it is damaged, says so and prints what waited at the relay", async () => {
+  it("goes on when it is damaged, says so once and prints what waited at the relay", async () => {
     const { relay, mesh, one } = await waiting();
     const files = filesOf(one, mesh);
     const [old] = await named(files, NAME);
-    const before = (await listSessions(files)).length;
+    const before = await listSessions(files);
     await fs.writeFile(old!.files.statePath, "{");
     const t = term(one.root, relay);
     expect(await run(t, "inbox", "--as", NAME)).toBe(0);
     expect(said(t)).toContain("PEER TEXT");
-    expect(t.err.filter((l) => l.startsWith(`wim: ${NAME}@one is a new session: the state of the earlier one is damaged`) && l.endsWith(old!.files.dir))).toHaveLength(1);
+    expect(t.err.filter((l) => l.startsWith(`wim: this session goes on as ${NAME}@one`) && l.endsWith(`${old!.files.statePath}.damaged`))).toHaveLength(1);
     const again = term(one.root, relay);
     expect(await run(again, "inbox", "--as", NAME)).toBe(0);
-    expect(said(again)).not.toContain("new session");
-    expect((await listSessions(files)).length).toBe(before + 1);
+    expect(said(again)).not.toContain("goes on as");
+    expect(await listSessions(files)).toEqual(before);
     // The ones that look through every session go on too.
     expect(await run(term(one.root, relay), "held", "list")).toBe(0);
   }, 30_000);

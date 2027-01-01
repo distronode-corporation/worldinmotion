@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { fsOps } from "../src/fsx.ts";
 import { MeshFiles } from "../src/mesh.ts";
-import { SessionFiles, SessionKeys } from "../src/session.ts";
+import { rebuildState, SessionFiles, SessionKeys } from "../src/session.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, sessionOpts, until } from "./helpers.ts";
 
 const cleanup: Array<() => unknown> = [];
@@ -107,47 +107,178 @@ describe.each(Object.keys(WAYS))("a session taken back by its %s", (way) => {
 describe("a session whose key is known", () => {
   /** What the key `k` names now. */
   const named = async (w: Awaited<ReturnType<typeof world>>) => (await new SessionKeys(w.old.mesh, FS, Date.now).lookup("k"))!.sid;
-  const went = { gone: (path: string) => fs.rm(path), damaged: (path: string) => fs.writeFile(path, '{"v":1,') };
+  const lose = { gone: (path: string) => fs.rm(path), damaged: (path: string) => fs.writeFile(path, '{"v":1,') };
+  const texts = async (s: MeshSession) => JSON.stringify(await s.spool.unread());
+  const comes = (s: MeshSession, text: string) => until(async () => (await texts(s)).includes(text), 5000, text);
+  const ready = async (s: MeshSession): Promise<MeshSession> => (s.start(), await s.ready(5000), s);
+  const notices = async (s: MeshSession) => (await s.spool.unread()).filter((i) => i.kind === "notice").map((i) => i.rendered);
 
-  it.each(["gone", "damaged"] as const)("starts anew when its state file is %s: the next messages arrive, and so does what waited at the relay", async (why) => {
+  it.each(["gone", "damaged"] as const)("goes on when its state file is %s: nothing it sends, had or is sent is lost", async (why) => {
     const w = await world("key");
-    // The peer has FIRST, sent as number 1 of the earlier session.
-    const texts = async (s: MeshSession) => JSON.stringify(await s.spool.unread());
-    await until(async () => (await texts(w.peer)).includes("FIRST"), 5000, "the first message");
-    expect((await w.peer.send("one-key@one", "WAITED")).results[0]!.status).toBe("queued");
-    await went[why](w.old.files.statePath);
-    const left = await fs.readdir(w.old.files.dir);
-    const s = await w.open();
-    s.start();
-    await s.ready(5000);
+    const before = await ready(await w.open());
+    await before.joinRoom("#ops");
+    await before.stop();
+    await comes(w.peer, "FIRST");
+    for (const to of ["one-key@one", "#ops"]) await w.peer.send(to, `WAITED FOR ${to}`);
+    await lose[why](w.old.files.statePath);
+    const s = await ready(await w.open());
+    expect([s.sid, s.address, s.isNew]).toEqual([w.old.sid, "one-key@one", false]);
     expect((await s.send("peer@two", "SECOND")).results[0]!.status).toBe("routed");
-    await until(async () => (await texts(w.peer)).includes("SECOND"), 5000, "the next message");
-    await until(async () => (await texts(s)).includes("WAITED"), 5000, "what waited");
-    expect(s.address).toBe("one-key@one");
-    expect(s.sid).not.toBe(w.old.sid);
-    expect(await named(w)).toBe(s.sid);
-    expect(await fs.readdir(w.old.files.dir)).toEqual(left);
-    const told = (await s.spool.unread()).filter((i) => i.kind === "notice").map((i) => i.rendered);
-    expect(told).toHaveLength(1);
-    expect(told[0]).toContain(`the state of the earlier one is ${why}`);
-    expect(told[0]).toContain("Messages that waited for it at the relay come here");
-    expect(told[0]).toContain(w.old.files.dir);
+    await comes(w.peer, "SECOND");
+    for (const to of ["one-key@one", "#ops"]) await comes(s, `WAITED FOR ${to}`);
+    expect(s.state.rooms).toEqual(["#ops"]);
+    expect(await named(w)).toBe(w.old.sid);
+    const [line, ...more] = await notices(s);
+    expect([line, more]).toEqual([expect.stringContaining(`goes on as one-key@one, with its rooms and the messages that wait for it, after its state was lost.`), []]);
+    expect(line).toContain(why === "gone" ? `was gone: ${w.old.files.statePath}` : `is kept as ${w.old.files.statePath}.damaged`);
+    expect(await fs.readFile(`${w.old.files.statePath}.damaged`, "utf8").catch(() => "none")).toBe(why === "gone" ? "none" : '{"v":1,');
+    // Said once.
+    await s.stop();
+    expect(await notices(await ready(await w.open()))).toHaveLength(1);
   }, 30_000);
 
-  it("says which address stays with the earlier one when that did not go by the name asked for", async () => {
+  it("goes on also when its whole directory is gone", async () => {
     const w = await world("key");
-    const o = { ...sessionOpts(w.one, w.mesh, w.relay, { name: "one-key" }), sessionKey: "k" };
-    const renamed = await MeshSession.open(o);
-    renamed.start();
-    await renamed.ready(5000);
-    await renamed.rename("rev");
-    await renamed.stop();
+    await w.peer.send("one-key@one", "WAITED");
+    await comes(w.peer, "FIRST");
+    await fs.rm(w.old.files.dir, { recursive: true });
+    const s = await ready(await w.open());
+    await s.send("peer@two", "SECOND");
+    await comes(w.peer, "SECOND");
+    await comes(s, "WAITED");
+    expect(s.sid).toBe(w.old.sid);
+  }, 30_000);
+
+  it.each(["a rename", "the relay"] as const)("keeps the name it got from %s, also with a relay that gives the one asked for at once", async (from) => {
+    const w = await world("key");
+    // The name it asks for is in use when it first connects.
+    const other = await openSession(w.one, w.mesh, w.relay, { name: "proj", env: { ...FS, pid: LIVE_PID } });
+    const key = { name: from === "a rename" ? "tab" : "proj", sessionKey: "k2" };
+    const s = await openSession(w.one, w.mesh, w.relay, key);
+    if (from === "a rename") await s.rename("rev");
+    await s.stop();
+    await other.stop({ ended: true });
+    const name = from === "a rename" ? "rev" : "proj-2";
+    await fs.rm(s.files.statePath);
+    await w.peer.send(`${name}@one`, "WAITED");
+    renamesAtOnce(w.relay, w.mesh);
+    const back = await MeshSession.open({ ...sessionOpts(w.one, w.mesh, w.relay, key), ...key });
+    cleanup.push(() => back.stop());
+    await ready(back);
+    expect([back.sid, back.address, back.state.asked]).toEqual([s.sid, `${name}@one`, from === "a rename" ? "rev" : "proj"]);
+    await comes(back, "WAITED");
+  }, 30_000);
+
+  it("judges nothing before the relay told its rooms, and asks again on the next connection, and at the next start", async () => {
+    const w = await world("key");
+    const before = await ready(await w.open());
+    await before.joinRoom("#ops");
+    await before.stop();
+    await w.peer.send("#ops", "WAITED");
+    await fs.rm(w.old.files.statePath);
+    const asked: string[] = [];
+    let answers = false;
+    w.relay.toRelay = (frame) => {
+      const f = JSON.parse(frame) as { t: string; room?: string };
+      if (f.t === "ack") expect(answers).toBe(true);
+      if (f.t !== "room.leave") return frame;
+      asked.push(f.room!);
+      return answers ? frame : undefined;
+    };
+    const o = { ...sessionOpts(w.one, w.mesh, w.relay, { name: "one-key" }), sessionKey: "k", answerMs: 100 };
+    const first = await MeshSession.open(o);
+    first.start();
+    await until(async () => asked.length >= 2, 5000, "a second question");
+    await expect(first.ready(50)).rejects.toThrow();
+    await first.stop();
+    const so = asked.length;
+    answers = true;
+    const s = await MeshSession.open(o);
+    cleanup.push(() => s.stop());
+    await ready(s);
+    await comes(s, "WAITED");
+    expect(asked).toHaveLength(so + 1);
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(asked).not.toContain("#ops");
+    // A start with its state asks nothing.
+    await s.stop();
+    await ready(await w.open());
+    expect(asked).toHaveLength(so + 1);
+  }, 30_000);
+
+  it("does not take again what it had before, though the relay never heard of that", async () => {
+    const w = await world("key");
+    const s = await ready(await w.open());
+    w.relay.toRelay = (frame) => ((JSON.parse(frame) as { t: string }).t === "ack" ? undefined : frame);
+    const { id } = await w.peer.send(s.address, "ONLY ONCE");
+    await comes(s, "ONLY ONCE");
+    await s.settled();
+    expect((await s.inbox(false)).map((i) => i.id)).toContain(id);
+    await s.stop();
+    w.relay.toRelay = undefined;
+    await fs.rm(s.files.statePath);
+    const back = await ready(await w.open());
+    await back.listPeers();
+    await back.settled();
+    expect((await back.inbox(true)).map((i) => i.id)).not.toContain(id);
+  }, 30_000);
+
+  it("counts on above every number used when the state is lost again with the clock set back", async () => {
+    const w = await world("key");
+    let clock = Date.now() + 120_000;
+    const o = { ...sessionOpts(w.one, w.mesh, w.relay, { name: "one-key" }), sessionKey: "k", now: () => clock };
+    let last = w.old.state.seq;
+    for (const text of ["SECOND", "THIRD", "FOURTH"]) {
+      await fs.rm(w.old.files.statePath);
+      const s = await MeshSession.open(o);
+      cleanup.push(() => s.stop());
+      await ready(s);
+      await s.send("peer@two", text);
+      await comes(w.peer, text);
+      expect(s.state.seq).toBeGreaterThan(last);
+      last = s.state.seq;
+      await s.stop();
+      clock -= 60_000;
+    }
+  }, 30_000);
+
+  it("starts its count below the largest safe number whatever the clock says, and is a new session when none is left", () => {
+    const kept = { sid: ulid(), resume: "r" };
+    const o = { name: "n", kind: "k", device: "d", ownName: false };
+    const seq = (now: number, used?: number) => rebuildState({ ...kept, ...(used === undefined ? {} : { seq: used }) }, "gone", { ...o, now })?.seq;
+    expect(seq(0)).toBe(2 ** 40);
+    expect(seq(1.8e12)).toBe(1.8e12);
+    expect(seq(8.64e15)).toBe(2 ** 52);
+    expect(seq(0, 2 ** 52)).toBe(2 ** 52 + 2 ** 32);
+    // After a million losses, each with the clock as far ahead as it goes.
+    expect(seq(8.64e15, 2 ** 52 + 1_000_000 * 2 ** 32)).toBe(2 ** 52 + 1_000_001 * 2 ** 32);
+    expect(seq(0, Number.MAX_SAFE_INTEGER - 2 ** 33)).toBe(Number.MAX_SAFE_INTEGER - 2 ** 32);
+    expect(seq(0, Number.MAX_SAFE_INTEGER - 2 ** 33 + 1)).toBeUndefined();
+  });
+
+  it("is a new session at the next start when the relay knows that it ended", async () => {
+    const w = await world("key");
+    await (await ready(await w.open())).stop({ ended: true });
     await fs.rm(w.old.files.statePath);
     const s = await w.open();
+    expect(s.sid).toBe(w.old.sid);
+    const why = new Promise<string>((resolve) => s.once("fatal", resolve));
     s.start();
-    await s.ready(5000);
-    expect([s.address, s.sid === w.old.sid]).toEqual(["one-key@one", false]);
-    await until(async () => JSON.stringify(await s.spool.unread()).includes("Messages to rev@one, the address of the earlier one, do not arrive here"), 5000, "the line");
+    expect(await why).toContain("refused");
+    await s.stop();
+    const next = await ready(await w.open());
+    expect([next.sid === w.old.sid, next.address]).toEqual([false, "one-key@one"]);
+  }, 30_000);
+
+  it("is not touched while another process runs it", async () => {
+    const w = await world("key");
+    await fs.rm(w.old.files.statePath);
+    const holder = new SessionFiles(w.old.mesh, w.old.sid, { ...FS, pid: LIVE_PID });
+    expect(await holder.claim()).toBe(true);
+    const s = await w.open();
+    expect(s.sid).not.toBe(w.old.sid);
+    expect(await holder.look()).toBe("gone");
+    await holder.release();
   }, 30_000);
 
   it.each(["newer", "unreadable"] as const)("opens nothing when its state file is %s, and the key stays", async (why) => {

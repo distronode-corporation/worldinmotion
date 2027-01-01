@@ -659,7 +659,9 @@ A session sends:
   device included (after the migration window: every such device that has a current prekey).
 - `seq` 0 is reserved for peer cards (section 17), which have their own seq space. Otherwise `seq`
   increases by one per message from a session (`from.sid`), across all of its recipients,
-  starting at 1 for each new sid.
+  starting at 1 for each new sid. A sender MUST use a higher `seq` for each message and MUST NOT use
+  one twice: a session that lost its count goes on from a number that is higher than any it can have
+  used. A receiver MUST NOT expect the next `seq` to be the last one plus one (see **Seq** below).
 - The **plaintext** is UTF-8 `canon` of (for `kind` `msg`; section 12 defines the other kinds):
 
 ```json
@@ -1214,7 +1216,8 @@ CI senders do not use the WebSocket: they make two HTTP requests to `<relay>/v1/
 
 **Replies.** Besides the replies named elsewhere, the relay answers `create` with
 `roster { chain: [<genesis>], more: false }`, `invite.create` with `invite.created { invite }`, and
-`rename` and `room.leave` with the session's own `peer` row.
+`rename` and `room.leave` with the session's own `peer` row. `room.leave` is answered so for any
+room name, also for a room the session is not in, which changes nothing.
 
 **Error codes** include `unknown_type`, `malformed`, `too_large`, `duplicate_key`, `unauthorized`,
 `limited`, `roster_conflict`, `mesh_exists`, `full`, `name_taken`, `invite_used`, `room_limit`,

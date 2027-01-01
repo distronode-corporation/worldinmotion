@@ -244,13 +244,21 @@ number used twice makes the receiver drop the second message. A state file whose
 nothing. One that is damaged (not JSON, or not this session's state) counts as none, so it stops no
 command that looks through the sessions.
 
-**When the state of a known key's session is gone or damaged,** its message numbers are lost, so a
-new session with a new id takes its place and the key. It asks for the name with the resume secret
-that the key kept: the relay then hands over the queue, the rooms and the leases of an offline session of that name.
-Mail for another name (the earlier one was `name-N`, or renamed) stays with the earlier id. One line
-says so, and names the earlier session's directory, which is left as it is: what it had received and
-not shown is in the files under `spool/` and `held/`. A state file whose version field (`v`) is above this
-version's was written by a newer version: the open is refused, and the key and the file stay.
+**When the state of a known key's session is gone or damaged,** it is made again and the same session goes on,
+with its id and its directory. The key's file under `claude/` keeps what that needs: the id, the resume secret, the
+session's last name (written at each `ready` and rename) and its message count when it was last opened.
+So its queue and address at the relay stay its own, and the records of what it has seen still hold. The
+message count goes on from the time in milliseconds, which is above any count from 1; or from 2^32 above the count
+that the key kept, if that is higher (a second loss, a clock that was set back). That holds as long as a session sends
+fewer than 2^32 messages between two starts. The key has the new start before the first message goes out. After
+about a million losses no number is left below the largest safe integer, and then a new session takes the key. The rooms come from
+the relay, before anything that waits is judged: it tells a session its own rooms only in the
+answer to `room.leave`, so the client leaves a random room that it is not in, which changes nothing. Without an
+answer the connection is given up and tried again. Leases are not known any more and run out. A damaged file
+stays as `session.json.damaged`, and one line says what happened. If the relay knows that the session
+ended, it refuses it; the key is then dropped, and the next start is a new session. A session with no key cannot be made
+again, as only its state file has the resume secret. A state file whose version field (`v`) is above this version's was
+written by a newer version: the open is refused, and the key and the file stay.
 
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside
 `--as <name>`, `WIM_TAKE=1` beside `WIM_NAME` (for `wim mcp`, too), or the MCP `rename` tool's

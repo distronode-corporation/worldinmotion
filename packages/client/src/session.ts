@@ -51,6 +51,8 @@ export type SessionState = {
   claims?: ClaimRecord[];
   /** The working directory of the process that ran it, for same-project takeover. */
   cwd?: string;
+  /** Set while the state is one made again after its file was lost (rebuildState), until the relay told the rest. */
+  rebuilt?: Exclude<NoState, "newer"> | undefined;
   /** Set once the session said `bye { ended: true }`: the relay keeps it only as a tombstone. */
   ended?: true;
 };
@@ -150,6 +152,7 @@ export function parseSessionState(raw: unknown): SessionState | undefined {
     ...(Array.isArray(s.formerly) ? { formerly: s.formerly.filter((f: Partial<FormerAddress> | null) => typeof f?.address === "string" && Number.isSafeInteger(f.until)) } : {}),
     ...(Array.isArray(s.claims) ? { claims: parseClaims(s.claims) } : {}),
     ...(typeof s.cwd === "string" ? { cwd: s.cwd } : {}),
+    ...(s.rebuilt === "gone" || s.rebuilt === "damaged" ? { rebuilt: s.rebuilt } : {}),
     ...(s.ended === true ? { ended: true as const } : {}),
   };
 }
@@ -159,6 +162,34 @@ export function parseSessionState(raw: unknown): SessionState | undefined {
  * newer version wrote. Only its version field (`v`, a number above this version's) says the last.
  */
 export type NoState = "gone" | "damaged" | "newer";
+
+/** More messages than one session sends between two starts. */
+const COUNT_STEP = 2 ** 32;
+
+/**
+ * The state of a session whose file is gone or damaged, from what its key kept: the same session, so its
+ * mail, rooms and address at the relay stay its own, and what it has seen is not taken again. Its
+ * message count goes on above every number used: receivers take any higher one (SPEC section 6). That
+ * is the time in ms, which no count from 1 reaches, or if that is higher (a second loss, a clock that
+ * was set back) COUNT_STEP above the count at its last start. Undefined when no room is left
+ * below the largest safe integer, after a million losses: then it is a new session.
+ */
+export function rebuildState(kept: KeptSession, why: Exclude<NoState, "newer">, o: { name: string; kind: string; device: string; ownName: boolean; now: number }): SessionState | undefined {
+  const seq = Math.max(2 ** 40, Math.min(o.now, 2 ** 52), (kept.seq ?? 0) + COUNT_STEP);
+  if (seq > Number.MAX_SAFE_INTEGER - COUNT_STEP) return undefined;
+  const name = kept.name ?? o.name;
+  // Under `name-2` from the relay it asked for `name`; after a rename, for the new one.
+  const asked = o.ownName || !/-[0-9]+$/.test(name) ? name : o.name;
+  return {
+    ...newSessionState(name, o.kind),
+    sid: kept.sid,
+    resume: kept.resume,
+    seq,
+    asked,
+    ...(kept.name === undefined ? {} : { address: `${name}@${o.device}` }),
+    rebuilt: why,
+  };
+}
 
 /**
  * A turn mark in the presence file, `idle <n>`, which `wim hook` writes at each turn end that lets
@@ -363,7 +394,10 @@ export async function listSessions(mesh: MeshFiles): Promise<string[]> {
 /** How long an unused session key mapping is kept. */
 export const SESSION_KEY_TTL_MS = 7 * 24 * 3600 * 1000;
 
-type KeyEntry = { v: 1; sid: string; resume: string; used: number; stays?: true };
+type KeyEntry = { v: 1; sid: string; resume: string; used: number; stays?: true; name?: string; seq?: number };
+
+/** What a key keeps of its session: how to take it back, its last name, and its message count when it was last opened. */
+export type KeptSession = { sid: string; resume: string; name?: string; seq?: number };
 
 /**
  * Maps a stable outside key (a Claude Code session id, or `WIM_SESSION_KEY`) to a wim session,
@@ -386,14 +420,16 @@ export class SessionKeys {
   }
 
   /** The session a key names, if its mapping is still fresh. Expired mappings are deleted. */
-  async lookup(key: string): Promise<{ sid: string; resume: string } | undefined> {
+  async lookup(key: string): Promise<KeptSession | undefined> {
     await this.prune();
     return this.read(key);
   }
 
-  private async read(key: string): Promise<{ sid: string; resume: string } | undefined> {
+  private async read(key: string): Promise<KeptSession | undefined> {
     const raw = (await readJson(this.path(key))) as Partial<KeyEntry> | undefined;
-    return raw?.v === 1 && isUlid(raw.sid) && typeof raw.resume === "string" && !this.expired(raw) ? { sid: raw.sid, resume: raw.resume } : undefined;
+    return raw?.v === 1 && isUlid(raw.sid) && typeof raw.resume === "string" && !this.expired(raw)
+      ? { sid: raw.sid, resume: raw.resume, ...(isName(raw.name) ? { name: raw.name } : {}), ...(Number.isSafeInteger(raw.seq) ? { seq: raw.seq! } : {}) }
+      : undefined;
   }
 
   private expired(raw: Partial<KeyEntry>): boolean {
@@ -413,10 +449,26 @@ export class SessionKeys {
    * Records (or refreshes) a mapping; 0600 like every state file, since it holds the resume secret.
    * One for a session to send from (`send:<name>:<n>`) or put aside (`aside:<name>`) never expires: no
    * other key finds it again, so a name used that way once a week would get one more session each time,
-   * and what waits in the one before would be told to nobody. There are few of them.
+   * and what waits in the one before would be told to nobody. There are few of them. `now`: the name
+   * and count to keep (rebuildState); without them, what the entry has for that session stays.
    */
-  async remember(key: string, sid: string, resume: string): Promise<void> {
-    await this.locked(() => writeJson(this.path(key), { v: 1, sid, resume, used: this.now(), ...(/^(send|aside):/.test(key) ? { stays: true as const } : {}) } satisfies KeyEntry, this.env));
+  async remember(key: string, sid: string, resume: string, now: Pick<KeptSession, "name" | "seq"> = {}): Promise<void> {
+    await this.locked(async () => {
+      const { name, seq } = { ...(await this.keptFor(key, sid)), ...now };
+      await writeJson(this.path(key), { v: 1, sid, resume, used: this.now(), ...(/^(send|aside):/.test(key) ? { stays: true as const } : {}), ...(name === undefined ? {} : { name }), ...(seq === undefined ? {} : { seq }) } satisfies KeyEntry, this.env);
+    });
+  }
+
+  /** Keeps the name the session `sid` has now, while `key` names it. */
+  async renamed(key: string, sid: string, name: string): Promise<void> {
+    const kept = await this.keptFor(key, sid);
+    if (kept !== undefined && kept.name !== name) await this.remember(key, sid, kept.resume, { name });
+  }
+
+  /** What `key` keeps, when that is for the session `sid`. */
+  private async keptFor(key: string, sid: string): Promise<KeptSession | undefined> {
+    const kept = await this.read(key).catch(() => undefined);
+    return kept?.sid === sid ? kept : undefined;
   }
 
   /** Removes the mapping of `key` while it names the session `sid`: one another process wrote since stays. */

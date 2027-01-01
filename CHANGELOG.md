@@ -160,10 +160,10 @@ body line with a bracket.
   very session a second time in the same process, and peers then dropped messages it sent. A session that runs is now
   taken by nobody else, not by its own process either. In a container, where every start can get the same process
   number, a session that a stopped one left no longer counts as running.
-- **A tab or a terminal session whose `session.json` is missing or damaged starts again and is heard.** Before, a damaged
+- **A tab or a terminal session whose `session.json` is missing or damaged goes on.** Before, a damaged
   file stopped it, and every `wim` command that looks through the sessions, until somebody deleted the file. With
-  a missing one it went on, but peers dropped its next messages as already seen. Now a new session takes its
-  place, gets what waited for it at the relay under its name, and says where the earlier one's files are. A file
+  a missing one it went on, but peers dropped its next messages as already seen. Now it keeps its address, its rooms and
+  what waits for it, and says once what happened; a damaged file is kept beside the new one. A file
   that a newer version wrote is left alone, and the command says so.
 - **A held message approved in two terminals at once is delivered once.** That is for a session that no program runs. The second
   terminal waits for the first and then says that the message is not held. Before, both delivered it. An

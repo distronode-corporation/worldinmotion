@@ -641,7 +641,7 @@ export class WimMcp {
       this.opening = next;
       return next;
     }
-    await keys.remember(key, s.sid, s.state.resume);
+    await s.keyedBy(key);
     return s;
   }
 
@@ -909,8 +909,7 @@ export class WimMcp {
     // The session given up no longer wakes this agent; use() points `wim hook` at the one taken over.
     await removePointer(s.files.dir, s.files.env);
     await s.stop({ ended: () => s.holdsNothing() });
-    const keys = new SessionKeys(o.mesh, o.env, o.now ?? Date.now);
-    for (const key of this.keys) await keys.remember(key, next.sid, next.state.resume);
+    for (const key of this.keys) await next.keyedBy(key);
     this.opening = this.use(next);
     await this.opening;
     return `This session is now ${next.address}: it took over that offline session. A notice follows with what came with it.`;
