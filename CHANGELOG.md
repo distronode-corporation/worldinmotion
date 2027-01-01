@@ -62,6 +62,10 @@ body line with a bracket.
 
 ### Fixed
 
+- **`wim bot`, `wim a2a`, `wim ci` and `wim alerts` end with an error once the relay refuses them for good,** for a
+  revoked device for one. Before, they kept running and did nothing.
+- **`wim bot` and `wim a2a` no longer miss what waited for them.** A message that came while they still read their
+  ledger or certificate was never answered.
 - **A rename no longer loses mail that is on its way.** A message or CI notice sent to the old name just before was
   refused and gone. It now arrives, also after two renames or a restart. What is sent to the name later goes to
   whoever has it then.

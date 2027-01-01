@@ -2988,6 +2988,16 @@ async function readConfig(path: string | undefined): Promise<unknown> {
   return parsed.value;
 }
 
+/**
+ * Aborted once the relay refuses `s` or its device for good. The connection does not try again then, so
+ * a service ends with that error (`throwIfAborted`), for whatever runs it to see.
+ */
+function refusedForGood(s: MeshSession): AbortSignal {
+  const refused = new AbortController();
+  s.once("fatal", (why: string) => refused.abort(new SetupError(why)));
+  return refused.signal;
+}
+
 /** `wim bot`, `wim ci` and `wim a2a`: a long-running peer on its own session. */
 async function service(ctx: Ctx, which: "bot" | "ci" | "a2a"): Promise<number> {
   const raw = await readConfig(ctx.args.positional[0]);
@@ -2996,14 +3006,18 @@ async function service(ctx: Ctx, which: "bot" | "ci" | "a2a"): Promise<number> {
   const name = nameFor(ctx, which);
   const o = await ctx.sessionOptions(name, which === "a2a" ? "a2a" : which);
   const s = await MeshSession.open({ ...o, sessionKey: `${which}:${name}` });
-  s.start();
+  const refused = refusedForGood(s);
+  const ended = AbortSignal.any([ctx.io.signal, refused]);
+  let gw: Awaited<ReturnType<typeof runGateway>> | undefined;
   try {
+    // They listen before they connect: the relay sends what waited at once, each item comes up once, and
+    // nobody would hear it while a ledger or a certificate is still being read.
+    if (which === "bot") await runBot(config as ReturnType<typeof loadBotConfig>, botIO(s), { log: ctx.io.err });
+    if (which === "a2a") gw = await runGateway(config as ReturnType<typeof loadGatewayConfig>, s, ctx.env, ctx.io.err, ctx.io.fetch);
+    s.start();
     await s.ready(15_000);
     ctx.io.out(`${which} running as ${s.address} (Ctrl-C to stop).`);
-    if (which === "bot") {
-      await runBot(config as ReturnType<typeof loadBotConfig>, botIO(s), { log: ctx.io.err });
-      await ctx.untilStopped();
-    } else if (which === "ci") {
+    if (which === "ci") {
       const ci = config as ReturnType<typeof loadCiConfig>;
       const mesh = await o.mesh.loadConfig();
       // The warning is advice: a relay that does not answer the peer list must not stop the watcher.
@@ -3012,15 +3026,15 @@ async function service(ctx: Ctx, which: "bot" | "ci" | "a2a"): Promise<number> {
         return [];
       });
       for (const line of ciTrustLines(s.address, ci.sources.map((x) => x.room), peers, mesh, heldFeedLimits(mesh))) ctx.io.err(line);
-      await runCi(config as ReturnType<typeof loadCiConfig>, ciIO(s, ctx.io.err), { signal: ctx.io.signal, env: ctx.env, fetch: ctx.io.fetch });
+      await runCi(config as ReturnType<typeof loadCiConfig>, ciIO(s, ctx.io.err), { signal: ended, env: ctx.env, fetch: ctx.io.fetch });
     } else {
-      const gw = await runGateway(config as ReturnType<typeof loadGatewayConfig>, s, ctx.env, ctx.io.err, ctx.io.fetch);
-      ctx.io.out(gw.url === undefined ? "a2a outbound bridge running." : `a2a gateway listening on ${gw.url}`);
-      await ctx.untilStopped();
-      await gw.close();
+      if (gw !== undefined) ctx.io.out(gw.url === undefined ? "a2a outbound bridge running." : `a2a gateway listening on ${gw.url}`);
+      await ctx.untilStopped(ended);
     }
+    refused.throwIfAborted();
     return 0;
   } finally {
+    await gw?.close();
     await s.stop();
   }
 }
@@ -3062,6 +3076,7 @@ async function alerts(ctx: Ctx): Promise<number> {
   const name = nameFor(ctx, "alerts");
   const o = await ctx.sessionOptions(name, "alerts");
   const s = await MeshSession.open({ ...o, sessionKey: `alerts:${name}` });
+  const refused = refusedForGood(s);
   s.start();
   try {
     await s.ready(15_000);
@@ -3074,8 +3089,9 @@ async function alerts(ctx: Ctx): Promise<number> {
     for (const line of relayTrustLines({ command: "wim alerts", source: "the alert sources" }, s.address, [to], peers, mesh, heldFeedLimits(mesh))) ctx.io.err(line);
     const running = await startAlerts(config, alertsIO(s, to, ctx.io.err), ctx.env);
     ctx.io.out(`alerts running as ${s.address}, listening on ${running.url}, delivering to ${to} (Ctrl-C to stop).`);
-    await ctx.untilStopped();
+    await ctx.untilStopped(AbortSignal.any([ctx.io.signal, refused]));
     await running.close();
+    refused.throwIfAborted();
     return 0;
   } finally {
     await s.stop();
