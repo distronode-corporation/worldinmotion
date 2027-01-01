@@ -119,6 +119,19 @@ function localFault(error: unknown): boolean {
   return LOCAL_FAULTS.has(code) || code.startsWith("Unknown system error");
 }
 
+/** A parked message's file; `msg` is undefined when it is damaged. */
+type ParkedRow = { name: string; path: string; msg: SendFrame | undefined };
+
+/**
+ * `rows` (by name, so by id) with those of one sender session by their seq, in the places they had: the order
+ * between senders stays. An id says when it was made, by a clock that may have been set back, not when it was sent.
+ */
+function inSentOrder(rows: readonly ParkedRow[]): ParkedRow[] {
+  const sender = ({ msg }: ParkedRow): string => JSON.stringify([msg?.from?.device, msg?.from?.sid]);
+  const left = [...rows].sort((a, b) => (a.msg?.seq ?? 0) - (b.msg?.seq ?? 0));
+  return rows.map((row) => left.splice(left.findIndex((l) => sender(l) === sender(row)), 1)[0]!);
+}
+
 /** The roster moved on at every look: as a local fault, so the message is not acknowledged, and comes again. */
 const rosterMoves = (): Error => Object.assign(new Error("the roster changed each time the messages that wait were looked at; tried again later"), { code: "EAGAIN" });
 
@@ -2501,7 +2514,7 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
-   * Checks parked messages again, oldest first, under the roster `seq`; false when a fault ended it. It
+   * Checks parked messages again, oldest first and each sender session's in the order of their seq, under the roster `seq`; false when a fault ended it. It
    * ends early when that roster is no longer the newest. One that fails stays parked for the next retry (each
    * ready and each roster change). A failure of its own (a signer's refusal) ends there; a local fault
    * (a full disk, a read error, a locked signer) ends the retry, since those after it would be taken past it. A file
@@ -2526,22 +2539,28 @@ export class MeshSession extends EventEmitter {
       }
       if (how === "gives_up") this.log(`wim: gave up on the messages that wait for a roster: their folder could not be read for 10 minutes, and newer messages are taken without them: ${dir} (${(error as Error).message})`);
     }
+    // All are read before one is checked: park keeps them to PARKED_MAX.
+    const rows: ParkedRow[] = [];
+    let waits: { name: string; error: unknown } | undefined;
     for (const name of names) {
       const path = join(dir, name);
-      let msg: SendFrame | undefined;
       try {
-        msg = (await readUndamaged(path)) as SendFrame | undefined;
+        rows.push({ name, path, msg: (await readUndamaged(path)) as SendFrame | undefined });
         this.parkedFailedReads.worked(path);
       } catch (error) {
         const how = this.parkedFailedReads.failed(path);
-        if (how === "waits") {
-          this.parkedFailed(`message ${name}`, error);
-          this.parkedStuck = error;
-          return false;
-        }
+        // The others are read all the same, so that the 10 minutes of several run together.
+        if (how === "waits") waits ??= { name, error };
         if (how === "gives_up") this.log(`wim: gave up on a message that waits for a roster: its file could not be read for 10 minutes, and newer messages are taken without it: ${path} (${(error as Error).message})`);
-        continue;
       }
+    }
+    if (waits !== undefined) {
+      // Whose it is and which number it has is not known, so it may come before any of the others.
+      this.parkedFailed(`message ${waits.name}`, waits.error);
+      this.parkedStuck = waits.error;
+      return false;
+    }
+    for (const { name, path, msg } of inSentOrder(rows)) {
       const outcome = msg === undefined ? "dropped" : await this.check(msg, seq).catch((e: unknown) => this.parkedFailed(`message ${name}`, e));
       // Anything that is this computer's fault holds back what comes after it, as above.
       if (this.parkedStuck !== undefined) return false;

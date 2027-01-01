@@ -61,6 +61,8 @@ body line with a bracket.
 
 ### Fixed
 
+- **No message is lost when its sender's clock was set back while messages waited here for a newer device list.** Those of
+  one session are now taken in the order it sent them. Before, they went by their ids, and an earlier one could be dropped.
 - **`wim agent serve`, `wim bot`, `wim a2a`, `wim ci` and `wim alerts` end with an error once the relay refuses them
   for good,** for example when the device was revoked. Before, they kept running and did nothing, so the service
   that runs them never showed it.

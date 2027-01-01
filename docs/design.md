@@ -446,7 +446,8 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   - A parked message that fails when retried stays parked for the next retry (each ready, each
     roster change, and each housekeeping pass after a local fault). A failure of its own never counts
     against another frame. A new message is checked only once every parked one was looked at under the
-    newest roster, whatever ended the last retry. A retry judges them all under one roster: when a newer one comes
+    newest roster, whatever ended the last retry. A retry takes the oldest first, and those of one sender session by their `seq`,
+    as an id may be older than its place. It judges them all under one roster: when a newer one comes
     meanwhile, it starts again from the oldest, four times at most, and it asks the relay once for all. So a local fault ends the retry there, and a new message meets it too (not
     acknowledged, delivered again): taken first, it would have the parked ones of its sender refused
     for a `seq` that is not new.

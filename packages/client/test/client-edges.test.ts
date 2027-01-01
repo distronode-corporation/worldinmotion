@@ -387,6 +387,38 @@ describe("a file that cannot be read for now", () => {
     expect(await fs.readdir(b.files.behindDir)).toEqual([]);
   });
 
+  it("parked, goes by the order its sender sent it in, not by its id; the order between senders stays", async () => {
+    const { a, b } = await pair(true, { tickMs: 3_600_000 });
+    const [one, two] = [ulid(), ulid()];
+    const at = Date.now();
+    // By name: one's 3rd, two's 2nd, one's 1st, two's 1st, one's 2nd (a clock set back, ids made before the sends).
+    const rows: Array<[string, number]> = [[one, 3], [two, 2], [one, 1], [two, 1], [one, 2]];
+    const sent = rows.map(([sid, seq], i) => seal(a, b, { sid, seq, id: ulid(at + i) }));
+    for (const m of sent) await park(b, m);
+    await retry(b);
+    expect((await unread(b)).map((i) => i.id)).toEqual([2, 3, 4, 1, 0].map((i) => sent[i]!.id));
+    expect(await fs.readdir(b.files.behindDir)).toEqual([]);
+  });
+
+  it("parked, holds back those named before it too, as it may be what their sender sent first; the time of several runs together", async () => {
+    const { a, b } = await pair(true, { tickMs: 3_600_000 });
+    const sid = ulid();
+    const at = Date.now();
+    const sent = [4, 1, 2, 3].map((seq, i) => seal(a, b, { sid, seq, id: ulid(at + i) }));
+    for (const m of sent) await park(b, m);
+    let readable = unreadable(`${sent[1]!.id}.json`);
+    await retry(b);
+    expect(await unread(b)).toEqual([]);
+    readable();
+    readable = unreadable(`${sent[1]!.id}.json`, `${sent[2]!.id}.json`);
+    await retry(b);
+    await pass(9 * MINUTE, () => retry(b));
+    expect(await unread(b)).toEqual([]);
+    await pass(2 * MINUTE, () => retry(b));
+    expect((await unread(b)).map((i) => i.id)).toEqual([sent[3]!.id, sent[0]!.id]);
+    readable();
+  });
+
   it("or a folder of parked ones that cannot be listed, holds back what comes after for 10 minutes, and no longer", async () => {
     const logs: string[] = [];
     const { a, b } = await pair(true, { log: (l) => void logs.push(l) });
