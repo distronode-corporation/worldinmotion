@@ -2573,7 +2573,7 @@ function showInbox(ctx: Ctx, s: MeshSession, items: readonly SpoolItem[]): Promi
   return printEach(items, print, mark).then((shown) => {
     if (unmarked && items.length > 0) ctx.io.err(unmarkedLine(items.length));
     else if (shown < items.length) ctx.io.err(`wim: the output closed after ${shown} of ${items.length} items; the other ${items.length - shown} stay unread.`);
-    return 0;
+    return outputResult(ctx.io);
   });
 }
 

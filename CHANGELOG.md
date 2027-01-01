@@ -85,6 +85,7 @@ body line with a bracket.
   sent the message twice. The command now says that the outcome is unknown.
 - **`wim send --wait`, `--wait-idle` and `wim wait-idle` end at their timeout when the clock is set back.** So does the
   wait for a running `wim watch` to take a send. `wim wait-idle` also ends when its watch lapsed.
+- **`wim inbox` exits `1` and says why when its output cannot be written**, a full disk say. Before, it exited `0`.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.

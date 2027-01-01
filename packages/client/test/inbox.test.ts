@@ -83,6 +83,17 @@ describe("wim inbox", () => {
     expect((await inboxRun(root, relay)).printed).toHaveLength(0);
   }, 30_000);
 
+  it("exits 1 when the output disk is full, and the item stays unread; not when the reader just went away", async () => {
+    const { relay, root } = await inboxWith(["keep me"]);
+    for (const [code, exit] of [["ENOSPC", 1], ["EPIPE", 0]] as const) {
+      const t = term(root, relay, { isTTY: false, print: async () => false, outputError: () => Object.assign(new Error("no space left on device"), { code }) });
+      expect(await run(t, "inbox", "--mark-read")).toBe(exit);
+      expect(t.err).toContain("wim: the output closed after 0 of 1 items; the other 1 stay unread.");
+      expect(t.err.includes("wim: the output could not be written: no space left on device")).toBe(exit === 1);
+    }
+    expect((await inboxRun(root, relay)).printed).toHaveLength(1);
+  }, 30_000);
+
   it("without a print of its own, prints through out and marks everything read", async () => {
     const { relay, root, t } = await inboxWith(["only"]);
     t.out.length = 0;
