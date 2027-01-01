@@ -60,6 +60,18 @@ export function preview(text: string, max = 120): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+/** How much of one held item's text the person is shown before they decide. */
+export const CONFIRM_TEXT = 4000;
+
+/**
+ * The text an approval covers, for the person who decides: not a preview of it, its lines apart and
+ * safe to show. `cut`: how many more characters there are, which whoever shows it must say.
+ */
+export function heldText(h: Pick<HeldItem, "entry" | "preview">): { lines: string[]; cut: number } {
+  const text = [...sanitizeForDisplay(h.entry.text === "" ? h.preview : h.entry.text)];
+  return { lines: text.slice(0, CONFIRM_TEXT).join("").split("\n"), cut: Math.max(0, text.length - CONFIRM_TEXT) };
+}
+
 export class HeldBox {
   readonly dir: string;
   private readonly env: FsEnv;
@@ -189,13 +201,16 @@ export const staysHeld = (id: string, unreadable: string): string => `${id} stay
  */
 export async function takeMarks(dir: string, marks: readonly string[], env: FsEnv): Promise<Array<{ id: string; mark: string }>> {
   const out: Array<{ id: string; mark: string }> = [];
-  for (const name of (await listFiles(dir)).sort()) {
-    const m = /^([0-9A-Z]{26})\.([a-z]+)$/.exec(name);
-    if (m === null || !marks.includes(m[2]!)) continue;
-    if (!(await tryRemove(join(dir, name), env))) continue;
-    out.push({ id: m[1]!, mark: m[2]! });
-  }
+  for (const m of await listMarks(dir, marks)) if (await tryRemove(join(dir, `${m.id}.${m.mark}`), env)) out.push(m);
   return out;
+}
+
+/** The marks takeMarks would take, left where they are. */
+export async function listMarks(dir: string, marks: readonly string[]): Promise<Array<{ id: string; mark: string }>> {
+  return (await listFiles(dir)).sort().flatMap((name) => {
+    const m = /^([0-9A-Z]{26})\.([a-z]+)$/.exec(name);
+    return m === null || !marks.includes(m[2]!) ? [] : [{ id: m[1]!, mark: m[2]! }];
+  });
 }
 
 /**

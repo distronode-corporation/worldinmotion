@@ -17,14 +17,15 @@ import { b64u, deviceIdFromSignPub, isName, isRecoveryName, isRoom, isUlid, pars
 import { promises as fs } from "node:fs";
 import { basename, join as pathJoin, resolve as pathResolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { admitPending, createMesh, decideJoin, deleteMesh, forgetMesh, issueInvite, joinMesh, promoteDevice, recoverMesh, revokeDevice, rotateRecovery, type JoinPrompt } from "./admin.ts";
+import { admitPending, createMesh, decideJoin, deleteMesh, forgetMesh, issueInvite, joinMesh, promoteDevice, recoverMesh, RecoveryUnclear, revokeDevice, rotateRecovery, type JoinPrompt } from "./admin.ts";
 import { Invites, PendingJoins, sameCode } from "./joins.ts";
 import { alertsIO, botIO, ciIO } from "./adapters.ts";
 import { ciTrustLines, relayTrustLines } from "./ciwarn.ts";
 import { accepted, armRefusedWhy, ClientError, heldSendLine, MeshSession, pauseFrom, prekeyNote, refusedForGood, type HeldBreaker, type Inbound, type PeerRow, type SendRow, type SessionOptions, type Standby, type WatchEnd } from "./client.ts";
 import { fsOps, LockTimeout, readJson, readText, takeUnder, tryRemove, tryTake, whileBusy, writeAtomic, type FsEnv } from "./fsx.ts";
 import { deviceDirs, Home, SetupError, NotReadyYet, type Device } from "./home.ts";
-import { History, renderForPerson } from "./history.ts";
+import { heldText } from "./held.ts";
+import { History, NOT_FOR_AGENTS, renderForPerson, withoutText } from "./history.ts";
 import { decider, decisionCode, decisionFor, decisionsFor, idChunks, MAX_DECISION_IDS, requestCiChange, requestDecision, requestPinning, type CiChangeRequest, type DecideRequest, type SignedRules, type Decision } from "./decisions.ts";
 import { runEvents, runSetupEvents } from "./events.ts";
 import { WimMcp, type Retried } from "./mcp.ts";
@@ -979,6 +980,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
             if (!io.signal.aborted) await Promise.race([(io.delay ?? delay)(ms), stopped]);
             over.abort();
           },
+          agent: agentEnv(ctx.env) !== undefined,
           person: (command) => personHere(ctx, command),
           usable: () => ctx.home.usable(true),
         });
@@ -1942,7 +1944,7 @@ async function peers(ctx: Ctx): Promise<number> {
   const waitMs = probe ? probeWait(ctx) : 0;
   const s = await ctx.session(nameFor(ctx, "cli"));
   try {
-    const all = await s.listPeers();
+    const all = await s.listPeers({ lines: agentEnv(ctx.env) === undefined });
     const list = new ForgottenList(s.mesh.forgottenPath, s.mesh.env, ctx.io.now);
     if (action === "forget") return await forget(ctx, s, list, all, target, device);
     const forgotten = await list.read();
@@ -2534,7 +2536,9 @@ async function watch(ctx: Ctx): Promise<number> {
     arrived = item;
     if (item.kind === "notice") live(sanitizeForDisplay(item.rendered), item);
   });
-  s.on("message", (m: Inbound) => live(renderForPerson(m), arrived));
+  // An agent that runs this reads each message in its frame, as from its inbox, never bare text.
+  const agent = agentEnv(ctx.env) !== undefined;
+  s.on("message", (m: Inbound) => live(agent ? sanitizeForDisplay(arrived.rendered) : renderForPerson(m), arrived));
   try {
     // Stopping waits for the line being written only so long: the output may take nothing more. A
     // line it takes after that is not marked, since the session is closing, and is shown again.
@@ -2681,6 +2685,7 @@ async function held(ctx: Ctx): Promise<number> {
     const expired = await expireOffline(files, ctx.fsEnv, ctx.io.now());
     if (expired > 0) ctx.io.out(`Dropped ${expired} held feed line${expired === 1 ? "" : "s"} that expired (${expiryText(heldFeedLimits(await files.loadConfig()))}).`);
     const rows = await listAllHeld(files, ctx.fsEnv);
+    const agent = agentEnv(ctx.env);
     // The breaker's running pauses come first: a pause holds what comes next, even when nothing is held yet.
     const pauses = await listAllPauses(files, ctx.fsEnv, ctx.io.now());
     if (rows.length === 0 && pauses.length === 0) ctx.io.out("Nothing is held.");
@@ -2689,8 +2694,9 @@ async function held(ctx: Ctx): Promise<number> {
     const rules = await heldRules(files);
     for (const set of groupHeld(rows, rules)) {
       ctx.io.out(`held from ${setTitle(set.rows[0]!, rules)}: ${countText(set)}, ${spanText(set)}`);
-      for (const r of set.rows) ctx.io.out(`  ${heldLine(r)}`);
+      for (const r of set.rows) ctx.io.out(`  ${heldLine(agent === undefined ? r : { ...r, preview: NOT_FOR_AGENTS })}`);
     }
+    if (agent !== undefined && rows.length > 0) ctx.io.err(notForAgents(agent, "it reaches the agent once the person approves it"));
     return 0;
   }
   if (bulk) {
@@ -2720,7 +2726,7 @@ async function held(ctx: Ctx): Promise<number> {
     const device = arg.split("@")[1];
     const rows = await listAllHeld(files, ctx.fsEnv);
     const paused = rows.filter((r) => r.reason === "breaker" && r.from.split("@")[1] === device);
-    const lines = [`Resuming ${arg} lifts the loop breaker's pause on device ${device} and releases what it held from there (${paused.length} now on disk):`, ...paused.map((r) => `  ${heldLine(r)}`)];
+    const lines = [`Resuming ${arg} lifts the loop breaker's pause on device ${device} and releases what it held from there (${paused.length} now on disk):`, ...paused.flatMap((r) => [`  ${heldLine(r)}`, ...textLines(r, "           text  ")])];
     if (!(await confirmed(ctx, lines, `Resume ${arg}?`))) return 1;
     ctx.io.out(`Resumed ${arg}; ${await resumeSigned(ctx, files, arg, paused.map((r) => r.id))}`);
     // A policy hold can arrive while the confirmation or signer prompt is open, so count
@@ -2981,7 +2987,7 @@ function setView(set: HeldSet<HeldRows[number]>, rules: readonly CiRule[], confi
     lines.push(`  ${i + 1} of ${n}  ${id}  ${sanitizeForDisplay(r.from)} -> ${heldFor(rows)}  ${r.kind}  ${new Date(r.at).toISOString()}  held because ${why}`);
     if (r.ci !== undefined) lines.push(`           ci    ${ciText(r.entry)}`);
     if (r.fileInfo !== undefined) lines.push(`           file  ${sanitizeForDisplay(r.fileInfo.name)} (${r.fileInfo.size} bytes, fetched once approved)`);
-    lines.push(`           text  ${r.preview}`);
+    lines.push(...textLines(r, "           text  "));
     if (r.ci?.pins !== undefined) lines.push(`           approve on its own: it pins ${pinText(r.ci.pins)}`);
   });
   if (set.rows.some((r) => r.reason === "breaker" && r.ci === undefined)) {
@@ -3000,11 +3006,14 @@ type HeldRows = Awaited<ReturnType<typeof listAllHeld>>;
 async function approveOrResume(ctx: Ctx, files: MeshFiles, rows: HeldRows, all: HeldRows, details: readonly string[], question: string): Promise<number> {
   const r = rows[0]!;
   const device = r.from.split("@")[1]!;
-  const others = all.filter((o) => o.reason === "breaker" && o.id !== r.id && o.from.split("@")[1] === device).length;
+  const rest = all.filter((o) => o.reason === "breaker" && o.id !== r.id && o.from.split("@")[1] === device);
+  const others = rest.length;
   for (const line of details) ctx.io.out(line);
+  if (others > 0) ctx.io.out("  Resuming releases these too:");
+  for (const o of rest) for (const line of [`  ${heldLine(o)}`, ...textLines(o, "           text  ")]) ctx.io.out(line);
   const typed = (await ctx.io.prompt(`${question} Type y to approve it, or resume to approve it and resume ${sanitizeForDisplay(r.from)} (lifting the pause on device ${device} and releasing the ${others} other${others === 1 ? "" : "s"} held from it) [y/resume/N] `)).trim();
   if (/^resume$/i.test(typed)) {
-    const ids = [r.id, ...all.filter((o) => o.reason === "breaker" && o.id !== r.id && o.from.split("@")[1] === device).map((o) => o.id)];
+    const ids = [r.id, ...rest.map((o) => o.id)];
     ctx.io.out(`Approved ${r.id} and resumed ${sanitizeForDisplay(r.from)}; ${await resumeSigned(ctx, files, r.from, ids)}`);
     return 0;
   }
@@ -3056,6 +3065,17 @@ function pinRefusal(rules: readonly CiRule[], ruleId: string, pins: CiPins): unk
   }
 }
 
+/**
+ * A held item's text under `label`, in lines that fit a terminal: every one after the first is
+ * indented past the labels, so none of it reads as a line of this command's own. A cut is said.
+ */
+function textLines(r: HeldRows[number], label: string): string[] {
+  const { lines, cut } = heldText(r);
+  const pad = " ".repeat(label.length);
+  const rows = lines.flatMap((line) => line.match(/.{1,60}(?=\s|$)\s?|.{60}/gu) ?? [""]);
+  return [...rows.map((line, i) => `${i === 0 ? label : pad}${line}`), ...(cut > 0 ? [`${pad}(not all of it: ${cut} more characters are not shown; approve only if you know the rest)`] : [])];
+}
+
 /** What the person reads before approving or refusing a held item: who sent it, why it waits, its text. */
 function heldDetails(rows: HeldRows, config: MeshConfig, all: HeldRows, rules: readonly CiRule[] | undefined): string[] {
   const r = rows[0]!;
@@ -3075,7 +3095,7 @@ function heldDetails(rows: HeldRows, config: MeshConfig, all: HeldRows, rules: r
     `  for      ${heldFor(rows)} on this device`,
     `  kind     ${r.kind}, sent ${new Date(r.at).toISOString()}`,
     `  held     because ${why}`,
-    `  text     ${r.preview}`,
+    ...textLines(r, "  text     "),
     ...(r.fileInfo === undefined ? [] : [`  file     ${sanitizeForDisplay(r.fileInfo.name)} (${r.fileInfo.size} bytes, fetched once approved)`]),
     ...pinCheck(r, all, rules),
   ];
@@ -3106,6 +3126,10 @@ function pinCheck(r: HeldRows[number], all: HeldRows, rules: readonly CiRule[] |
   ];
 }
 
+function notForAgents(variable: string, where: string): string {
+  return `wim: ${variable} is set, so an agent reads this, and what other sessions wrote is left out: ${where}.`;
+}
+
 async function history(ctx: Ctx): Promise<number> {
   const { files } = await ctx.mesh();
   const wanted = flag(ctx.args, "session");
@@ -3113,6 +3137,7 @@ async function history(ctx: Ctx): Promise<number> {
   const limitText = flag(ctx.args, "limit") ?? "20";
   if (!/^[1-9]\d{0,5}$/.test(limitText)) throw new SetupError("--limit must be a positive whole number");
   const limit = Number(limitText);
+  const agent = agentEnv(ctx.env);
   let shown = 0;
   for (const sid of await listSessions(files)) {
     const sf = new SessionFiles(files, sid, ctx.fsEnv);
@@ -3121,9 +3146,10 @@ async function history(ctx: Ctx): Promise<number> {
     const entries = await new History(sf.historyPath, ctx.io.now).query({ limit, receipts: true, ...(peer === undefined ? {} : { peer }) });
     if (entries.length === 0) continue;
     ctx.io.out(`== ${state.address ?? state.name} (${sid})`);
-    for (const e of entries) ctx.io.out(renderForPerson(e));
+    for (const e of entries) ctx.io.out(renderForPerson(agent === undefined ? e : withoutText(e)));
     shown += entries.length;
   }
+  if (agent !== undefined && shown > 0) ctx.io.err(notForAgents(agent, "the history and inbox tools and `wim inbox` show it with where it came from"));
   if (shown === 0) ctx.io.out("No history.");
   return 0;
 }
@@ -3465,7 +3491,20 @@ async function recover(ctx: Ctx): Promise<number> {
       ctx.io.out(`This will add ${device.name} as an admin${revoke.length > 0 ? `, revoke ${revoke.join(", ")}` : ""}, and replace the recovery code.`);
       return /^y(es)?$/i.test((await ctx.io.prompt("Sign this recovery roster? [y/N] ")).trim());
     },
+  }).catch(async (error: unknown) => {
+    if (error instanceof RecoveryUnclear) {
+      ctx.io.err(`wim: ${error.message}.`);
+      ctx.io.out(
+        error.code === "unsaved"
+          ? "The recovery worked at the relay: this device is an admin there, and the old recovery code no longer works. Only saving it on this device failed. Keep the new code below, repair the disk (its free space, or who may write there), then run `wim recover <new code> --relay <url>` again, without --revoke: that is done."
+          : "Whether the relay stored the new roster is not known here. If it did, the old recovery code no longer works and the new one below does; if not, only the old one works. Keep both codes. Then run `wim recover <code> --relay <url>` again, with the new code first and without --revoke (if the new code works, that is done).",
+      );
+      await showRecoveryCode(ctx, error.recoveryCode);
+      return undefined;
+    }
+    throw error;
   });
+  if (done === undefined) return 1;
   ctx.io.out(`Recovered mesh ${done.mesh}: ${device.name} is now an admin (roster seq ${done.roster.seq}). The old recovery code no longer works.`);
   await showRecoveryCode(ctx, done.recoveryCode);
   return 0;

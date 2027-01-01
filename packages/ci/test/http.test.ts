@@ -60,6 +60,37 @@ describe("HttpClient", () => {
     expect(http.rate.remaining).toBe(3);
   });
 
+  it("follows a redirect within the server, at most three, and never takes the token to another one", async () => {
+    const seen: string[] = [];
+    const to = (location: string) => new Response("moved", { status: 302, headers: { location } });
+    const answers: Record<string, () => Response> = {
+      "https://git.example/a": () => to("/b"),
+      "https://git.example/b": () => Response.json({ ok: 1 }),
+      "https://git.example/away": () => to("https://other.example/x?q=1"),
+      "https://git.example/down": () => to("http://git.example/b"),
+      "https://git.example/loop": () => to("/loop"),
+      "https://git.example/odd": () => new Response(null, { status: 302 }),
+    };
+    const http = new HttpClient({
+      fetch: (async (url: string, init: RequestInit) => {
+        seen.push(url);
+        expect(init).toMatchObject({ redirect: "manual", headers: { "PRIVATE-TOKEN": "s3cret-token" } });
+        return answers[url]!();
+      }) as typeof fetch,
+      headers: { "PRIVATE-TOKEN": "s3cret-token" },
+      timeoutMs: 2_000,
+      now: clock().now,
+    });
+    expect(await http.getJson("https://git.example/a")).toEqual({ ok: 1 });
+    const away = await failure(http.getJson("https://git.example/away"));
+    expect(away).toMatchObject({ status: 302, message: "GET https://git.example/away redirects to https://other.example, which is not sent the token: set the final address in the configuration if it is right" });
+    expect((await failure(http.getJson("https://git.example/down"))).message).toMatch(/redirects to http:\/\/git\.example,/);
+    seen.length = 0;
+    expect((await failure(http.getJson("https://git.example/loop"))).message).toBe("GET https://git.example/loop redirected more than 3 times: set the final address in the configuration");
+    expect(seen).toHaveLength(4);
+    expect((await failure(http.getJson("https://git.example/odd"))).message).toBe("GET https://git.example/odd returned 302");
+  });
+
   it("serves a 304 from the ETag cache", async () => {
     const { server, http } = await setup({ etag: true });
     server.set(PATH, (req) =>

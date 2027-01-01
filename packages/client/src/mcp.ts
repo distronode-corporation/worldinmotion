@@ -17,7 +17,7 @@ import { HISTORY_MAX, renderForAgent } from "./history.ts";
 import { setFields } from "./heldsets.ts";
 import { PING, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { NEEDS_SIGNER } from "./decisions.ts";
-import type { HeldItem } from "./held.ts";
+import { CONFIRM_TEXT, heldText, type HeldItem } from "./held.ts";
 import { ASSIGNMENT_WHERE } from "./offline.ts";
 import { asksFirst, isStalePeer, peerLine } from "./render.ts";
 import { ForgottenList, isForgotten } from "./forgotten.ts";
@@ -152,8 +152,7 @@ const CLOSE_MS = 2_000;
 /** How long the person has to answer a question about held items. */
 export const CONFIRM_MS = 5 * 60_000;
 
-/** How much of one item's text the form shows, and about how much text one form holds. */
-export const CONFIRM_TEXT = 4000;
+/** About how much text one form holds. */
 const CONFIRM_FORM = 2 * CONFIRM_TEXT;
 
 /**
@@ -161,10 +160,8 @@ const CONFIRM_FORM = 2 * CONFIRM_TEXT;
  * that none of its lines reads as another item or as the form's own words. A cut is said.
  */
 function formItem(h: HeldItem): string {
-  const text = [...sanitizeForDisplay(h.entry.text === "" ? h.preview : h.entry.text)];
-  const lines = text.slice(0, CONFIRM_TEXT).join("").split("\n").map((line) => `    ${line}`);
-  const cut = text.length - CONFIRM_TEXT;
-  return [`- ${sanitizeForDisplay(h.from)}, ${h.kind}:`, ...lines, ...(cut > 0 ? [`  (Not all of it: ${cut} more characters are not shown. Say yes only if you know the rest.)`] : [])].join("\n");
+  const { lines, cut } = heldText(h);
+  return [`- ${sanitizeForDisplay(h.from)}, ${h.kind}:`, ...lines.map((line) => `    ${line}`), ...(cut > 0 ? [`  (Not all of it: ${cut} more characters are not shown. Say yes only if you know the rest.)`] : [])].join("\n");
 }
 
 /** Items in the order given, in groups one form each can show. */
@@ -802,7 +799,7 @@ export class WimMcp {
         const i = a as In<"history">;
         const entries = await s.history.query({ receipts: true, ...(i.peer === undefined ? {} : { peer: i.peer }), ...(i.limit === undefined ? {} : { limit: i.limit }), ...(i.before === undefined ? {} : { before: i.before }) });
         // History is rendered as information only, so reading any received item opens the window.
-        if (entries.some((e) => e.dir === "in")) s.informed();
+        if (entries.some((e) => e.dir === "in")) await s.informed();
         return text(entries.length === 0 ? "No history." : entries.map(renderForAgent).join("\n\n"));
       }
       case "rename": {
@@ -906,6 +903,8 @@ export class WimMcp {
     // Checked again, now with its lock: another process may have taken it while the person answered.
     const next = await MeshSession.claim({ ...o, name }, s.sid);
     if (next === undefined) throw new ClientError(`cannot take ${name}: that offline session is gone`, "not_found");
+    // The same agent goes on there, so what it was handed here counts there too.
+    if (await s.isDerived()) await next.informed();
     // The session given up no longer wakes this agent; use() points `wim hook` at the one taken over.
     await removePointer(s.files.dir, s.files.env);
     await s.stop({ ended: () => s.holdsNothing() });

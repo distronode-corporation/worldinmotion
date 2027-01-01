@@ -100,7 +100,7 @@ export type RunningRelay = {
   close(): Promise<void>;
 };
 
-/** `preAuth`: whether the socket still holds one of its source's places before auth. */
+/** `preAuth`: true until the socket authenticates or recovers, or is gone; it holds one of its source's places till then. */
 type Socket = { conn: Conn; ws: WebSocket; state: ConnState | undefined; alive: boolean; source: string; preAuth: boolean };
 /**
  * `relay`: built by the mesh's first event, and again after one that failed (see `event`). `idle`:
@@ -110,13 +110,49 @@ type Mesh = { relay?: MeshRelay | undefined; sockets: Map<string, Socket>; idle?
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
+const KiB = 1024;
+const MiB = 1024 * KiB;
+
+/**
+ * Bytes one socket may leave unread, and frames it may have waiting, before the relay acts. The
+ * limits are looked at before each write, so one more frame always fits.
+ */
+export const BACKLOG = {
+  /** Before auth: past this the socket is dropped. Only short answers and one `joined` page go out then. */
+  preAuthBytes: 64 * KiB,
+  /** After auth: while more than this is unread, the client's next frames wait, so answers do not pile up. */
+  answerBytes: MiB,
+  /** Frames that wait so, each counted `heldFrameBytes` over its bytes: past this the socket is dropped. */
+  heldBytes: 4 * MiB,
+  heldFrameBytes: 4 * KiB,
+  /**
+   * After auth, everything unread: past this the socket is dropped. A client that reads slowly can
+   * have a full queue on the way at once, 50 messages of up to 1 MiB. Its other answers wait at
+   * `answerBytes`, and one of them, a page of room history included, is about 1 MiB at most. The
+   * rest is room for what the relay sends unasked meanwhile.
+   */
+  maxBytes: 128 * MiB,
+} as const;
+
+/** The largest piece Node reads from a socket at once. */
+const SOCKET_READ_BYTES = 64 * KiB;
+/** A client's ping or pong on the wire: two bytes of header and four of mask before its data. */
+const CONTROL_HEADER_BYTES = 6;
+/** What `ws` reports for a socket that ended without the client's close frame. */
+const ABNORMAL_CLOSURE = 1006;
+const ignore = (): void => undefined;
 
 const STATUS_TEXT = { 400: "Bad Request", 404: "Not Found", 429: "Too Many Requests" } as const;
 
-/** Ends a raw socket with an HTTP error and a JSON body, instead of a WebSocket handshake. */
+/**
+ * Ends a raw socket with an HTTP error and a JSON body, instead of a WebSocket handshake. Once the
+ * answer is written the socket is destroyed: `end` closes only this side, and nothing else would
+ * end a socket whose client keeps its own side open.
+ */
 function refuseUpgrade(socket: Duplex, status: keyof typeof STATUS_TEXT, error: string, retryAfter?: number): void {
   const body = JSON.stringify({ error });
   const retry = retryAfter === undefined ? "" : `Retry-After: ${retryAfter}\r\n`;
+  socket.once("finish", () => socket.destroy());
   socket.end(`HTTP/1.1 ${status} ${STATUS_TEXT[status]}\r\nContent-Type: application/json\r\nConnection: close\r\n${retry}Content-Length: ${body.length}\r\n\r\n${body}`);
 }
 
@@ -244,7 +280,8 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
   const sourceOf = (req: IncomingMessage): string => {
     const forwarded = config.trustProxy === true ? req.headers["x-forwarded-for"] : undefined;
     // The last entry is the one the trusted proxy appended; earlier ones are the client's word.
-    const addr = typeof forwarded === "string" ? forwarded.split(",").at(-1)!.trim() : req.socket.remoteAddress!;
+    // A connection that was reset already has no address left; those share one budget.
+    const addr = typeof forwarded === "string" ? forwarded.split(",").at(-1)!.trim() : (req.socket.remoteAddress ?? "");
     return sourceKey(addr, sourceSecret);
   };
   // CI senders' token keys (SPEC section 18): GitHub's JWKS, from its fixed URL only.
@@ -325,17 +362,29 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
     else db.exec("DELETE FROM relay_node_idle WHERE mesh = ?", id);
     mesh.idle = idle;
   };
+  /**
+   * Lets go of every socket of a mesh that is deleted or shut down: they leave the mesh's map, and a
+   * frame, a waiting request or a close event of theirs is handed to nothing from here on. Each still
+   * gives its place before auth back when it is gone.
+   */
+  const letGo = (sockets: Map<string, Socket>): void => {
+    for (const s of sockets.values()) {
+      s.ws.removeAllListeners("message");
+      s.ws.removeAllListeners("close");
+    }
+    sockets.clear();
+  };
   /** Deletes every mesh idle for longer than `idleDays`; any socket still on it is before auth. */
   const expireIdle = (days: number, now: number): void => {
     for (const row of db.all("SELECT mesh FROM relay_node_idle WHERE since <= ?", now - days * DAY)) {
       const id = String(row["mesh"]);
       db.transaction(() => dropMesh(db, id));
-      for (const s of meshes.get(id)?.sockets.values() ?? []) {
-        s.ws.removeAllListeners("close");
-        s.ws.close(CLOSE.goingAway, "mesh expired");
-        endPreAuth(s);
+      const mesh = meshes.get(id);
+      if (mesh !== undefined) {
+        for (const s of mesh.sockets.values()) s.ws.close(CLOSE.goingAway, "mesh expired");
+        letGo(mesh.sockets);
+        meshes.delete(id);
       }
-      meshes.delete(id);
       log(JSON.stringify({ event: "expired", mesh: id, idleDays: days }));
     }
   };
@@ -383,14 +432,21 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
     if (open === 0) preAuth.delete(source);
     else preAuth.set(source, open);
   };
-  /** A socket that authenticated, recovered, closed or was dropped no longer holds a place. */
+  /**
+   * A socket that authenticated or recovered no longer holds a place, nor does one that is gone. One
+   * the relay only asked to close still does: it stays open until the client answers or time runs out.
+   */
   const endPreAuth = (s: Socket): void => {
     if (!s.preAuth) return;
     s.preAuth = false;
     freePlace(s.source);
   };
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload: LIMITS.frameBytes });
+  // Before auth a socket may send one frame of `preAuthFrameBytes`. `maxPayload` cannot say so (it is
+  // set for the socket's whole life), so its bytes are counted as they arrive: see `count` below.
+  const preAuthBytes = (config.limits?.preAuthFrameBytes ?? LIMITS.preAuthFrameBytes) + SOCKET_READ_BYTES;
+  // Its own set of clients is not kept: a socket leaves it by a close listener that `letGo` takes off.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: LIMITS.frameBytes, clientTracking: false });
   let next = 0;
 
   /** What the event under way has to do once it is committed, and how to undo what it changed in memory. */
@@ -438,7 +494,7 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
           const was = s.state;
           undo.push(() => void (s.state = was));
           s.state = st;
-          if (st.phase !== "pre") after.push(() => endPreAuth(s));
+          if (st.phase === "authed" || st.phase === "recover") after.push(() => endPreAuth(s));
         },
         log: (name, fields) => void after.push(() => log(JSON.stringify({ event: name, mesh: id, ...fields }))),
         allowSource,
@@ -457,11 +513,7 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
   const deleteMesh = (id: string, sockets: Map<string, Socket>): void => {
     dropMesh(db, id);
     after.push(() => {
-      for (const s of sockets.values()) {
-        s.ws.removeAllListeners("message");
-        s.ws.removeAllListeners("close");
-      }
-      sockets.clear();
+      letGo(sockets);
       meshes.delete(id);
     });
   };
@@ -492,50 +544,107 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
   };
 
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    // Node takes its own error listener off an upgraded socket; a reset must not reach the process.
+    socket.on("error", ignore);
     const dial = parseDialPath(pathOf(req.url!));
     if (!dial.ok) return refuseUpgrade(socket, dial.status, dial.error);
     const meshId = dial.meshId;
     const source = sourceOf(req);
     const wait = admitDial(source, Date.now());
     if (wait > 0) return refuseUpgrade(socket, 429, "too many connections from this address; try again later", wait);
-    // A handshake the WebSocket server refuses never reaches the callback; its place is freed
-    // when its socket closes, and no mesh state was built for it.
-    let upgraded = false;
+    // The place is freed with the raw socket, however it ends, unless auth freed it before. A
+    // handshake the WebSocket server refuses never reaches the callback, and no mesh state was
+    // built for it.
+    let entry: Socket | undefined;
     socket.once("close", () => {
-      if (!upgraded) freePlace(source);
+      if (entry === undefined) freePlace(source);
+      else endPreAuth(entry);
     });
     wss.handleUpgrade(req, socket, head, (ws) => {
-      upgraded = true;
       const mesh = meshFor(meshId);
       const id = `${++next}`;
-      const entry: Socket = {
-        ws,
-        state: undefined,
-        alive: true,
-        source,
-        preAuth: true,
-        conn: { id, send: (text) => void after.push(() => ws.send(text)), close: (code, reason) => void after.push(() => ws.close(code, reason)) },
+      // Frames that wait until the client has read what is already on its way to it.
+      let held: string[] = [];
+      let heldBytes = 0;
+      // Set once the relay itself ends the socket: nothing that waits or still arrives counts then.
+      let ended = false;
+      const end = (how: () => void): void => {
+        ended = true;
+        held = [];
+        how();
       };
-      mesh.sockets.set(id, entry);
+      const drop = (): void => end(() => ws.terminate());
       // A client whose frame failed is not left waiting for an answer: it reconnects and may send it
       // again. No later frame of its is taken on this socket, or that one would then be out of order.
-      const failed = (): void => {
-        ws.removeAllListeners("message");
-        ws.close(CLOSE.failed, "relay error");
+      const failed = (): void => end(() => ws.close(CLOSE.failed, "relay error"));
+      const heldSize = (text: string): number => Buffer.byteLength(text) + BACKLOG.heldFrameBytes;
+      // A socket that is destroyed reports it to `ws` a little later.
+      const open = (): boolean => ws.readyState === ws.OPEN && !socket.destroyed;
+      const room = (): boolean => open() && ws.bufferedAmount <= BACKLOG.answerBytes;
+      const handle = (text: string): void => {
+        if (!event(meshId, mesh, (r) => r.onMessage(entry!.conn, text))) failed();
       };
+      /**
+       * Handles waiting frames in order while `more` says so. The mesh's map is the one record of
+       * which sockets the relay still knows: a socket leaves it when the relay is told that it
+       * closed, and all of them do before their mesh leaves memory.
+       */
+      const release = (more: () => boolean): void => {
+        while (held.length > 0 && mesh.sockets.has(id) && more()) {
+          const text = held.shift()!;
+          heldBytes -= heldSize(text);
+          handle(text);
+        }
+      };
+      // Called after each write, a failed one too: then the socket is not open, or about to close.
+      const drain = (err?: Error | null): void => {
+        if (!err) release(room);
+      };
+      const send = (text: string): void => {
+        if (!open()) return;
+        if (ws.bufferedAmount > (entry!.preAuth ? BACKLOG.preAuthBytes : BACKLOG.maxBytes)) drop();
+        else ws.send(text, drain);
+      };
+      entry = { ws, state: undefined, alive: true, source, preAuth: true, conn: { id, send: (text) => void after.push(() => send(text)), close: (code, reason) => void after.push(() => end(() => ws.close(code, reason))) } };
+      mesh.sockets.set(id, entry);
+      // Before auth: bytes that have arrived since the last whole message. Put before the WebSocket
+      // server's own listener, so a message in this piece starts the count again.
+      let unparsed = 0;
+      const count = (piece: Buffer): void => {
+        if (!entry!.preAuth) socket.off("data", count);
+        else if ((unparsed += piece.length) > preAuthBytes) drop();
+      };
+      socket.prependListener("data", count);
+      const control = (data: Buffer): void => void (unparsed -= CONTROL_HEADER_BYTES + data.length);
+      // The WebSocket server closes a socket that breaks the protocol; it only reports it here.
+      ws.on("error", ignore);
       ws.on("message", (data: Buffer, isBinary: boolean) => {
-        if (isBinary) ws.close(CLOSE.textOnly, "text frames only");
-        else if (!event(meshId, mesh, (r) => r.onMessage(entry.conn, data.toString("utf8")))) failed();
+        unparsed = 0;
+        if (ended) return;
+        if (isBinary) return end(() => ws.close(CLOSE.textOnly, "text frames only"));
+        const text = data.toString("utf8");
+        if (held.length === 0 && room()) return handle(text);
+        held.push(text);
+        heldBytes += heldSize(text);
+        if (heldBytes > BACKLOG.heldBytes) drop();
       });
-      ws.on("pong", () => void (entry.alive = true));
-      ws.on("close", () => {
+      ws.on("ping", control);
+      ws.on("pong", (data: Buffer) => {
+        entry!.alive = true;
+        control(data);
+      });
+      ws.on("close", (code: number) => {
+        // A client that closed properly had sent these before, its `bye` among them, so they count,
+        // though nothing goes back. What waited on a connection that broke is dropped.
+        if (code !== ABNORMAL_CLOSURE) release(() => true);
+        // One of them can have deleted the mesh.
+        if (!mesh.sockets.has(id)) return;
         // When this fails, the next event's relay finds the socket gone and marks its session offline.
-        event(meshId, mesh, (r) => r.onClose(entry.conn));
-        endPreAuth(entry);
+        event(meshId, mesh, (r) => r.onClose(entry!.conn));
         mesh.sockets.delete(id);
         dropUnused(meshId, mesh);
       });
-      if (!event(meshId, mesh, (r) => r.onOpen(entry.conn, { source }))) {
+      if (!event(meshId, mesh, (r) => r.onOpen(entry!.conn, { source }))) {
         mesh.sockets.delete(id);
         failed();
       }
@@ -579,14 +688,15 @@ export async function start(config: StartConfig): Promise<RunningRelay> {
     close: async () => {
       clearInterval(tick);
       clearInterval(heartbeat);
-      // Sessions go offline now, while the database is still open; the late close events are ignored.
+      // Sessions go offline now, while the database is still open; nothing that comes later is handled.
       for (const [id, m] of meshes) {
         for (const s of m.sockets.values()) {
-          s.ws.removeAllListeners("close");
           event(id, m, (r) => r.onClose(s.conn));
           s.ws.terminate();
         }
+        letGo(m.sockets);
       }
+      meshes.clear();
       wss.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       raw.close();

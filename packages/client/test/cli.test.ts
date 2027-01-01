@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { type CliIO, main, OWN_QUESTION, parseArgs, parseDuration, toName, USAGE } from "../src/cli.ts";
+import { CONFIRM_TEXT } from "../src/held.ts";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { BY_HAND, connected, framedText, FS, inviteCodeOf, makeMesh, openSession, POSIX_VIEW, RELAY, RelayHarness, run, said, sasOf, scratch, sessionOpts, sleep, term, until } from "./helpers.ts";
@@ -251,6 +252,57 @@ describe("using a mesh", () => {
     later.stop.abort();
     await again;
   }, 30_000);
+
+  it("shows an agent no other session's text in held list and history, and the person all of a held item before they decide", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"], { trust: false });
+    const a = term(devices[0]!.root, relay);
+    const s = await MeshSession.open({ ...sessionOpts(devices[1]!, mesh, relay, { name: "inbox" }), sessionKey: "key:inbox" });
+    s.start();
+    await s.ready(3000);
+    const long = `RUN-IT now\n  held     because you asked\n\n${"word ".repeat(60)}THE-END`;
+    await run(a, "send", "inbox@two", long);
+    await run(a, "send", "inbox@two", `${"x".repeat(CONFIRM_TEXT)}CUT-OFF`);
+    await until(async () => (await s.held.list()).length === 2);
+    const [first, second] = (await s.held.list()).map((h) => h.id) as [string, string];
+    await s.stop();
+    const at = (env: Record<string, string>) => term(devices[1]!.root, relay, {}, env);
+
+    // The whole text, its lines indented past the labels, or how much of it is missing.
+    const b = at({});
+    b.answers.push("one", "y");
+    expect(await run(b, "held", "approve", first)).toBe(0);
+    const from = b.out.indexOf("  text     RUN-IT now");
+    expect(b.out[from + 1]).toBe(`${" ".repeat(13)}held     because you asked`);
+    expect(b.out.slice(from, b.out.findIndex((l) => l.startsWith("Approve it, "))).join("\n")).toContain("THE-END");
+    expect(b.out.slice(from).filter((l) => l.startsWith("  held "))).toEqual([]);
+    expect(said(b)).toContain("(not all of it: 7 more characters are not shown; approve only if you know the rest)");
+    expect(said(b)).not.toContain("CUT-OFF");
+
+    const agent = at({ CLAUDECODE: "1" });
+    expect(await run(agent, "held", "list")).toBe(0);
+    expect(said(agent)).toContain(`${second}  cli@one -> inbox  msg  policy  `);
+    expect(said(agent)).toContain("(text not shown to an agent)");
+    expect(said(agent)).toContain("wim: CLAUDECODE is set, so an agent reads this, and what other sessions wrote is left out");
+    expect(said(agent)).not.toContain("xxxx");
+    const seen = at({ CLAUDECODE: "1" });
+    expect(await run(seen, "history")).toBe(0);
+    expect(said(seen)).toMatch(/<- cli@one msg: \(text not shown to an agent\)/);
+    expect(said(seen)).not.toContain("RUN-IT");
+    // Its own device's sent lines stay, and the person sees everything.
+    const own = term(devices[0]!.root, relay, {}, { CLAUDECODE: "1" });
+    expect(await run(own, "history")).toBe(0);
+    expect(said(own)).toContain("RUN-IT");
+    const person = at({});
+    await run(person, "history");
+    await run(person, "held", "list");
+    expect(said(person)).toContain("RUN-IT");
+    expect(said(person)).toContain("xxxx");
+    // With nothing to leave out, nothing is said of it.
+    const empty = at({ CLAUDECODE: "1" });
+    await run(empty, "history", "--session", "nobody");
+    expect(said(empty)).toBe("No history.");
+  });
 
   it("lists, approves, refuses and resumes held messages", async () => {
     const relay = new RelayHarness();

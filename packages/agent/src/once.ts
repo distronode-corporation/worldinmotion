@@ -7,6 +7,7 @@
 // deployment by hand: no mesh, no sender check, no limits beyond the runner's own.
 
 import type { WorkerConfig } from "./config.ts";
+import { STATE_DIR_ENV } from "./workdir.ts";
 import { RUNNER_EXIT, RUNNER_MAX_BYTES, RUNNER_MAX_REQUEST_BYTES, runJob, runnerEnv, type RunDeps, type RunnerOutcome, type RunnerRequest } from "./runner.ts";
 
 /** Parses a runner request (the contract's stdin), or says what is wrong with it. */
@@ -70,7 +71,7 @@ export async function runOnce(config: WorkerConfig, stdin: string, io: OnceIO, d
     args: config.runner.args,
     timeoutMs: config.runner.timeoutSeconds * 1000,
     killGraceMs: config.runner.killGraceSeconds * 1000,
-    env: runnerEnv(io.env, config.runner.passEnv),
+    env: runnerEnv(io.env, [...config.runner.passEnv, STATE_DIR_ENV]),
   };
   const outcome = await runJob(spec, req, { ...deps, log: io.err, ...(config.runner.logStderr ? { stderr: (line: string) => io.err(`runner: ${line}`) } : {}) });
   if (outcome.kind === "answered") {

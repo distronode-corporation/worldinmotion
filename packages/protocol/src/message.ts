@@ -4,7 +4,7 @@
 
 import { z } from "zod";
 import { findSecrets } from "./agent.ts";
-import { b64u, bytesEqual, canon, canonBytes, fitsUtf8, fromUtf8, hash, sha256, utf8 } from "./encoding.ts";
+import { b64u, canon, canonBytes, fitsUtf8, fromUtf8, hash, isCanonical, sha256, utf8 } from "./encoding.ts";
 import { sendFrameSchema, type Box, type SendFrame } from "./frames.ts";
 import { deviceIdFromSignPub, ulid } from "./ids.ts";
 import { parseJson } from "./json.ts";
@@ -537,15 +537,6 @@ function checkFrame(
   if (box === undefined) return fail("no_box");
   if (!("s" in box) && ctx.legacy === false) return fail("legacy_box");
   return ok({ f, req: { mesh: roster.mesh, sender: sender.id, recipient: me.deviceId, senderBox: b64u.decode(sender.box), box, aad: headerAad(f) } });
-}
-
-/** Whether `bytes` are the canonical encoding of `value`; false for a value that has none. */
-function isCanonical(value: unknown, bytes: Uint8Array): boolean {
-  try {
-    return bytesEqual(canonBytes(value), bytes);
-  } catch {
-    return false;
-  }
 }
 
 /** The checks after decryption: the plaintext is canonical and repeats the header's fields. */

@@ -325,6 +325,24 @@ describe("busy files on Windows", () => {
   });
 });
 
+describe("a spool file whose read fails", () => {
+  it("stays once the cursor passed it while the items after it go on, and is kept for the inbox once it can be read", async () => {
+    const spool = await Spool.open(join(await scratch("eio"), "spool"), FS, 0);
+    for (let i = 1; i <= 3; i++) await spool.write({ kind: "msg", from: "x@two", device: "d", id: `0${i}`, at: 1, rendered: `secret ${i}`, relayed: true });
+    await spool.take(2);
+    const sweep = async () => (await spool.sweep()).map((i) => i.id);
+    const first = join(spool.dir, "000000000001.json");
+    fsOps.readFile = async (path) => (path === first ? Promise.reject(Object.assign(new Error("EIO: read"), { code: "EIO" })) : real.readFile(path));
+    expect(await sweep()).toEqual(["02"]);
+    await spool.take(3);
+    expect(await sweep()).toEqual(["03"]);
+    expect(existsSync(first)).toBe(true);
+    fsOps.readFile = real.readFile;
+    expect(await sweep()).toEqual(["01"]);
+    expect((await spool.relayed()).map((i) => i.id)).toEqual(["01", "02", "03"]);
+  });
+});
+
 describe("lock takeover", () => {
   it("claimLock leaves alone a lock file that another process is still writing", async () => {
     const dir = await scratch();

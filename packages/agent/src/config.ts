@@ -86,7 +86,7 @@ const ConfigSchema = z
       timeoutSeconds: z.number().positive().max(86_400).default(1800),
       /** After the timeout: SIGTERM to the runner's process group, then SIGKILL this much later. */
       killGraceSeconds: z.number().nonnegative().max(600).default(15),
-      /** The only environment variables the runner inherits from the worker. */
+      /** The only environment variables the runner inherits from the worker, beside STATE_DIR_ENV (workdir.ts). */
       passEnv: z.array(EnvName).default(DEFAULT_PASS_ENV),
       /** Copy the runner's stderr to the worker's log (capped per line). */
       logStderr: z.boolean().default(true),

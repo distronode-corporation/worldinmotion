@@ -54,6 +54,8 @@ export type SessionState = {
   cwd?: string;
   /** Set while the state is one that came from the copy, as session.json was lost, until that was said. */
   restored?: Lost | undefined;
+  /** Until when what this session sends is derived from information its agent was handed (SPEC section 6a). */
+  derivedUntil?: number;
   /** Set once the session said `bye { ended: true }`: the relay keeps it only as a tombstone. */
   ended?: true;
 };
@@ -154,6 +156,7 @@ export function parseSessionState(raw: unknown): SessionState | undefined {
     ...(Array.isArray(s.claims) ? { claims: parseClaims(s.claims) } : {}),
     ...(typeof s.cwd === "string" ? { cwd: s.cwd } : {}),
     ...(s.restored === "gone" || s.restored === "damaged" ? { restored: s.restored } : {}),
+    ...(int(s.derivedUntil) > 0 ? { derivedUntil: int(s.derivedUntil) } : {}),
     ...(s.ended === true ? { ended: true as const } : {}),
   };
 }
@@ -338,7 +341,8 @@ export class SessionFiles {
    * session.json. After a stop between the two, session.json is whole, and it is what counts.
    */
   async save(state: SessionState): Promise<void> {
-    const { seq: _seq, cursor: _cursor, spool: _spool, ...rest } = state;
+    // `derivedUntil` moves with each message that informs, and whoever goes on from the copy starts it anew (hold).
+    const { seq: _seq, cursor: _cursor, spool: _spool, derivedUntil: _derived, ...rest } = state;
     const text = JSON.stringify(rest);
     if (text !== this.copied) {
       await writeJson(this.copyPath, state, this.env);

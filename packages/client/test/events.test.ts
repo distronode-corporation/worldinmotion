@@ -44,7 +44,7 @@ function heldReadFails(dir: string): { next: Promise<void> } {
 }
 
 /** Runs the events process for device `d` in-process and collects its lines. */
-async function start(d: TestDevice, mesh: string, relay: RelayHarness, extra: { name?: string; answerMs?: number; pollMs?: number } = {}) {
+async function start(d: TestDevice, mesh: string, relay: RelayHarness, extra: { name?: string; answerMs?: number; pollMs?: number; agent?: string } = {}) {
   const lines: Line[] = [];
   const input = new PassThrough();
   const stop = new AbortController();
@@ -62,6 +62,7 @@ async function start(d: TestDevice, mesh: string, relay: RelayHarness, extra: { 
     now: Date.now,
     pollMs: extra.pollMs ?? 20,
     leasePollMs: 40,
+    ...(extra.agent === undefined ? {} : { agent: extra.agent }),
   });
   cleanup.push(async () => {
     stop.abort();
@@ -82,6 +83,37 @@ async function start(d: TestDevice, mesh: string, relay: RelayHarness, extra: { 
 }
 
 describe("wim events --json", () => {
+  it("gives an agent that runs it no text another session wrote: held, live, or from history", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two", "three"]);
+    const sender = await openSession(devices[1]!, mesh, relay, { name: "peer" });
+    const stranger = await openSession(devices[2]!, mesh, relay, { name: "stranger" });
+    await new MeshFiles(devices[0]!.home.meshDir(mesh), FS).updateConfig((c) => ({ ...c, policy: { ...c.policy, [devices[2]!.device.id]: "hold" } }));
+    const inbox = await openSession(devices[0]!, mesh, relay, { name: "inbox" });
+    cleanup.push(() => sender.stop(), () => stranger.stop(), () => inbox.stop());
+    for (const agent of ["CLAUDECODE", undefined]) {
+      const e = await start(devices[0]!, mesh, relay, agent === undefined ? { name: "person" } : { agent });
+      const word = `WORDS-${agent ?? "person"}`;
+      const file = join(await scratch(word), `${word}.txt`);
+      await fs.writeFile(file, "x");
+      await sender.send("inbox@one", `live ${word}`);
+      await stranger.send("inbox@one", `held ${word}`);
+      await sender.sendFile("inbox@one", file);
+      await inbox.send("peer@two", `own ${word}`);
+      await until(() => e.of("held").length >= 1 && e.of("message").filter((m) => m["dir"] === "in").length >= 2 && e.of("message").some((m) => m["dir"] === "out"));
+      await e.request("history", { session: "inbox@one" });
+      await e.request("snapshot");
+      const all = JSON.stringify(e.lines);
+      // What this device sent itself stays.
+      expect(all).toContain(`own ${word}`);
+      for (const text of [`live ${word}`, `held ${word}`, `${word}.txt`]) expect(all.includes(text), `${agent} ${text}`).toBe(agent === undefined);
+      expect(all.includes("(text not shown to an agent)")).toBe(agent !== undefined);
+      e.stop.abort();
+      await e.running;
+      await e.session.stop();
+    }
+  });
+
   it("says hello, reports the connection and a snapshot, and answers snapshot requests", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);

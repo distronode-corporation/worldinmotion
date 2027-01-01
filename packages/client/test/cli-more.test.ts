@@ -119,6 +119,25 @@ describe("more command paths", () => {
     expect(await watching).toBe(0);
   });
 
+  it("shows an agent that runs watch each message in its frame, and a person the bare line", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const a = await openSession(devices[0]!, mesh, relay, { name: "a" });
+    for (const agent of [true, false]) {
+      const w = term(devices[1]!.root, relay, {}, agent ? { CLAUDECODE: "1" } : {});
+      const watching = run(w, "watch");
+      await until(() => w.out.some((l) => l.startsWith("Watching as cli@two")));
+      await a.send("cli@two", "bare text");
+      await until(() => w.out.some((l) => l.includes("bare text")));
+      const shown = w.out.find((l) => l.includes("bare text"))!;
+      if (agent) expect(shown).toMatch(/^<<<wim-message [^]*bare text/);
+      else expect(shown).toMatch(/a@one.*: bare text$/);
+      w.stop.abort();
+      expect(await watching).toBe(0);
+    }
+    await a.stop();
+  });
+
   it("words held resume results and history of sessions without an address", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
@@ -194,6 +213,50 @@ describe("more command paths", () => {
     const f = term(devices[1]!.root, relay);
     expect(await run(f, "doctor")).toBe(1);
     expect(said(f)).toMatch(/the roster forked at seq 2/);
+  });
+
+  it("shows the new recovery code when the outcome is unknown, and says to keep both", async () => {
+    const relay = new RelayHarness();
+    const { recoveryCode } = await makeMesh(relay, ["lost"]);
+    const t = term(await scratch("cli-rec4"), relay, {
+      dialer: async (url, o) => {
+        if (relay.sentByClients.some((f) => f.startsWith('{"t":"roster.publish"') && f.includes('"recovery-2"'))) throw new Error("connect ECONNREFUSED");
+        const sock = await relay.dialer(url, o);
+        return { ...sock, onClose: (cb) => sock.onClose((_c, r) => cb(1006, r)) };
+      },
+    });
+    relay.toClient = (text) => (relay.sentByClients.at(-1)!.startsWith('{"t":"roster.publish"') ? undefined : text);
+    t.answers.push("yes");
+    expect(await run(t, "recover", recoveryCode!, "--relay", RELAY)).toBe(1);
+    expect(said(t)).toContain("wim: the relay closed the recovery connection (1006).");
+    expect(said(t)).toMatch(/Keep both codes/);
+    expect(said(t)).toMatch(/^ {2}wimrec1_/m);
+    expect(said(t)).not.toMatch(/Recovered mesh/);
+  });
+
+  it("says that the recovery worked when only saving it here failed, and the new code finishes it", async () => {
+    const relay = new RelayHarness();
+    const { mesh, recoveryCode } = await makeMesh(relay, ["lost", "gone"]);
+    const root = await scratch("cli-rec5");
+    const blocked = join(root, "meshes", mesh);
+    const t = term(root, relay, {
+      prompt: async () => {
+        // The mesh's directory cannot be made once a file has its name.
+        await fs.mkdir(join(root, "meshes"), { recursive: true });
+        await fs.writeFile(blocked, "");
+        return "yes";
+      },
+    });
+    expect(await run(t, "recover", recoveryCode!, "--relay", RELAY, "--revoke", "gone")).toBe(1);
+    expect(said(t)).toContain("wim: the relay has the recovery roster, but this device could not save the mesh: ");
+    expect(said(t)).toContain("The recovery worked at the relay");
+    expect(said(t)).toMatch(/Keep the new code below, repair the disk/);
+    expect(said(t)).not.toMatch(/both codes|not known here/);
+    await fs.rm(blocked);
+    const again = term(root, relay);
+    again.answers.push("yes");
+    expect(await run(again, "recover", /^ {2}(wimrec1_\S+)$/m.exec(said(t))![1]!, "--relay", RELAY)).toBe(0);
+    expect(said(again)).toMatch(/Recovered mesh/);
   });
 
   it("recovers through a relay that allows it, confirming with the person", async () => {

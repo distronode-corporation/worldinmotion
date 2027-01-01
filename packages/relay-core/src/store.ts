@@ -26,6 +26,9 @@ export type ForkRow = { at: number; seq: number; kind: "evidence" | "pin"; signe
 /** The most fork rows one sweep of a mesh removes (`MeshStore.trimForks`). */
 export const FORK_SWEEP_BATCH = 1000;
 
+/** How many of one device's ended sessions beyond the cap (`endedPerDevice`) are forgotten at once: few, since each takes several statements and holds up every mesh of the relay. */
+export const ENDED_TRIM_BATCH = 100;
+
 /**
  * A registered invite. The relay knows only its id and expiry. `pinSeq` is the relay's newest
  * roster seq when the invite was registered, where the `joined` chain starts. `joiner` is the

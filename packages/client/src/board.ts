@@ -17,7 +17,7 @@ import { readJson, withLock, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
 import { isStalePeer, policyLevel } from "./render.ts";
 import { listSessions, SessionFiles } from "./session.ts";
-import { byNeed, pendingTask, readSaid, readWork, shown, stateText, wordsText, type Shown } from "./work.ts";
+import { byNeed, pendingTask, readSaid, readWork, shown, stateText, unsaid, wordsText, type Shown } from "./work.ts";
 
 export const BOARD_USAGE = "wim board [--watch] [--json] | wim board on [--language <language>] | wim board off | wim board share on|off | wim board slots <device> <n>";
 
@@ -249,6 +249,8 @@ export type BoardDeps = {
   signal: AbortSignal;
   /** Resolves after `ms`, or as soon as the command is stopped. */
   pause: (ms: number) => Promise<void>;
+  /** An agent runs this: the other agents' lines are left out, as `wim held list` leaves out text. */
+  agent: boolean;
   /** Throws unless a person runs this at their own terminal. */
   person: (command: string) => void;
   /** Checks that the state directory may be written. */
@@ -315,7 +317,8 @@ async function look(d: BoardDeps, files: MeshFiles, device: string, devices: Rea
   const peers = others?.isOpen() === true ? others.rows() : undefined;
   const scope = peers !== undefined ? "This computer, and what your other devices share with it." : others === undefined ? `This computer only: ${why}` : RELAY_DOWN;
   const now = d.now();
-  const { all, hidden, settings, slots } = await readBoard({ root: d.root, files, device, devices, peers, env: d.fsEnv, now, home: d.homedir });
+  const { all: groups, hidden, settings, slots } = await readBoard({ root: d.root, files, device, devices, peers, env: d.fsEnv, now, home: d.homedir });
+  const all = d.agent ? groups.map((g) => ({ ...g, rows: g.rows.map((r) => ({ ...r, work: unsaid(r.work) })) })) : groups;
   if (d.flags.has("json")) {
     const sessions = byNeed(all.flatMap((g) => g.rows));
     // The last sign of life moves all the time: with `--watch` it alone is no change to print.

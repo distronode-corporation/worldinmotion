@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { PLACEHOLDER, placeholders } from "../src/doctor.ts";
-import { allowProblem, initNotes, privilegedTemplate, workerTemplate, type InitOptions } from "../src/init.ts";
+import { allowProblem, initNotes, privilegedTemplate, runnerTemplate, workerTemplate, type InitOptions } from "../src/init.ts";
 
 const SELF = "S".repeat(22);
 const LAPTOP = "L".repeat(22);
@@ -25,6 +25,8 @@ const base: InitOptions = {
   auth: "api-key",
   wim: ["/usr/bin/node", "/opt/wim/wim.mjs"],
   ledgerPath: "/var/lib/w/ledger.json",
+  runnerPath: "/var/lib/w/runner.json",
+  cwd: "/var/lib/w/work",
   launcher: "/usr/local/sbin/runner",
   recipient: { home: "/var/lib/wim-agent/.wim", mesh: "m1", address: "worker@worker-box", user: "wim-agent" },
 };
@@ -46,7 +48,7 @@ describe("allowProblem", () => {
 describe("workerTemplate", () => {
   it("direct: runs this wim's own runner, and is a valid config as written", () => {
     const t = workerTemplate({ ...base, room: "#agents", profiles: ["a", "b"], wakeFile: "/home/w/.wake" });
-    expect(t["runner"]).toMatchObject({ command: "/usr/bin/node", args: ["/opt/wim/wim.mjs", "agent", "runner"] });
+    expect(t["runner"]).toMatchObject({ command: "/usr/bin/node", args: ["/opt/wim/wim.mjs", "agent", "runner", "--config", "/var/lib/w/runner.json"] });
     expect(placeholders(t)).toEqual([]);
     const c = loadConfig(t);
     expect(c.wake).toEqual({ mode: "local", codeFile: "/home/w/.wake" });
@@ -74,6 +76,13 @@ describe("workerTemplate", () => {
     expect(c.runner.passEnv).not.toContain("ANTHROPIC_API_KEY");
     // Longer than the privileged runner's lock wait and job, which answers its own timeout.
     expect(c.runner.timeoutSeconds).toBe(2760);
+  });
+});
+
+describe("runnerTemplate", () => {
+  it("names the one directory a job may read, and the profiles when there are any", () => {
+    expect(runnerTemplate(base)).toEqual({ cwd: "/var/lib/w/work" });
+    expect(runnerTemplate({ ...base, profiles: ["a", "b"] })).toEqual({ cwd: "/var/lib/w/work", profiles: { a: {}, b: {} } });
   });
 });
 
@@ -118,6 +127,8 @@ describe("initNotes", () => {
     const lines = initNotes(base, "w.json", ["senders.devices[0]"]);
     expect(lines).toContain(`  ${LAPTOP}  laptop`);
     expect(lines.join("\n")).not.toContain(SELF);
+    expect(lines.join("\n")).toContain("A job can read the files under /var/lib/w/work and nothing else");
+    expect(initNotes({ ...base, mode: "privileged" }, "w.json", []).join("\n")).not.toContain("A job can read");
     expect(lines).toContain("Still to fill in: senders.devices[0].");
   });
   it("says how to add a device when there is none", () => {

@@ -269,6 +269,11 @@ describe("cards", () => {
     expect(await readBranch(join(root, "wt"))).toBe("wt-branch");
     await fs.writeFile(join(root, "wt", ".git"), `gitdir: ${join(root, "gitdirs", "wt")}\n`);
     expect(await readBranch(join(root, "wt"))).toBe("wt-branch");
+    // A pointer to a network path is not followed: on Windows, reading it would contact that host.
+    for (const slashes of ["//", "\\\\"]) {
+      await fs.writeFile(join(root, "wt", ".git"), `gitdir: ${slashes}${join(root, "gitdirs", "wt").replace(/^[\\/]+/, "")}\n`);
+      expect(await readBranch(join(root, "wt"))).toBeUndefined();
+    }
     await fs.mkdir(join(root, "odd"), { recursive: true });
     await fs.writeFile(join(root, "odd", ".git"), "nothing useful");
     await fs.mkdir(join(root, "odd2", ".git"), { recursive: true });

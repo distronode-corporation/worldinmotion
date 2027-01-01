@@ -55,7 +55,7 @@ async function make(extra: Record<string, unknown> = {}, opts: { outcome?: Runne
     io,
     ledger,
     ...(opts.code === undefined ? {} : { code: opts.code }),
-    env: { PATH: "/bin", HOME: "/home/w", ANTHROPIC_API_KEY: "k", WAKE: CODE, OTHER: "x" },
+    env: { PATH: "/bin", HOME: "/home/w", ANTHROPIC_API_KEY: "k", WAKE: CODE, OTHER: "x", WIM_AGENT_STATE_DIR: "/home/w/wim" },
     now: c.now,
     log: (l) => logs.push(l),
     run: async (spec, req, deps) => {
@@ -306,7 +306,8 @@ describe("limits", () => {
   it("uses the runner timeout and spec from the config, and only passEnv", async () => {
     const w = await make({ runner: { command: "/opt/r", args: ["--x"], timeoutSeconds: 30, killGraceSeconds: 2, passEnv: ["PATH", "NOPE"] } });
     await w.send(item());
-    expect(w.runs[0]!.spec).toEqual({ command: "/opt/r", args: ["--x"], timeoutMs: 30_000, killGraceMs: 2000, env: { PATH: "/bin" } });
+    // Beside passEnv, the runner is told where the worker's state is, so it can keep a job out of it.
+    expect(w.runs[0]!.spec).toEqual({ command: "/opt/r", args: ["--x"], timeoutMs: 30_000, killGraceMs: 2000, env: { PATH: "/bin", WIM_AGENT_STATE_DIR: "/home/w/wim" } });
   });
 
   it("ends a task's job by its deadline when that is sooner, and skips one already past", async () => {

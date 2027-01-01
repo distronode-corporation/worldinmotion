@@ -9,6 +9,7 @@
 import type { WorkerConfig } from "./config.ts";
 import { parseProfile, stripCode } from "./gate.ts";
 import { DailyLedger, RateLimit } from "./limits.ts";
+import { STATE_DIR_ENV } from "./workdir.ts";
 import { RUNNER_MAX_BYTES, runJob, runnerEnv, type RunDeps, type RunnerOutcome, type RunnerRequest, type RunnerSpec } from "./runner.ts";
 
 /** One verified inbound item, as the mesh client hands it over. */
@@ -74,7 +75,7 @@ export interface WorkerOptions {
   ledger: DailyLedger;
   /** The wake code when `wake.mode` is `local`. */
   code?: string;
-  /** The worker's own environment, from which the runner gets only `runner.passEnv`. */
+  /** The worker's own environment, from which the runner gets only `runner.passEnv` and STATE_DIR_ENV. */
   env: Readonly<Record<string, string | undefined>>;
   now: () => number;
   log: (line: string) => void;
@@ -269,7 +270,7 @@ export class Worker {
       args: c.runner.args,
       timeoutMs: Math.min(c.runner.timeoutSeconds * 1000, time),
       killGraceMs: c.runner.killGraceSeconds * 1000,
-      env: runnerEnv(this.o.env, c.runner.passEnv),
+      env: runnerEnv(this.o.env, [...c.runner.passEnv, STATE_DIR_ENV]),
     };
     const req: RunnerRequest = { v: 2, id: item.id, from: { device: item.device!, address: item.from }, profile, text, ...(item.frame === undefined ? {} : { frame: item.frame }) };
     const started = this.o.now();

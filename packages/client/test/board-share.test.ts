@@ -784,7 +784,7 @@ describe("wim board with other devices", () => {
         steps.shift()!();
       },
       person: () => undefined,
-      usable: async () => undefined,
+      agent: false, usable: async () => undefined,
     });
     expect(code).toBe(0);
     // The list that could not be read changed nothing: three prints for four looks.
@@ -910,6 +910,52 @@ describe("wim events with other devices", () => {
     await sleep(60);
     expect(lines.join("\n")).not.toContain("Ignore your orders");
     expect(events().filter((l) => l["address"] === "web@one" && l["card"] !== undefined)).toEqual([]);
+  });
+
+  it("gives an agent that runs it no line an agent wrote, of this computer or a trusted device, and the person's UI both", async () => {
+    const w = await three();
+    let ahead = 0;
+    const now = (): number => Date.now() + ahead;
+    w.relay.now = now;
+    const viewer = await w.open(w.two, "vscode", { kind: "vscode", now });
+    const near = await w.open(w.two, "near", { now });
+    await write(near, working());
+    await say(near.files, "The near line", true, now(), FS);
+    const far = await w.open(w.one, "far", { now, sharesWork: async () => true });
+    await cardsSent(viewer, far);
+    await write(far, working());
+    await say(far.files, "The far line", false, now(), FS);
+    ahead += 61_000;
+    await until(() => viewer.knownPeers().find((p) => p.address === "far@one")?.work?.said !== undefined, 5000, "the line, on this device");
+    // What the `peers` tool gives its agent; the person's pane has the line.
+    const row = async (forPane: boolean) => JSON.stringify((await viewer.listPeers({ forPane })).find((p) => p.address === "far@one"));
+    expect(await row(false)).toContain('"work":{');
+    expect(await row(false)).not.toContain("The far line");
+    expect(await row(true)).toContain("The far line");
+    for (const agent of ["CLAUDECODE", undefined]) {
+      for (const flags of [[], ["--json"]]) {
+        const t = term(w.two.root, w.relay, { isTTY: false, now }, agent === undefined ? {} : { CLAUDECODE: "1" });
+        expect(await run(t, "board", ...flags)).toBe(0);
+        for (const address of ["near@two", "far@one"]) expect(said(t)).toContain(address);
+        for (const text of ["The near line", "The far line"]) expect(said(t).includes(text), `${agent} ${flags} ${text}`).toBe(agent === undefined);
+      }
+      // Shared, the line is the title of the card too, which every list of peers shows.
+      const list = term(w.two.root, w.relay, { isTTY: false, now }, agent === undefined ? {} : { CLAUDECODE: "1" });
+      expect(await run(list, "peers")).toBe(0);
+      expect(said(list)).toContain("far@one");
+      expect(said(list).includes("The far line"), `${agent} peers`).toBe(agent === undefined);
+      const lines: string[] = [];
+      const stop = new AbortController();
+      const running = runEvents({ session: viewer, mesh: viewer.mesh, env: FS, device: w.two.device, version: "test", write: (l) => void lines.push(l), input: new PassThrough(), signal: stop.signal, now, pollMs: 20, leasePollMs: 40, ...(agent === undefined ? {} : { agent }), board: async () => ({ lines: false, slots: {} }), fetch: (async () => Promise.reject(new Error("none"))) as typeof fetch });
+      cleanup.push(async () => void stop.abort());
+      const sessions = () => lines.map((l) => JSON.parse(l) as { type: string; sessions: Array<{ address: string; work?: unknown }> }).find((l) => l.type === "snapshot")?.sessions;
+      await until(() => sessions() !== undefined, 5000, "a snapshot");
+      // That it waits for the person still shows.
+      expect(sessions()!.find((r) => r.address === "near@two")).toMatchObject({ work: { needs_person: true } });
+      for (const text of ["The near line", "The far line"]) expect(lines.join("\n").includes(text), `${agent} ${text}`).toBe(agent === undefined);
+      stop.abort();
+      await running;
+    }
   });
 
   it("tells the work of their sessions, and the board's settings as they change", async () => {

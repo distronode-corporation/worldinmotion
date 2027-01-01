@@ -27,6 +27,18 @@ export function canonBytes(value: unknown): Uint8Array {
   return utf8(canon(value));
 }
 
+/**
+ * Whether `bytes` are the canonical encoding of `value`, for a value that came off the wire. Never
+ * throws: a value that `canon` refuses has no canonical encoding.
+ */
+export function isCanonical(value: unknown, bytes: Uint8Array): boolean {
+  try {
+    return bytesEqual(canonBytes(value), bytes);
+  } catch {
+    return false;
+  }
+}
+
 // Deep enough for every protocol object, shallow enough that hostile input cannot exhaust the stack.
 const MAX_DEPTH = 64;
 

@@ -29,8 +29,10 @@ export async function readBranch(cwd: string): Promise<string | undefined> {
       // A worktree or submodule has a `.git` file naming the real git directory.
       const pointer = await readText(dotGit).catch(() => undefined);
       const m = pointer === undefined ? null : /^gitdir: (.+)$/m.exec(pointer);
-      if (m !== null) {
-        const gitdir = isAbsolute(m[1]!.trim()) ? m[1]!.trim() : join(dir, m[1]!.trim());
+      const named = m?.[1]!.trim();
+      // Only a path on this computer is read.
+      if (named !== undefined && !/^[\\/]{2}/.test(named)) {
+        const gitdir = isAbsolute(named) ? named : join(dir, named);
         head = await readText(join(gitdir, "HEAD")).catch(() => undefined);
       }
     }

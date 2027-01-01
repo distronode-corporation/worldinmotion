@@ -22,7 +22,7 @@ import {
 } from "@worldinmotion/protocol";
 import { ClientError, relayRefusal } from "./client.ts";
 import { SetupError } from "./errors.ts";
-import { errorFor, type Link } from "./wire.ts";
+import { checkDialable, errorFor, WireError, type Link } from "./wire.ts";
 
 /** The largest box answer read; a box is at most 4 KiB of ciphertext, about 5.5 KiB as text. */
 export const RDV_ANSWER_MAX_BYTES = 16 * 1024;
@@ -35,6 +35,20 @@ export function rdvUrl(relay: string, rdv: string): string {
   return `${relay.replace(/^ws/, "http")}/v1/rdv/${rdv}`;
 }
 
+/**
+ * Throws for a relay no short code may name: one the client would not dial without a certificate
+ * pin. The admin device asks this before it makes a code, the joining device before it follows one.
+ */
+function checkShortRelay(relay: string): void {
+  try {
+    checkDialable(relay, undefined);
+  } catch (error) {
+    const e = error as WireError;
+    if (e.code !== "needs_pin") throw e;
+    throw new WireError(`${e.message}, which a short invite code cannot carry; the full code (\`wim invite --full\`) can, in a mesh that pins its relay's certificate`, e.code);
+  }
+}
+
 /** A short code, the time it stops working, or why there is none. */
 export type ShortOutcome = { short: { code: string; exp: number } } | { shortRefused: string };
 
@@ -45,6 +59,11 @@ export type ShortOutcome = { short: { code: string; exp: number } } | { shortRef
  * answer gives a reason instead, and the caller shows the full code.
  */
 export async function storeShortCode(link: Link, relay: string, fullCode: string, inviteExp: number, now: number): Promise<ShortOutcome> {
+  try {
+    checkShortRelay(relay);
+  } catch (error) {
+    return { shortRefused: (error as Error).message };
+  }
   const k = newShortKey();
   const box = sealRdv(k, fullCode);
   const exp = Math.min(inviteExp, now + LIMITS.rdvLifetimeMs);
@@ -64,12 +83,15 @@ function shortOutcome(answer: RelayFrame | Error, code: string, exp: number): Sh
 /**
  * The full invite code for what a person typed or pasted: a full `wim1_` code as it is (`joinMesh`
  * reads it), or a short `wim2-` code resolved through its relay. Throws a SetupError for a code
- * that is not one (a typing mistake), and a ClientError when the relay has no box for it or its
+ * that is not one (a typing mistake), a WireError for a relay the client must not dial (a short
+ * code carries no certificate pin), and a ClientError when the relay has no box for it or its
  * box does not open.
  */
 export async function resolveInvite(code: string, fetcher: BoxFetcher, opts: { timeoutMs?: number } = {}): Promise<string> {
   if (!isShortCode(code)) return code;
   const short = readShort(code);
+  // The relay's host comes from the code: checked before the first request, not only by joinMesh.
+  checkShortRelay(short.relay);
   const url = rdvUrl(short.relay, rdvId(short.k));
   const read = await fetcher(url, { signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000), redirect: "error", headers: { accept: "application/json" } })
     .then(async (res) => ({ status: res.status, body: await res.text() }))

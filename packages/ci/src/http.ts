@@ -59,6 +59,9 @@ async function discard(res: Response): Promise<void> {
   if (res.body !== null) await res.body.cancel();
 }
 
+/** Redirects followed for one request. */
+const MAX_REDIRECTS = 3;
+
 /** `Retry-After` is either a number of seconds or an HTTP date. */
 export function parseRetryAfter(value: string | undefined, now: number): number | undefined {
   if (value === undefined) return undefined;
@@ -92,8 +95,9 @@ export class HttpClient {
 
     let res: Response;
     try {
-      res = await this.options.fetch(url, { headers, signal: AbortSignal.any(signals) });
+      res = await this.follow(url, { headers, signal: AbortSignal.any(signals) });
     } catch (err) {
+      if (err instanceof CiHttpError) throw err;
       const e = err as Error;
       if (e.name === "TimeoutError") {
         throw new CiHttpError(`GET ${url} timed out after ${Math.round(timeoutMs / 1000)}s`);
@@ -122,6 +126,23 @@ export class HttpClient {
     const etag = header(res, "etag");
     if (this.options.etag === true && etag !== undefined) this.cache.set(url, { etag, body, at: now });
     return body;
+  }
+
+  /**
+   * Fetches `url`, following redirects only within its own origin, as the headers carry the token.
+   */
+  private async follow(url: string, init: RequestInit): Promise<Response> {
+    let at = url;
+    for (let hops = 0; ; hops++) {
+      const res = await this.options.fetch(at, { ...init, redirect: "manual" });
+      const location = [301, 302, 303, 307, 308].includes(res.status) ? header(res, "location") : undefined;
+      if (location === undefined) return res;
+      await discard(res);
+      const next = new URL(location, at);
+      if (next.origin !== new URL(url).origin) throw new CiHttpError(`GET ${url} redirects to ${next.origin}, which is not sent the token: set the final address in the configuration if it is right`, res.status);
+      if (hops === MAX_REDIRECTS) throw new CiHttpError(`GET ${url} redirected more than ${MAX_REDIRECTS} times: set the final address in the configuration`, res.status);
+      at = next.href;
+    }
   }
 
   private readRate(res: Response): void {

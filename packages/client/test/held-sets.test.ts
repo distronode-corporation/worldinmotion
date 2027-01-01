@@ -201,7 +201,12 @@ describe("wim held, a set per device", () => {
     // One heading, one count, the item text on its own indented line.
     expect(lines.filter((l) => l.startsWith("Held from "))).toEqual([expect.stringContaining(`Held from device one (device id ${w.devices[0]!.device.id}): 2 messages`)]);
     expect(lines.filter((l) => /^Type /.test(l))).toEqual([`Type all to approve all 2, or one to approve only ${sent[0]!.id} [all/one/N] `]);
-    expect(lines.find((l) => l.includes("9 messages"))).toMatch(/^ {11}text {2}Held from device three/);
+    const at = lines.findIndex((l) => l.includes("Held from device three"));
+    expect(lines[at]).toMatch(/^ {11}text {2}Held from device three/);
+    // The rest of it is there too, each line of it indented past the labels.
+    const rest = lines.slice(at + 1, lines.findIndex((l) => l.startsWith("  2 of 2 ")));
+    expect(rest.join(" ")).toContain("Type all to approve all 9");
+    for (const l of rest) expect(l).toMatch(/^ {17}/);
     expect((await box.list()).map((h) => h.id)).toEqual([theirs.id]);
   });
 });

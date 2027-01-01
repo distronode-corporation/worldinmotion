@@ -70,6 +70,20 @@ describe("resolveInvite", () => {
     expect(f.urls).toEqual([]);
   });
 
+  it("makes no short code for a private address and follows none: it has no room for the certificate pin that needs", async () => {
+    const f = answering(200, "");
+    let asked = 0;
+    const link = { request: async () => (asked++, Promise.reject(new Error("asked"))) } as unknown as Link;
+    for (const host of ["10.0.0.5:8443", "[fd00::1]", "169.254.169.254", "[::ffff:0:a00:1]"]) {
+      const why = `refusing relay URL "wss://${host}": a private or link-local relay needs a pinned certificate, which a short invite code cannot carry; the full code (\`wim invite --full\`) can, in a mesh that pins its relay's certificate`;
+      await expect(resolveInvite(formatShortCode(newShortKey(), `wss://${host}`), f)).rejects.toMatchObject({ code: "needs_pin", message: why });
+      expect(await storeShortCode(link, `wss://${host}`, full(), 2, 1)).toEqual({ shortRefused: why });
+    }
+    // Another address no client dials keeps its own reason.
+    expect(await storeShortCode(link, "ws://relay.example", full(), 2, 1)).toEqual({ shortRefused: expect.stringMatching(/ws:\/\/ is only for a loopback relay/) });
+    expect([f.urls, asked]).toEqual([[], 0]);
+  });
+
   it("says why a short code did not resolve, in the relay's terms", async () => {
     const short = formatShortCode(newShortKey(), RELAY);
     const cases: Array<[BoxFetcher, string, RegExp]> = [

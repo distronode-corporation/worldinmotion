@@ -156,11 +156,13 @@ const octets = (x: number, y: number): number[] => [x >> 8, x & 255, y >> 8, y &
  * True for an IPv6 address that is not public and not loopback: unspecified `::`, unique local
  * fc00::/7, link-local fe80::/10, the deprecated site-local fec0::/10, the local-use NAT64 prefix
  * 64:ff9b:1::/48, and any form that carries an IPv4 address (IPv4-mapped ::ffff:0:0/96,
- * IPv4-compatible ::/96, NAT64 64:ff9b::/96, 6to4 2002::/16) when that address is not public.
+ * IPv4-translated ::ffff:0:0:0/96, IPv4-compatible ::/96, NAT64 64:ff9b::/96, 6to4 2002::/16)
+ * when that address is not public.
  */
 function privateV6(g: number[]): boolean {
   const zeros = (from: number, to: number): boolean => g.slice(from, to).every((x) => x === 0);
   if (zeros(0, 5) && g[5] === 0xffff) return privateV4(octets(g[6]!, g[7]!));
+  if (zeros(0, 4) && g[4] === 0xffff && g[5] === 0) return privateV4(octets(g[6]!, g[7]!));
   // `::` is unspecified; `::1` is loopback, left to the URL rule like 127/8.
   if (zeros(0, 7) && g[7]! <= 1) return g[7] === 0;
   if (zeros(0, 6)) return privateV4(octets(g[6]!, g[7]!));

@@ -94,7 +94,7 @@ describe("a GitHub notice", () => {
     expect(item.rendered).toContain("deployed e3b0c44 to production");
     expect(push).not.toHaveBeenCalled();
     expect(messages).toEqual([]);
-    expect((s as unknown as { derivedUntil: number }).derivedUntil).toBeGreaterThan(Date.now());
+    expect(s.state.derivedUntil).toBeGreaterThan(Date.now());
     // History renders it the same way, and the relay saw no token in what it stored.
     const [entry] = await s.history.query({ limit: 1 });
     expect(entry).toMatchObject({ dir: "in", peer: "ci:github:octo-org/deploys", relayed: true, ci: { via: "github", workflow: "deploy.yml" } });

@@ -70,7 +70,7 @@ async function listener(d: TestDevice, name: string): Promise<{ s: MeshSession; 
     // The worker's answers are relayed, so reading one opens this session's `derived` window and
     // the worker would (rightly) refuse its next task as information only. Each task here stands
     // for one a person sends, not one an agent writes after reading an answer; the window closes.
-    (s as unknown as { derivedUntil: number }).derivedUntil = 0;
+    s.state.derivedUntil = 0;
   });
   return { s, got };
 }
@@ -131,7 +131,8 @@ afterAll(async () => {
 
 /** `wim agent init` on the worker device, with the runner it will use as "this wim". */
 async function init(name: string, runner: string, extra: string[]): Promise<string> {
-  const dir = join(worker.root, name);
+  // Beside the worker's state, not in it: what its jobs may read is made next to the config.
+  const dir = join(await scratch("worker-config"), name);
   await fs.mkdir(dir);
   const cfg = join(dir, "worker.json");
   const t = term(worker.root, relay, { wim: () => [process.execPath, join(tools, runner)] });
@@ -217,7 +218,7 @@ describe("wim agent, end to end with a stub runner", () => {
     me.s.informed();
     const out = await me.s.send(w.address, `${CODE} ${TASK}`, { kind: "task" });
     await until(() => replyTo(me.got, out.id) !== undefined, 15_000, "the refusal");
-    (me.s as unknown as { derivedUntil: number }).derivedUntil = 0;
+    me.s.state.derivedUntil = 0;
     expect(replyTo(me.got, out.id)!.text).toBe("not accepted: derived");
     expect((await runs()).slice(before)).toEqual([]);
   });

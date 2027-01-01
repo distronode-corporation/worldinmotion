@@ -253,8 +253,9 @@ id, secret, directory, queue, rooms, address and leases stay its own. A damaged 
 `session.json.damaged`, and one line says what happened. Three rules hold for the two files:
 
 - **The copy is the whole state, never a choice of fields.** One function writes both, each atomically:
-  the copy first, and only when something other than `seq`, `cursor` or `spool` changed since this process
-  wrote one (each open writes one), then session.json. So a message costs no second write.
+  the copy first, and only when something other than `seq`, `cursor`, `spool` or `derivedUntil` changed since
+  this process wrote one (each open writes one), then session.json. So a message costs no second write.
+  A session that goes on from the copy is marked as derived for the full window, whatever the copy says.
 - **session.json is what counts while it is whole,** but for an `ended` in the copy, also when the copy is newer (a stop between the two
   writes) or older (a run of an earlier version of wim, which writes no copy). A copy left by such a run
   is used only when session.json is lost too, and then says what was so before that run.

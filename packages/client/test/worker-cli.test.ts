@@ -6,11 +6,11 @@
 // the in-process relay. The serve path and the jobs themselves are in worker-e2e.test.ts.
 
 import { promises as fs } from "node:fs";
-import { delimiter, join, sep } from "node:path";
+import { delimiter, dirname, join, sep } from "node:path";
 import type { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { PLACEHOLDER, type DoctorDeps } from "@worldinmotion/agent";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { ServiceSystem } from "@worldinmotion/nightwatch";
 import { kindOf, kitCandidates, sdkFrom, statOf, which } from "../src/workercli.ts";
 import { makeMesh, newDevice, RelayHarness, run, said, scratch, term, type TestDevice } from "./helpers.ts";
@@ -84,7 +84,13 @@ describe("wim agent init", () => {
     expect(await run(t, "agent", "init", cfg, "--allow", sender.device.id, "--wake-file", "wake", "--room", "#agents")).toBe(0);
     const c = JSON.parse(await fs.readFile(cfg, "utf8")) as Record<string, Record<string, unknown>>;
     expect(c["senders"]!["devices"]).toEqual([sender.device.id]);
-    expect(c["runner"]).toMatchObject({ command: process.execPath, args: [stub, "agent", "runner"] });
+    expect(c["runner"]).toMatchObject({ command: process.execPath, args: [stub, "agent", "runner", "--config", join(dir, "direct", "runner.json")] });
+    // A new, empty directory is all a job can read.
+    const work = join(dir, "direct", "work");
+    expect(JSON.parse(await fs.readFile(join(dir, "direct", "runner.json"), "utf8"))).toEqual({ cwd: work });
+    expect(await fs.readdir(work)).toEqual([]);
+    if (POSIX) expect((await fs.stat(work)).mode & 0o777).toBe(0o700);
+    expect(said(t)).toContain(`A job can read the files under ${work} and nothing else`);
     // A relative --wake-file is taken from the working directory (the device's home here).
     expect(c["wake"]).toEqual({ mode: "local", codeFile: join(worker.root, "wake") });
     expect(c["replies"]!["room"]).toBe("#agents");
@@ -99,7 +105,7 @@ describe("wim agent init", () => {
     const t = wt();
     expect(await run(t, "agent", "init", cfg, "--allow", sender.device.id, "--profiles", "a, b")).toBe(0);
     const runner = join(dir, "profiles", "runner.json");
-    expect(JSON.parse(await fs.readFile(runner, "utf8"))).toEqual({ profiles: { a: {}, b: {} } });
+    expect(JSON.parse(await fs.readFile(runner, "utf8"))).toEqual({ cwd: join(dir, "profiles", "work"), profiles: { a: {}, b: {} } });
     expect(JSON.parse(await fs.readFile(cfg, "utf8")).runner.args).toEqual([stub, "agent", "runner", "--config", runner]);
     expect(said(t)).toContain(`Also wrote ${runner}.`);
     // A runner config already there is never overwritten.
@@ -107,6 +113,109 @@ describe("wim agent init", () => {
     const u = wt();
     expect(await run(u, "agent", "init", cfg, "--allow", sender.device.id, "--profiles", "a")).toBe(1);
     expect(u.err.join("\n")).toContain(`${runner} exists`);
+  });
+
+  it("takes the jobs' directory from --cwd, and never one with keys in it or one it did not make itself", async () => {
+    const cfg = await fresh("cwd");
+    const at = (...more: string[]) => {
+      const t = wt();
+      return run(t, "agent", "init", cfg, "--allow", sender.device.id, ...more).then((code) => ({ code, err: t.err.join("\n") }));
+    };
+    // The home directory and wim's state are one directory here (the test terminal's).
+    for (const cwd of [worker.root, join(worker.root, "meshes"), join(worker.root, "..")]) expect((await at("--cwd", cwd)).err, cwd).toMatch(/(holds the home directory|one inside the other).* name it with --cwd <dir>/);
+    const work = join(dir, "cwd", "work");
+    await fs.mkdir(work);
+    expect((await at()).err).toContain(`${work} exists: if every allowed device may read what is in it, name it with --cwd ${work}`);
+    expect((await at("--mode", "privileged", "--cwd", work)).err).toContain("--cwd is for --mode direct");
+    // Nothing was written by any of these.
+    expect(await fs.readdir(join(dir, "cwd"))).toEqual(["work"]);
+    expect((await at("--cwd", work)).code).toBe(0);
+    expect(JSON.parse(await fs.readFile(join(dir, "cwd", "runner.json"), "utf8"))).toEqual({ cwd: work });
+  });
+
+  it("never replaces a file made after it looked for it", async () => {
+    for (const [name, ...more] of [["worker.json"], ["runner.json"], ["privileged.json", "--mode", "privileged"]] as const) {
+      const cfg = await fresh(`between-${name}`);
+      const at = join(dirname(cfg), name);
+      const real = fs.lstat.bind(fs);
+      const look = vi.spyOn(fs, "lstat").mockImplementation((async (p: string) => {
+        if (p === at) await fs.writeFile(at, '{"custom":true}\n', { flag: "wx" });
+        return p === at ? Promise.reject(Object.assign(new Error("ENOENT: lstat"), { code: "ENOENT" })) : real(p);
+      }) as unknown as typeof fs.lstat);
+      const t = wt();
+      try {
+        expect(await run(t, "agent", "init", cfg, "--allow", sender.device.id, ...more), name).toBe(1);
+      } finally {
+        look.mockRestore();
+      }
+      expect(await fs.readFile(at, "utf8"), name).toBe('{"custom":true}\n');
+      const err = t.err.join("\n");
+      expect(err, name).toContain(`${at} exists: edit it, or remove it first`);
+      // The worker's own config is the last one: what was made before it is named.
+      const runner = join(dirname(cfg), "runner.json");
+      expect(err.includes(`${runner} was written just now: remove it before you run this again`), name).toBe(name === "worker.json");
+      expect((await fs.readdir(dirname(cfg))).filter((n) => n !== "work").sort(), name).toEqual(name === "worker.json" ? ["runner.json", "worker.json"] : [name]);
+    }
+    // Any other failure to write is told as it is.
+    const cfg = await fresh("unwritable");
+    const write = vi.spyOn(fs, "writeFile").mockRejectedValue(Object.assign(new Error("ENOSPC: write"), { code: "ENOSPC" }));
+    const t = wt();
+    try {
+      expect(await run(t, "agent", "init", cfg, "--allow", sender.device.id)).toBe(1);
+    } finally {
+      write.mockRestore();
+    }
+    expect(t.err.join("\n")).toContain("ENOSPC: write");
+  });
+
+  it("makes and replaces nothing when it cannot tell whether a file is there", async () => {
+    for (const code of ["EIO", "EACCES", "EBUSY"]) {
+      for (const [name, ...more] of [["worker.json"], ["runner.json"], ["work"], ["privileged.json", "--mode", "privileged"]] as const) {
+        const cfg = await fresh(`look-${code}-${name}`);
+        const at = join(dirname(cfg), name);
+        if (name === "work") await fs.mkdir(at);
+        else await fs.writeFile(at, '{"custom":true}\n');
+        const real = fs.lstat.bind(fs);
+        const look = vi.spyOn(fs, "lstat").mockImplementation((async (p: string) => (p === at ? Promise.reject(Object.assign(new Error(`${code}: lstat`), { code })) : real(p))) as unknown as typeof fs.lstat);
+        const t = wt();
+        try {
+          expect(await run(t, "agent", "init", cfg, "--allow", sender.device.id, ...more), at).toBe(1);
+        } finally {
+          look.mockRestore();
+        }
+        expect(t.err.join("\n"), at).toContain(`${code}: lstat`);
+        expect(await fs.readdir(dirname(cfg)), at).toEqual([name]);
+        if (name !== "work") expect(await fs.readFile(at, "utf8"), at).toBe('{"custom":true}\n');
+      }
+    }
+    // Nothing can be below a file, so nothing is there: making it fails, and says so.
+    const file = await fresh("below");
+    await fs.writeFile(file, "x");
+    const t = wt();
+    expect(await run(t, "agent", "init", join(file, "worker.json"), "--allow", sender.device.id)).toBe(1);
+    expect(t.err.join("\n")).toMatch(/ENOTDIR|EEXIST|ENOENT/);
+  });
+
+  it("refuses a --cwd that is one of the files it makes, or under one, before anything is made", async () => {
+    const at = dirname(await fresh("cwd-file"));
+    for (const name of ["runner.json", "worker-ledger.json", "agent.json", "Runner.JSON", join("worker-ledger.json", "sub")]) {
+      const t = wt();
+      expect(await run(t, "agent", "init", join(at, "agent.json"), "--allow", sender.device.id, "--cwd", join(at, name)), name).toBe(1);
+      expect(t.err.join("\n")).toContain("reserved for a generated file");
+      expect(await fs.readdir(at), name).toEqual([]);
+    }
+  });
+
+  it("refuses a config path that is one of the files it makes itself, before anything is made", async () => {
+    const at = dirname(await fresh("own"));
+    for (const [name, ...more] of [["runner.json"], ["worker-ledger.json"], ["Runner.JSON"], ["work"], ["mine", "--cwd", join(at, "mine")], ["privileged.json", "--mode", "privileged"], ["worker-ledger.json", "--mode", "privileged"]] as const) {
+      const t = wt();
+      expect(await run(t, "agent", "init", join(at, name), "--allow", sender.device.id, ...more), name).toBe(1);
+      expect(t.err.join("\n")).toContain(`${join(at, name)} is reserved for a generated file; name the worker config agent.json`);
+      expect(await fs.readdir(at), name).toEqual([]);
+    }
+    // The other mode's file is no conflict.
+    expect(await run(wt(), "agent", "init", join(at, "privileged.json"), "--allow", sender.device.id)).toBe(0);
   });
 
   it("privileged: sudo -n on the launcher, and a runner config for root to install", async () => {
@@ -207,8 +316,16 @@ describe("wim agent runner", () => {
   it("is the built-in SDK runner: it reads the request and refuses to start with no key", async () => {
     const t = wt({}, { ANTHROPIC_API_KEY: undefined });
     feed(t, JSON.stringify({ v: 2, id: "m-r", from: { device: sender.device.id, address: "a@laptop" }, profile: "", text: "hi" }));
-    expect(await run(t, "agent", "runner")).toBe(1);
+    const config = join(dir, "sdk-runner.json");
+    await fs.writeFile(config, JSON.stringify({ cwd: join(dir, "sdk-work") }));
+    expect(await run(t, "agent", "runner", "--config", config)).toBe(1);
     expect(t.err.join("\n")).toContain("no API key");
+    // Started by hand, it knows this wim's own state directory, and takes no job on it.
+    await fs.writeFile(config, JSON.stringify({ cwd: join(worker.root, "meshes") }));
+    const u = wt({}, { ANTHROPIC_API_KEY: undefined, HOME: join(dir, "someone") });
+    feed(u, "{}");
+    expect(await run(u, "agent", "runner", "--config", config)).toBe(1);
+    expect(u.err.join("\n")).toContain("wim's state directory");
   });
 
   it("with --cli is the Codex or Antigravity CLI runner, which needs its own config", async () => {
@@ -220,6 +337,13 @@ describe("wim agent runner", () => {
     feed(u, "{}");
     expect(await run(u, "agent", "runner", "--cli", "agy", "--config", join(dir, "no-such-runner.json"))).toBe(1);
     expect(u.err.join("\n")).toContain("ENOENT");
+  });
+
+  it("without --config has no directory a job may read, and says so", async () => {
+    const t = wt();
+    feed(t, "{}");
+    expect(await run(t, "agent", "runner")).toBe(1);
+    expect(t.err.join("\n")).toContain("the config names no cwd");
   });
 
   it("hands --config to the runner", async () => {
@@ -273,6 +397,7 @@ describe("wim agent doctor", () => {
     const cfg = join(dir, "profiles", "worker.json");
     await fs.rm(cfg, { force: true });
     await fs.rm(join(dir, "profiles", "runner.json"), { force: true });
+    await fs.rm(join(dir, "profiles", "work"), { recursive: true, force: true });
     expect(await run(wt(), "agent", "init", cfg, "--allow", sender.device.id, "--profiles", "a")).toBe(0);
     // No probe stand-in: the metadata endpoint is really dialled (2 s at most per address).
     const t = term(worker.root, relay, {}, { PATH: process.env["PATH"] });
@@ -422,6 +547,16 @@ describe.runIf(POSIX)("wim agent install --cli", () => {
   const it_ = (s: ReturnType<typeof fakeSys>, extra: Parameters<typeof term>[2] = {}, env: Record<string, string | undefined> = {}) => wt({ workerService: s.sys, platform: "linux", ...extra }, { ...PATH_ENV(), ...env });
   const install = (t: ReturnType<typeof wt>, ...more: string[]) => run(t, "agent", "install", "--cli", "codex", "--senders", sender.device.id, "--cwd", work, "--wim", wimMjs, ...more);
   const shown = (r: Ran) => [r.cmd, ...r.args].join(" ");
+
+  it("refuses a --cwd that holds the home directory or wim's state, before anything is written", async () => {
+    const s = fakeSys();
+    for (const cwd of [worker.root, join(worker.root, "meshes")]) {
+      const t = it_(s);
+      expect(await run(t, "agent", "install", "--cli", "codex", "--senders", sender.device.id, "--cwd", cwd, "--wim", wimMjs)).toBe(1);
+      expect(t.err.join("\n")).toMatch(/holds the home directory|wim's state directory/);
+    }
+    expect(s.runs).toEqual([]);
+  });
 
   it("installs a codex worker as a systemd user unit, after the person says yes", async () => {
     const s = fakeSys();

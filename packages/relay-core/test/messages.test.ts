@@ -4,6 +4,7 @@
 
 import { CLOSE, b64u, leaseKey, randomBytes, ulid } from "@worldinmotion/protocol";
 import { describe, expect, it, vi } from "vitest";
+import { ENDED_TRIM_BATCH } from "../src/store.ts";
 import { Client, Harness, KINDS, MESH, publish, world } from "./helpers.ts";
 
 const MIN = 60_000;
@@ -1063,6 +1064,51 @@ describe.each(KINDS)("sessions and names (%s store)", (kind) => {
     h.advance(1);
     expect(h.store.getSession(a.sid)).toBeUndefined();
     expect(h.store.getSession(b.sid)).toBeUndefined();
+  });
+
+  it("keeps a device's newest ended sessions only, so a sweep never reads more", () => {
+    const w = world(kind, ["laptop", "server"], { limits: { endedPerDevice: 3 } });
+    const [laptop, server] = w.members;
+    const other = new Client(w.h, server!, "other");
+    other.connect();
+    other.frame({ t: "bye", ended: true });
+    const gone = [1, 2, 3, 4, 5].map((i) => {
+      const s = new Client(w.h, laptop!, `s${i}`);
+      s.connect();
+      w.h.advance(1);
+      s.frame({ t: "bye", ended: true });
+      return s;
+    });
+    expect(w.h.store.sessionsOf(laptop!.id).filter((s) => s.ended !== null)).toHaveLength(3);
+    expect(w.h.store.getSession(gone[0]!.sid)).toBeUndefined();
+    expect(w.h.store.getSession(gone[4]!.sid)).toBeDefined();
+    // Another device's are its own, and a sid forgotten early stays its device's.
+    expect(w.h.store.getSession(other.sid)).toBeDefined();
+    expect(w.h.store.retiredDevice(gone[0]!.sid)).toBe(laptop!.id);
+  });
+
+  it("trims what a relay from before the cap left, from the first sweep on, a few of a device at a time", () => {
+    const w = world(kind, ["laptop", "server"]);
+    const [laptop, server] = w.members;
+    const row = { name: "old", kind: "cli", status: "idle" as const, conn: null, resume: "", acked: 0, delivered: 0, nextCursor: 1, ci: false };
+    const fill = (device: string, n: number, letter: string) => {
+      for (let i = 0; i < n; i++) {
+        // Newest first, so the order they lie in does not help.
+        const at = w.h.now - i;
+        w.h.store.putSession({ ...row, sid: `${letter}${String(i).padStart(25, "0")}`, device, since: at, ended: at });
+      }
+    };
+    fill(laptop!.id, ENDED_TRIM_BATCH + 5, "A");
+    fill(server!.id, 4, "B");
+    const updated = new Harness(w.h.store, { limits: { endedPerDevice: 3 } });
+    const left = (device: string) => updated.store.sessionsOf(device).filter((s) => s.ended !== null).length;
+    updated.now = w.h.now;
+    updated.relay.tick(updated.now);
+    expect([left(laptop!.id), left(server!.id)]).toEqual([5, 3]);
+    updated.relay.tick(updated.now);
+    expect(updated.store.sessionsOf(laptop!.id).map((s) => Number(s.sid.slice(1))).sort()).toEqual([0, 1, 2]);
+    updated.relay.tick(updated.now);
+    expect([left(laptop!.id), left(server!.id)]).toEqual([3, 3]);
   });
 
   it("keeps a sid the day's sweep forgot its device's until its messages are gone", () => {

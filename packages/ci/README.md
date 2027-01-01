@@ -51,7 +51,7 @@ Unknown keys are refused, so a typo fails at startup instead of being ignored.
 |---|---|---|
 | `type` | | `"gitlab"` |
 | `project` | required | A numeric project id, or the full path such as `group/subgroup/project`. |
-| `baseUrl` | `https://gitlab.com` | For a self-managed instance. Must be `https`, with no credentials, query or fragment. |
+| `baseUrl` | `https://gitlab.com` | For a self-managed instance. Must be `https`, with no credentials, query or fragment. Set the final address: at most three redirects are followed for a request, and none to another host, scheme or port. |
 | `refs` | all | Only pipelines and deployments on these branches or tags. |
 | `pipelineStates` | all | Only post pipeline lines in these phases: `created`, `running`, `success`, `failed`, `canceled`, `skipped`, `manual`. Downstream lines follow it too (see [State filters](#state-filters)). |
 | `deploymentStates` | all | Only post deployment lines in these statuses: `created`, `running`, `success`, `failed`, `canceled`, `skipped`, `blocked`. |

@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import {
   askGui,
   autostartStatus,
+  choosePrompts,
   confirmGui,
   confirmPrompts,
   dialogProgram,
@@ -37,6 +38,7 @@ import {
   type RunResult,
   type ToolTrust,
 } from "../src/autostart.ts";
+import { windowsAclScript } from "../src/windows-acl.ts";
 import { POSIX, scratch, until } from "./helpers.ts";
 
 type Call = { cmd: string; args: readonly string[]; input: string | undefined };
@@ -199,8 +201,8 @@ describe("the dialog programs", () => {
     expect(await confirmGui("linux", stopped, ["x"], OK, signal)).toBe(false);
     expect(await confirmGui("win32", stopped, ["x"], OK)).toBe(false);
     expect(options).toEqual([{ timeoutMs: 300_000, signal }, { timeoutMs: 300_000 }]);
-    // Cancel is zenity's default button.
-    expect(confirmPrompts("linux", "x")[0]!.args).toContain("--default-cancel");
+    // zenity's own two buttons, which Return and Escape press, are no yes.
+    expect(confirmPrompts("linux", "x")[0]!.args).toEqual(expect.arrayContaining(["--ok-label=Cancel", "--cancel-label=Close", "--extra-button=Sign"]));
   });
 });
 
@@ -208,10 +210,10 @@ describe("the native passphrase prompt", () => {
   it("is a dialog per platform, with zenity before kdialog elsewhere", () => {
     const mac = guiPrompts("darwin", GUI_ASK);
     expect(mac.map((p) => p.cmd)).toEqual(["/usr/bin/osascript"]);
-    expect(mac[0]!.args.slice(2, 6)).toEqual(["-e", "activate", "-e", expect.stringContaining("with hidden answer")]);
-    // The text is argv, never script text.
-    expect(guiPrompts("darwin", 'say "x"')[0]!.args.at(-1)).toBe('say "x"');
-    expect(mac[0]!.args.slice(0, -1).join(" ")).not.toContain(GUI_ASK);
+    expect(mac[0]!.args.slice(2, 8)).toEqual(["-e", "activate", "-e", expect.stringContaining("$WIM_DIALOG_TEXT"), "-e", expect.stringContaining("with hidden answer")]);
+    // The text is in a variable, never script text.
+    expect(mac[0]!.env).toEqual({ WIM_DIALOG_TEXT: GUI_ASK });
+    expect(mac[0]!.args.join(" ")).not.toContain(GUI_ASK);
     expect(guiPrompts("linux", "T").map((p) => [p.cmd, ...p.args])).toEqual([
       ["/usr/bin/zenity", "--entry", "--hide-text", "--title=worldinmotion", "--text=T"],
       ["/usr/bin/kdialog", "--title", "worldinmotion", "--password", "T"],
@@ -221,6 +223,11 @@ describe("the native passphrase prompt", () => {
     const script = Buffer.from(win[0]!.args[2]!, "base64").toString("utf16le");
     expect(script).toContain("Get-Credential -UserName 'worldinmotion' -Message 'it''s'");
     expect(script).toContain("GetNetworkCredential().Password");
+  });
+
+  it("lets no PowerShell script load a cmdlet from the user's module folder: that is its first statement", () => {
+    const scripts = [guiPrompts("win32", "T"), confirmPrompts("win32", "T"), choosePrompts("win32", "T", 60)].map(([p]) => Buffer.from(p!.args.at(-1)!, "base64").toString("utf16le"));
+    for (const script of [...scripts, windowsAclScript("C:\\w", false)]) expect(script.split(/; |\n/)[0]).toBe("$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')");
   });
 
   it("returns what was typed, without the newline the tool adds", async () => {
@@ -424,7 +431,7 @@ describe("the login item", () => {
     expect(item.where).toBe(`${o.homedir}/.config/autostart/worldinmotion-signer-${keyringAccount(o.root)}.desktop`);
     expect(item.log).toBe(`${o.root}/agent/autostart.log`);
     expect(item.text).toContain(
-      `Exec=env ${execArg(`WIM_HOME=${o.root}`)} sh -c ${execArg('log="$1"; shift; exec "$@" >>"$log" 2>&1')} sh ${execArg(item.log)} /usr/bin/node /opt/wim/wim.mjs signer start --foreground --ask-gui\n`,
+      `Exec=/usr/bin/env ${execArg(`WIM_HOME=${o.root}`)} /bin/sh -c ${execArg('log="$1"; shift; exec "$@" >>"$log" 2>&1')} sh ${execArg(item.log)} /usr/bin/node /opt/wim/wim.mjs signer start --foreground --ask-gui\n`,
     );
     // The script reaches sh as one argument, its quotes and dollars escaped for the desktop entry.
     expect(execArg('log="$1"; shift; exec "$@" >>"$log" 2>&1')).toBe('"log=\\\\\"\\\\$1\\\\\"; shift; exec \\\\\"\\\\$@\\\\\" >>\\\\\"\\\\$log\\\\\" 2>&1"');
@@ -452,6 +459,8 @@ describe("the login item", () => {
     expect(item.text).toContain("<LogonTrigger><Enabled>true</Enabled><UserId>DESK\\sean</UserId></LogonTrigger>");
     expect(item.text).toContain("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
     expect(item.text).toContain("wim signer start --foreground --ask-gui</Description>");
+    expect(item.text).toContain("<Command>C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe</Command>");
+    expect(loginItem({ ...o, env: { ...o.env, SystemRoot: "D:\\Win" } }, "keyring").text).toContain("<Command>D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe</Command>");
     const encoded = /-EncodedCommand ([A-Za-z0-9+/=]+)</.exec(item.text)![1]!;
     expect(Buffer.from(encoded, "base64").toString("utf16le")).toBe(
       "$env:WIM_HOME = 'C:\\Users\\sean\\it''s'; & '/usr/bin/node' '/opt/wim/wim.mjs' 'signer' 'start' '--foreground' '--ask-gui' *>> 'C:\\Users\\sean\\it''s\\agent\\autostart.log'; exit $LASTEXITCODE",
@@ -563,6 +572,9 @@ describe("the login item", () => {
     expect(await autostartStatus(o)).toEqual({ where: item.where, source: "keyring", log: item.log, stale: false });
     // A task an older wim made runs `wim agent start`: stale, so `wim signer autostart` rewrites it.
     tasks.set(item.where, tasks.get(item.where)!.replace("wim signer start", "wim agent start"));
+    expect((await autostartStatus(o))!.stale).toBe(true);
+    // So is one that names PowerShell without its folder.
+    tasks.set(item.where, item.text.replace(/<Command>[^<]*</, "<Command>powershell.exe<"));
     expect((await autostartStatus(o))!.stale).toBe(true);
     expect(await disableAutostart(o)).toBe(true);
     expect(tasks.size).toBe(0);

@@ -142,6 +142,11 @@ export type Shown = {
   needs_person: boolean;
 };
 
+/** What a session does, without its agent's line. That it needs the person still shows. */
+export function unsaid({ said: _said, ...work }: Shown): Shown {
+  return work;
+}
+
 /** Everything `shown` needs to know about one session. */
 export type Facts = {
   work: Work | undefined;

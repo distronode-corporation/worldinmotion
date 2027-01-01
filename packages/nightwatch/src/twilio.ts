@@ -42,9 +42,10 @@ export function credentialProblem(c: TwilioCredentials): string | undefined {
   return undefined;
 }
 
-/** Text safe inside an XML element or a double-quoted attribute. */
+/** Text safe inside an XML element or a double-quoted attribute: a character XML 1.0 does not allow, even escaped, becomes a space. */
 export function escapeXml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+  const allowed = text.replace(/[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, " ");
+  return allowed.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
 
 /** A conference name unique to one attempt: the acknowledgement marker. */

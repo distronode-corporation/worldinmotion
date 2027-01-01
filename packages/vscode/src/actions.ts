@@ -18,7 +18,7 @@ import { NAME_RE, noIcons, notice, oneLine, stamp, visible } from "./display.ts"
 import { ciKeptLine, ciList, ciPreview, type AdmittedOther, type CiList, type DeviceRef, type DeviceRow, type HeldRow, type JoinedDevice, type JoinRow } from "./protocol.ts";
 import { RequestError } from "./process.ts";
 import { heldKey, heldSetKey, presenceOf, type HeldSet, type Store } from "./state.ts";
-import { showThread, type Requester } from "./thread.ts";
+import { LANGUAGE, showThread, type Requester } from "./thread.ts";
 import { POLICY_LABEL, setCount, setSpan, type Nodes } from "./tree.ts";
 
 /** `send_file` waits for the upload, so it gets longer than a plain request. */
@@ -285,12 +285,13 @@ export function setDetail(set: HeldSet, op: "approve" | "refuse", limit = DETAIL
 
 /**
  * "Show all": every item of the set in an editor, which scrolls where a modal cannot. It decides
- * nothing; the person decides from the Held view again once they have read it.
+ * nothing; the person decides from the Held view again once they have read it. The text is a
+ * peer's, so it opens in the thread language, which turns editor links off.
  */
 async function showFullSet(set: HeldSet, op: "approve" | "refuse"): Promise<void> {
   const verb = op === "approve" ? "Approve" : "Refuse";
   const content = `${setDetail(set, op, Number.POSITIVE_INFINITY)}\n\nNothing was decided. To decide, use ${verb} on this sender's row in the Held view.\n`;
-  const doc = await vscode.workspace.openTextDocument({ content, language: "plaintext" });
+  const doc = await vscode.workspace.openTextDocument({ content, language: LANGUAGE });
   await vscode.window.showTextDocument(doc, { preview: true });
 }
 
@@ -299,6 +300,8 @@ function approvable(set: HeldSet): string[] {
   return set.ids.filter((id) => set.rows.find((r) => r.id === id)!.pins === undefined);
 }
 
+/** The first button of a trust modal, so Enter trusts nothing. */
+export const NOT_NOW = "Not Now";
 /** "Keep them held": the modal's first button, so Enter decides nothing. */
 export const KEEP: vscode.MessageItem = { title: "Keep them held" };
 /** The close affordance: Escape and the dialog's close button decide nothing. */
@@ -542,6 +545,7 @@ async function changeTrust(d: Deps, row: DeviceRow, which: keyof typeof TRUST): 
   const choice = await vscode.window.showWarningMessage(
     `${t.button} the device "${visible(row.name)}"?`,
     { modal: true, detail: `Its inbound policy changes from ${row.policy} (${POLICY_LABEL[row.policy]}) to ${t.policy} (${POLICY_LABEL[t.policy]}). ${t.explain}` },
+    NOT_NOW,
     t.button,
   );
   if (choice !== t.button) return;
@@ -810,6 +814,7 @@ async function askOne(d: Deps, dev: DeviceRef, question: string): Promise<void> 
   const choice = await vscode.window.showWarningMessage(
     question,
     { modal: true, detail: `Trust its messages here: ${TRUST.trust.explain} Only for a device you would let type into your own terminal.` },
+    NOT_NOW,
     TRUST.trust.button,
     NOT_MINE,
   );

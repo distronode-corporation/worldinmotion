@@ -6,6 +6,7 @@ import { createGenesisRoster, generateDeviceKeys, hash, makeDeviceRecord, nextRo
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { fsOps } from "../src/fsx.ts";
 import { addersOf, DEFAULT_BREAKER, MeshFiles, parseMeshConfig, RosterBook, VerifiedRosters, type MeshConfig } from "../src/mesh.ts";
 import { FS, RELAY, scratch, rosterSeqs } from "./helpers.ts";
 
@@ -262,6 +263,63 @@ describe("RosterBook", () => {
     // A roster made from that head is the next one, never a gap.
     const next = nextRoster(book.current, { add: [makeDeviceRecord("d4", generateDeviceKeys(), "member", T)] }, { keys: admin }, T + 9);
     expect(await book.accept([next])).toEqual({ ok: true, advanced: true });
+  });
+
+  it("proves a fork, and keeps the roster stored first, when another session of this device took a different one", async () => {
+    const f = await files();
+    const { rosters, admin } = chain(2);
+    await f.createConfig(config(rosters[0]!), rosters.slice(0, 1));
+    const [one, two] = [await RosterBook.open(f), await RosterBook.open(f)];
+    const rival = nextRoster(rosters[0]!, { add: [makeDeviceRecord("rival", generateDeviceKeys(), "member", T)] }, { keys: admin }, T + 9);
+    // At once: whichever comes second finds the other's roster.
+    const results = await Promise.all([one.accept([rosters[1]!]), two.accept([rival])]);
+    expect(results.map((r) => r.ok).sort()).toEqual([false, true]);
+    expect(results.find((r) => !r.ok)).toMatchObject({ reason: "forked", fork: { a: { seq: 2 }, b: { seq: 2 } } });
+    const again = await RosterBook.open(f);
+    expect(again.current).toEqual(results[0]!.ok ? rosters[1] : rival);
+    expect(again.fork?.seq).toBe(2);
+  });
+
+  it("replaces a stored next roster that does not read or does not follow, which no session took", async () => {
+    for (const left of ["{", undefined]) {
+      const f = await files();
+      const { rosters } = chain(2);
+      await f.createConfig(config(rosters[0]!), rosters.slice(0, 1));
+      if (left === undefined) await f.saveRoster({ ...rosters[1]!, at: 5 });
+      else await fs.writeFile(join(f.rostersDir, "2.json"), left);
+      expect(await (await RosterBook.open(f)).accept([rosters[1]!])).toEqual({ ok: true, advanced: true });
+      expect(await f.loadRoster(2)).toEqual(rosters[1]);
+    }
+  });
+
+  it("writes nothing over a stored roster it could not read just now, and finds the fork once it can", async () => {
+    for (const code of ["EIO", "EACCES", "EBUSY"]) {
+      const f = await files();
+      const { rosters, admin } = chain(2);
+      await f.createConfig(config(rosters[0]!), rosters.slice(0, 1));
+      const book = await RosterBook.open(f);
+      const path = join(f.rostersDir, "2.json");
+      await f.saveRoster(rosters[1]!);
+      const before = await fs.readFile(path);
+      const rival = nextRoster(rosters[0]!, { add: [makeDeviceRecord("rival", generateDeviceKeys(), "member", T)] }, { keys: admin }, T + 9);
+      const readFile = fsOps.readFile;
+      let failed = 0;
+      fsOps.readFile = async (p) => {
+        if (p !== path || failed > 0) return readFile(p);
+        failed++;
+        throw Object.assign(new Error(`${code}: read`), { code });
+      };
+      try {
+        await expect(book.accept([rival]), code).rejects.toThrow(code);
+        expect(failed, code).toBe(1);
+        expect(await fs.readFile(path), code).toEqual(before);
+        expect(book.current, code).toEqual(rosters[0]);
+        expect(await book.accept([rival]), code).toMatchObject({ ok: false, reason: "forked" });
+        expect(await fs.readFile(path), code).toEqual(before);
+      } finally {
+        fsOps.readFile = readFile;
+      }
+    }
   });
 
   it("cannot prove a fork without the predecessor", async () => {

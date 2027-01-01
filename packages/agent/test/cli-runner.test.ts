@@ -353,6 +353,29 @@ describe("config guards", () => {
   });
 });
 
+describe("the directory a job reads", () => {
+  it.each(["codex", "agy"] as const)("%s is not started on a cwd that holds the home directory, the worker's state or the CLI's own home", async (cli) => {
+    const none = await setup(cli);
+    const env = { PATH: "/bin", HOME: none.home, WIM_AGENT_STATE_DIR: join(none.dir, "wim") };
+    for (const [over, why, more] of [
+      [{ cwd: none.dir }, /holds the home directory/, {}],
+      [{ cwd: join(none.dir, "wim") }, /wim's state directory/, {}],
+      [{ cwd: join(none.dir, "wim", "work") }, /wim's state directory/, {}],
+      [{ cwd: join(none.dir, "w"), home: join(none.dir, "w", "cli-home") }, /cli-home, which a job must not read/, {}],
+      ...(cli === "codex" ? [[{ cwd: join(none.dir, "w") }, /codex-home, which a job must not read/, { CODEX_HOME: join(none.dir, "w", "codex-home") }] as const] : []),
+    ] as const) {
+      const t = await setup(cli, over, { env: { ...env, ...more } });
+      expect(await t.run(), JSON.stringify(over)).toBe(1);
+      expect(t.err[0]).toMatch(why);
+      expect(t.spawns).toEqual([]);
+    }
+    // The CLI never gets the variable, and a directory of its own is fine.
+    const ok = await setup(cli, {}, { env });
+    expect(await ok.run()).toBe(0);
+    expect(ok.spawns[0]!.options.env).not.toHaveProperty("WIM_AGENT_STATE_DIR");
+  });
+});
+
 describe("cliRunnerMain with codex", () => {
   it("runs one job: the task on stdin, nothing of it on argv, the answer from the last message only", async () => {
     const t = await setup("codex");
@@ -764,6 +787,7 @@ describe("with the real process layer", () => {
   // A shebang stub and a process-group kill: POSIX only, like the runner (see vitest.config.ts).
   it.runIf(process.platform !== "win32")("runs a local stub as codex through the default spawn, files and clock", async () => {
     const dir = await scratchDir();
+    await mkdir(join(dir, "work"));
     const stub = join(dir, "codex-stub.mjs");
     // Writes its stdin, reversed, as the last message: no network, no model.
     await writeFile(
@@ -772,7 +796,7 @@ describe("with the real process layer", () => {
     );
     await chmod(stub, 0o755);
     const cfg = join(dir, "runner.json");
-    await writeFile(cfg, JSON.stringify({ command: stub, cwd: dir, cooldown: { path: join(dir, "cd.json") }, timeoutSeconds: 5, killGraceSeconds: 0.2, passEnv: ["PATH", "HOME", "SLEEP"] }));
+    await writeFile(cfg, JSON.stringify({ command: stub, cwd: join(dir, "work"), cooldown: { path: join(dir, "cd.json") }, timeoutSeconds: 5, killGraceSeconds: 0.2, passEnv: ["PATH", "HOME", "SLEEP"] }));
     const out: string[] = [];
     const err: string[] = [];
     const stdin = () =>
@@ -782,7 +806,7 @@ describe("with the real process layer", () => {
     expect(await cliRunnerMain(["--cli", "codex", "--config", cfg], { stdin: stdin(), stdout: (t) => void out.push(t), stderr: (l) => void err.push(l), env: { PATH: process.env["PATH"], HOME: dir } })).toBe(0);
     expect(out).toEqual([`len=${Buffer.byteLength(cliPrompt("codex", req))}`]);
     // A stub that never ends is stopped by the default group kill at the runner's timeout.
-    await writeFile(cfg, JSON.stringify({ command: stub, cwd: dir, cooldown: { path: join(dir, "cd.json") }, timeoutSeconds: 0.3, killGraceSeconds: 0.2, passEnv: ["PATH", "HOME", "SLEEP"] }));
+    await writeFile(cfg, JSON.stringify({ command: stub, cwd: join(dir, "work"), cooldown: { path: join(dir, "cd.json") }, timeoutSeconds: 0.3, killGraceSeconds: 0.2, passEnv: ["PATH", "HOME", "SLEEP"] }));
     expect(await cliRunnerMain(["--cli", "codex", "--config", cfg], { stdin: stdin(), stdout: (t) => void out.push(t), stderr: (l) => void err.push(l), env: { PATH: process.env["PATH"], HOME: dir, SLEEP: "1" } })).toBe(RUNNER_EXIT.timeout);
   }, 15_000);
 });

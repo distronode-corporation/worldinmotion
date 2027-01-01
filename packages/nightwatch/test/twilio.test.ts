@@ -51,6 +51,11 @@ describe("TwiML", () => {
     expect(escapeXml("&<>\"'")).toBe("&amp;&lt;&gt;&quot;&apos;");
   });
 
+  it("puts a space for a character XML does not allow, and keeps the rest", () => {
+    expect(escapeXml("a\u0000b\u001Bc\uFFFEd\uFFFFe\uD800f")).toBe("a b c d e f");
+    expect(escapeXml("disk\t\r\n\u00FC\uE000\uFFFD\u{1F525}")).toBe("disk\t\r\n\u00FC\uE000\uFFFD\u{1F525}");
+  });
+
   it("refuses TwiML over Twilio's limit", () => {
     expect(() => buildTwiml("m", "&".repeat(TWIML_MAX), "c")).toThrow(ProviderError);
   });

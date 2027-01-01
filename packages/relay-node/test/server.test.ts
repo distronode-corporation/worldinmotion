@@ -4,6 +4,7 @@
 
 import { join } from "node:path";
 import { request } from "node:http";
+import { connect, Socket, type AddressInfo } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import {
   admitJoin,
@@ -12,20 +13,24 @@ import {
   createInvite,
   createJoin,
   generateDeviceKeys,
+  leaseKey,
   newShortKey,
   nextRoster,
+  openBlob,
   openRdv,
   sealRdv,
   randomBytes,
   rosterRef,
+  sealBlob,
   signAuth,
   ulid,
 } from "@worldinmotion/protocol";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { hash, LIMITS } from "@worldinmotion/protocol";
-import { migrate, RELAY_VERSION, sourceKey, SqlStore } from "@worldinmotion/relay-core";
-import { runUntilSignal, sqlDb, start } from "../src/index.ts";
-import { pathOf, STORED_SWEEP_MESHES } from "../src/server.ts";
+import { MeshRelay, migrate, RELAY_VERSION, sourceKey, SqlStore } from "@worldinmotion/relay-core";
+import { runUntilSignal, sqlDb, start, type RunningRelay } from "../src/index.ts";
+import { BACKLOG, pathOf, STORED_SWEEP_MESHES } from "../src/server.ts";
+import { WebSocket, WebSocketServer } from "ws";
 import { device, Dial, mesh, relay, running, scratchDir, seal, session } from "./helpers.ts";
 
 
@@ -291,6 +296,481 @@ describe("relay-node", () => {
     // Nor does one that closed.
     b.ws.close();
     await vi.waitFor(async () => expect((await upgradeAnswer(r.port, meshPath(), { ...WS_UPGRADE, ...from })).status).toBe(101));
+  });
+
+  /** A TCP client that asks for an upgrade by hand, for what a WebSocket client would never do. */
+  const raw = async (port: number, path: string, headers: Record<string, string> = {}) => {
+    const socket = connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+    let text = "";
+    let ended = false;
+    let gone = false;
+    socket.on("data", (d: Buffer) => void (text += d.toString("latin1")));
+    socket.on("end", () => void (ended = true));
+    socket.on("error", () => undefined);
+    socket.on("close", () => void (gone = true));
+    onTestFinished(() => void socket.destroy());
+    const lines = Object.entries({ host: "relay", ...WS_UPGRADE, ...headers }).map(([k, v]) => `${k}: ${v}\r\n`);
+    socket.write(`GET ${path} HTTP/1.1\r\n${lines.join("")}\r\n`);
+    await vi.waitFor(() => expect(text).toContain("\r\n\r\n"));
+    return { socket, text: () => text, ended: () => ended, gone: () => gone };
+  };
+
+  /** Resolves once the relay dropped the socket: one it still held would take these bytes without a word. */
+  const dropped = (c: Awaited<ReturnType<typeof raw>>, bytes: string | Buffer = "x") =>
+    vi.waitFor(() => {
+      c.socket.write(bytes);
+      expect(c.gone()).toBe(true);
+    });
+
+  /** A client's WebSocket frame, masked with zeros; `length` may promise more than `data` holds, `fin` that more follows. */
+  const wsFrame = (opcode: number, data: string | Buffer, length = data.length, fin = true): Buffer => {
+    const head = Buffer.alloc(14);
+    head[0] = (fin ? 0x80 : 0) | opcode;
+    head[1] = 0x80 | 127;
+    head.writeBigUInt64BE(BigInt(length), 2);
+    if (length < 126) {
+      head[1] = 0x80 | length;
+      return Buffer.concat([head.subarray(0, 2), Buffer.alloc(4), Buffer.from(data)]);
+    }
+    return Buffer.concat([head, Buffer.from(data)]);
+  };
+
+  /** Errors that no handler took while `run` ran: the relay's process would exit on one. */
+  const uncaught = async (run: () => Promise<void>): Promise<string[]> => {
+    const errors: string[] = [];
+    const note = (e: Error): void => void errors.push(e.message);
+    process.on("uncaughtException", note);
+    try {
+      await run();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } finally {
+      process.off("uncaughtException", note);
+    }
+    return errors;
+  };
+
+  /**
+   * The relay's side of its sockets: the most it had unsent on any of them so far, its socket for a
+   * client's, and the callback of the last write to each.
+   */
+  const watchRelay = () => {
+    const seen = {
+      most: 0,
+      written: new Map<WebSocket, (err?: Error) => void>(),
+      sockets: new Map<number, WebSocket>(),
+      of: (c: Dial): WebSocket => seen.sockets.get(((c.ws as unknown as { _socket: Socket })._socket.address() as AddressInfo).port)!,
+    };
+    const send = WebSocket.prototype.send as (this: WebSocket, ...args: unknown[]) => void;
+    const spy = vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (this: WebSocket, ...args: unknown[]) {
+      send.apply(this, args);
+      const own = this as unknown as { _isServer: boolean; _socket: Socket };
+      if (!own._isServer) return;
+      seen.most = Math.max(seen.most, this.bufferedAmount);
+      seen.written.set(this, args[1] as (err?: Error) => void);
+      if (own._socket.remotePort !== undefined) seen.sockets.set(own._socket.remotePort, this);
+    });
+    onTestFinished(() => void spy.mockRestore());
+    return seen;
+  };
+
+  /** Gives the amount a socket has unsent, for what would take a test too long or too much luck to do for real. */
+  const unread = (ws: WebSocket, bytes: number) => Object.defineProperty(ws, "bufferedAmount", { configurable: true, value: bytes });
+
+  /** What the relay handled, in order: each frame's type, and `closed`. */
+  const watchHandled = () => {
+    const seen: string[] = [];
+    const { onMessage, onClose } = MeshRelay.prototype;
+    const spies = [
+      vi.spyOn(MeshRelay.prototype, "onMessage").mockImplementation(function (this: MeshRelay, conn, text) {
+        seen.push((JSON.parse(text) as { t: string }).t);
+        onMessage.call(this, conn, text);
+      }),
+      vi.spyOn(MeshRelay.prototype, "onClose").mockImplementation(function (this: MeshRelay, conn) {
+        seen.push("closed");
+        onClose.call(this, conn);
+      }),
+    ];
+    onTestFinished(() => spies.forEach((spy) => spy.mockRestore()));
+    return seen;
+  };
+
+  /** Resolves once the relay's socket is closed. Listens after the relay does, so it is told last. */
+  const closed = (ws: WebSocket) => new Promise((resolve) => ws.once("close", resolve));
+
+  /** Resolves once the relay's socket has received `n` more messages. */
+  const received = (ws: WebSocket, n: number) =>
+    new Promise<void>((resolve) => {
+      let left = n;
+      const one = (): void => {
+        if (--left > 0) return;
+        ws.off("message", one);
+        resolve();
+      };
+      ws.on("message", one);
+    });
+
+  it("ends the socket of a refused dial, though the client keeps its own side open", async () => {
+    const r = await relay({ limits: { dialsPerSourcePerMinute: 1 } });
+    await upgradeAnswer(r.port, meshPath(), WS_UPGRADE);
+    for (const [path, status] of [["/v1/bad", 400], ["/nope", 404], [meshPath(), 429]] as const) {
+      const c = await raw(r.port, path);
+      expect(c.text()).toContain(`HTTP/1.1 ${status} `);
+      await vi.waitFor(() => expect(c.ended()).toBe(true));
+      expect(c.text()).toMatch(/"error":"[^"]+"\}$/);
+      await dropped(c);
+    }
+  });
+
+  it("lets no error of a socket out of its handlers: a reset dial, a broken frame, a lost address", async () => {
+    const r = await relay();
+    const errors = await uncaught(async () => {
+      for (const path of ["/v1/bad", meshPath()]) {
+        for (let i = 0; i < 10; i++) {
+          const c = connect(r.port, "127.0.0.1", () => {
+            c.write(`GET ${path} HTTP/1.1\r\nhost: relay\r\n${Object.entries(WS_UPGRADE).map(([k, v]) => `${k}: ${v}\r\n`).join("")}\r\n`);
+            setImmediate(() => c.resetAndDestroy());
+          });
+          c.on("error", () => undefined);
+          await new Promise((resolve) => c.on("close", resolve));
+        }
+      }
+      // Opcode 3 is reserved: the WebSocket server reports it as an error and closes.
+      const broken = await raw(r.port, meshPath());
+      broken.socket.write(wsFrame(3, "x"));
+      await vi.waitFor(() => expect(broken.ended()).toBe(true));
+      // A connection reset before the relay looked at it has no address.
+      const address = vi.spyOn(Socket.prototype as unknown as { _getpeername(): object }, "_getpeername").mockReturnValue({});
+      try {
+        expect((await upgradeAnswer(r.port, meshPath(), WS_UPGRADE)).status).toBe(101);
+      } finally {
+        address.mockRestore();
+      }
+    });
+    expect(errors).toEqual([]);
+  });
+
+  it("keeps a place before auth taken until the socket is gone, not only asked to close", async () => {
+    const r = await relay({ trustProxy: true, limits: { preAuthSocketsPerSource: 1 } });
+    const from = { "x-forwarded-for": "198.51.100.45" };
+    const dial = async () => (await upgradeAnswer(r.port, meshPath(), { ...WS_UPGRADE, ...from })).status;
+    const c = await raw(r.port, meshPath(), from);
+    c.socket.write(wsFrame(1, "not json"));
+    // The relay answered, and closed with 4008 ("malformed"); this client never answers the close.
+    await vi.waitFor(() => expect(c.text()).toContain("\x0f\xa8malformed"));
+    expect(await dial()).toBe(429);
+    c.socket.destroy();
+    await vi.waitFor(async () => expect(await dial()).toBe(101));
+  });
+
+  it("frees the place of a socket before auth when its mesh is deleted", async () => {
+    const r = await relay({ trustProxy: true, limits: { preAuthSocketsPerSource: 2 } });
+    const { roster, root } = await mesh(r.relayUrls[0]!);
+    const from = { "x-forwarded-for": "198.51.100.46" };
+    const waiting = [1, 2].map(() => new Dial(`${r.relayUrls[0]}/v1/${roster.mesh}`, { headers: from }));
+    for (const c of waiting) await c.next();
+    root.c.send({ t: "mesh.delete", mesh: roster.mesh });
+    for (const c of waiting) expect((await c.closed).code).toBe(4005);
+    await vi.waitFor(async () => expect((await upgradeAnswer(r.port, meshPath(), { ...WS_UPGRADE, ...from })).status).toBe(101));
+  });
+
+  it("reads one small frame at most before auth, whole or not, and does not count pings and pongs", async () => {
+    const r = await relay();
+    const limit = LIMITS.preAuthFrameBytes + 64 * 1024;
+    const big = await raw(r.port, meshPath());
+    // A frame that promises 1 MiB, the limit after auth, and stops short of it.
+    big.socket.write(wsFrame(1, Buffer.alloc(2 * limit, 0x20), LIMITS.frameBytes));
+    await dropped(big);
+    // The same in many small pieces.
+    const pieces = await raw(r.port, meshPath());
+    pieces.socket.write(wsFrame(1, "", LIMITS.frameBytes));
+    for (let i = 0; i < 12; i++) await new Promise((resolve) => pieces.socket.write(Buffer.alloc(8 * 1024, 0x20), resolve));
+    await dropped(pieces);
+    // Far more bytes than that in pings and pongs, and it stays.
+    const c = new Dial(`${r.relayUrls[0]}${meshPath()}`);
+    await c.next();
+    for (let sent = 0; sent < 2 * limit; sent += 40 * 125) {
+      const answered = new Promise((resolve) => c.ws.once("pong", resolve));
+      for (let i = 0; i < 20; i++) c.ws.pong(Buffer.alloc(125));
+      for (let i = 0; i < 20; i++) c.ws.ping(Buffer.alloc(125));
+      await answered;
+    }
+    c.send({ t: "nonsense" });
+    expect(await c.nextOf("error")).toMatchObject({ code: "unknown_type" });
+    // A frame over 16 KiB that arrives whole is still told why.
+    c.send({ t: "nonsense", pad: "x".repeat(LIMITS.preAuthFrameBytes) });
+    expect(await c.nextOf("error")).toMatchObject({ code: "too_large" });
+  });
+
+  it("drops a client before auth that sends on and never reads the answers", async () => {
+    const seen = watchRelay();
+    const r = await relay();
+    const c = await raw(r.port, meshPath());
+    c.socket.pause();
+    const frames = Buffer.concat(Array.from({ length: 10_000 }, () => wsFrame(1, '{"t":"x"}')));
+    for (let i = 0; i < 40 && !c.gone(); i++) {
+      await new Promise<void>((resolve) => c.socket.write(frames, () => resolve()));
+    }
+    await dropped(c);
+    expect(seen.most).toBeLessThan(BACKLOG.preAuthBytes + 1024);
+  });
+
+  /** A member's session with the largest file the relay takes stored: 100 chunks. */
+  const withFile = async (r: RunningRelay) => {
+    const { member, roster } = await mesh(r.relayUrls[0]!);
+    const s = await session(r.relayUrls[0]!, member, roster, "reader");
+    const file = new Uint8Array(LIMITS.blobFileBytes).fill(7);
+    const sealed = sealBlob(file);
+    for (const c of sealed.chunks) s.c.send({ t: "blob.put", blob: sealed.blob, index: c.index, last: c.last, n: c.n, data: c.data });
+    for (const _ of sealed.chunks) await s.c.nextOf("blob.stored");
+    return { s, member, roster, file, sealed };
+  };
+
+  it("makes a slow reader's next requests wait, and still sends it the whole of a 25 MiB file", { timeout: 60_000 }, async () => {
+    const r = await relay();
+    const { s, file, sealed } = await withFile(r);
+    const seen = watchRelay();
+    // Every chunk asked for at once, by a client that reads nothing for a while.
+    s.c.ws.pause();
+    for (let index = 0; index < sealed.chunks.length; index++) s.c.send({ t: "blob.get", blob: sealed.blob, index });
+    await vi.waitFor(() => expect(seen.most).toBeGreaterThan(BACKLOG.answerBytes), { timeout: 30_000 });
+    s.c.ws.resume();
+    const chunks = [];
+    for (const _ of sealed.chunks) chunks.push(await s.c.nextOf("blob.chunk"));
+    expect(chunks.map((c) => c["index"])).toEqual(sealed.chunks.map((c) => c.index));
+    const opened = openBlob({ blob: sealed.blob, key: sealed.key, sha256: sealed.sha256, size: sealed.size, chunks: chunks.map((c) => ({ index: c["index"], last: c["last"], n: c["n"], data: c["data"] })) });
+    expect(opened.ok && Buffer.compare(opened.value, file)).toBe(0);
+    // At most the limit and the one answer that went over it.
+    expect(seen.most).toBeLessThan(BACKLOG.answerBytes + 400 * 1024);
+  });
+
+  it("drops a signed-in client whose waiting requests pile up", { timeout: 60_000 }, async () => {
+    const r = await relay();
+    const { s, sealed } = await withFile(r);
+    const seen = watchRelay();
+    s.c.ws.pause();
+    for (let i = 0; i < 2000; i++) s.c.send({ t: "blob.get", blob: sealed.blob, index: 0 });
+    // Not read again until the relay is done with it, so nothing but the relay can end it.
+    await vi.waitFor(() => expect(seen.of(s.c).readyState).toBe(WebSocket.CLOSED), { timeout: 30_000 });
+    s.c.ws.resume();
+    expect((await s.c.closed).code).toBe(1006);
+    expect(seen.most).toBeLessThan(BACKLOG.answerBytes + 400 * 1024);
+  });
+
+  it("counts waiting requests by their bytes, whatever the characters", async () => {
+    const r = await relay();
+    const { member, roster } = await mesh(r.relayUrls[0]!);
+    const seen = watchRelay();
+    // Four frames of this size are exactly what may wait.
+    const size = BACKLOG.heldBytes / 4 - BACKLOG.heldFrameBytes;
+    for (const [i, char] of ["a", "\u00e9", "\u{1f600}"].entries()) {
+      const { c } = await session(r.relayUrls[0]!, member, roster, `s${i}`);
+      const ws = seen.of(c);
+      const frame = `{"t":"x","pad":"${"a".repeat((size - 18) % 4)}${char.repeat(Math.floor((size - 18) / 4) * (4 / Buffer.byteLength(char)))}"}`;
+      expect(Buffer.byteLength(frame)).toBe(size);
+      unread(ws, BACKLOG.answerBytes + 1);
+      const four = received(ws, 4);
+      for (let n = 0; n < 4; n++) c.send(frame);
+      await four;
+      expect(ws.readyState, char).toBe(WebSocket.OPEN);
+      c.send('{"t":"x"}');
+      expect((await c.closed).code, char).toBe(1006);
+    }
+  });
+
+  it("handles a waiting request once the client has read on, and never after its connection broke", async () => {
+    const r = await relay();
+    const { member, roster } = await mesh(r.relayUrls[0]!);
+    const seen = watchRelay();
+    const { c } = await session(r.relayUrls[0]!, member, roster, "writer");
+    const ws = seen.of(c);
+    const handled = watchHandled();
+    const written = seen.written.get(ws)!;
+    const wait = async (t: string) => {
+      unread(ws, BACKLOG.answerBytes + 1);
+      const one = received(ws, 1);
+      c.send({ t });
+      await one;
+      expect(handled).not.toContain(t);
+    };
+    await wait("first");
+    unread(ws, BACKLOG.answerBytes);
+    written();
+    expect(handled).toEqual(["first"]);
+    await wait("second");
+    unread(ws, 0);
+    // A write that failed says nothing about room for more.
+    written(new Error("EPIPE"));
+    // Nor does one that went out while the socket is on its way down, before anything reports it.
+    (ws as unknown as { _socket: Socket })._socket.destroy();
+    written();
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    await closed(ws);
+    written();
+    expect(handled).toEqual(["first", "closed"]);
+  });
+
+  it("handles what a client had asked for before it closed: a session that ends behind a full connection has ended", { timeout: 60_000 }, async () => {
+    const r = await relay();
+    const url = r.relayUrls[0]!;
+    const { s, member, roster, sealed } = await withFile(r);
+    s.c.send({ t: "room.join", room: "#ops" });
+    await s.c.nextOf("room.joined");
+    const build = leaseKey(roster.mesh, "build");
+    s.c.send({ t: "lease.acquire", key: build, ttl: 60_000 });
+    expect(await s.c.nextOf("lease")).toMatchObject({ status: "granted" });
+    const seen = watchRelay();
+    const handled = watchHandled();
+    // It asks for the whole file, reads none of it, says goodbye and closes.
+    s.c.ws.pause();
+    for (let index = 0; index < sealed.chunks.length; index++) s.c.send({ t: "blob.get", blob: sealed.blob, index });
+    s.c.send({ t: "bye", ended: true });
+    s.c.send({ t: "blob.get", blob: sealed.blob, index: 0 });
+    s.c.ws.close(1000);
+    await vi.waitFor(() => expect(seen.of(s.c).readyState).toBe(WebSocket.CLOSING), { timeout: 30_000 });
+    const before = handled.length;
+    expect(before).toBeLessThan(sealed.chunks.length);
+    const relaySent = vi.fn();
+    const ws = seen.of(s.c);
+    ws.send = relaySent as unknown as WebSocket["send"];
+    s.c.ws.resume();
+    expect((await s.c.closed).code).toBe(1000);
+    await vi.waitFor(() => expect(handled).toContain("closed"), { timeout: 30_000 });
+    // In order, the goodbye last: what came after it is not handled. Nothing went back.
+    expect(handled).toEqual([...sealed.chunks.map(() => "blob.get"), "bye", "closed"]);
+    expect(relaySent).not.toHaveBeenCalled();
+    // The name, the room and the lease are free.
+    const next = await session(url, member, roster, "reader");
+    expect(next.ready["name"]).toBe("reader");
+    next.c.send({ t: "room.join", room: "#ops" });
+    expect(await next.c.nextOf("room.joined")).toMatchObject({ members: ["reader@laptop"] });
+    next.c.send({ t: "lease.acquire", key: build, ttl: 60_000 });
+    expect(await next.c.nextOf("lease")).toMatchObject({ status: "granted" });
+  });
+
+  it("a waiting mesh.delete of a client that closed deletes the mesh, and nothing of that client is handled after", async () => {
+    const r = await relay();
+    const seen = watchRelay();
+    const { roster, root } = await mesh(r.relayUrls[0]!);
+    await vi.waitFor(() => expect(r.loadedMeshes()).toBe(1));
+    const handled = watchHandled();
+    unread(seen.of(root.c), BACKLOG.answerBytes + 1);
+    for (const f of [{ t: "mesh.delete", mesh: roster.mesh }, { t: "late" }]) root.c.send(f);
+    root.c.ws.close(1000);
+    await root.c.closed;
+    await vi.waitFor(() => expect(r.loadedMeshes()).toBe(0));
+    expect(handled).toEqual(["mesh.delete"]);
+  });
+
+  it("handles nothing of a socket it ended itself", async () => {
+    const r = await relay();
+    const seen = watchRelay();
+    const { member, roster } = await mesh(r.relayUrls[0]!);
+    const { c } = await session(r.relayUrls[0]!, member, roster, "writer");
+    const ws = seen.of(c);
+    const handled = watchHandled();
+    unread(ws, BACKLOG.answerBytes + 1);
+    // One request waits, one arrives after the close; the client answers the close properly.
+    const three = received(ws, 3);
+    c.send({ t: "waits" });
+    c.ws.send(Buffer.from([1]));
+    c.send({ t: "late" });
+    await three;
+    expect((await c.closed).code).toBe(1003);
+    await vi.waitFor(() => expect(handled).toEqual(["closed"]));
+  });
+
+  it("lets go of every socket when a mesh expires or is deleted, and when the relay stops", async () => {
+    let server: WebSocketServer | undefined;
+    const upgrade = WebSocketServer.prototype.handleUpgrade;
+    const spy = vi.spyOn(WebSocketServer.prototype, "handleUpgrade").mockImplementation(function (this: WebSocketServer, ...args) {
+      server = this;
+      upgrade.apply(this, args);
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const r = await relay({ idleMeshDays: 1, tickMs: 10 });
+      const url = r.relayUrls[0]!;
+      const seen = watchRelay();
+      const old = await mesh(url);
+      old.root.c.ws.close();
+      await old.root.c.closed;
+      const waiting = await raw(r.port, `/v1/${old.roster.mesh}`);
+      const handled = watchHandled();
+      vi.setSystemTime(Date.now() + 86_401_000);
+      await vi.waitFor(() => expect(waiting.text()).toContain("mesh expired"));
+      expect(r.loadedMeshes()).toBe(0);
+      // This client does not answer the close, and sends on.
+      waiting.socket.write(wsFrame(1, '{"t":"late"}'));
+      const gone = closed(seen.sockets.get(waiting.socket.localPort!)!);
+      waiting.socket.end(wsFrame(8, Buffer.from([0x03, 0xe8])));
+      await gone;
+      expect(handled).toEqual([]);
+
+      // A request waits when the relay stops: the session goes offline, and that is all.
+      const { roster, root } = await mesh(url);
+      expect(roster.mesh).not.toBe(old.roster.mesh);
+      const ws = seen.of(root.c);
+      const written = seen.written.get(ws)!;
+      unread(ws, BACKLOG.answerBytes + 1);
+      const one = received(ws, 1);
+      root.c.send({ t: "waits" });
+      await one;
+      handled.length = 0;
+      const stopped = running.splice(running.indexOf(r), 1)[0]!.close();
+      await Promise.all([stopped, closed(ws)]);
+      unread(ws, 0);
+      written();
+      expect(handled).toEqual(["closed"]);
+      expect(r.loadedMeshes()).toBe(0);
+      // The WebSocket server keeps no list of its own, which would hold every socket let go of.
+      expect(server!.clients?.size ?? 0).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      spy.mockRestore();
+    }
+  });
+
+  it("takes a message in continuation frames before auth, and counts what each adds on the wire", async () => {
+    const r = await relay();
+    const text = JSON.stringify({ t: "nonsense", pad: "x".repeat(LIMITS.preAuthFrameBytes - 40) });
+    const inPieces = (size: number): Buffer => {
+      const frames = [];
+      for (let at = 0; at < text.length; at += size) frames.push(wsFrame(at === 0 ? 1 : 0, text.slice(at, at + size), undefined, at + size >= text.length));
+      return Buffer.concat(frames);
+    };
+    const c = await raw(r.port, meshPath());
+    // Each piece adds 6 bytes: a message of nearly 16 KiB fits in pieces of 16 bytes, and so does the next.
+    for (let n = 1; n <= 2; n++) {
+      c.socket.write(inPieces(16));
+      await vi.waitFor(() => expect(c.text().split("unknown_type")).toHaveLength(n + 1));
+    }
+    // In pieces of one byte it is seven times its size, more than a socket may send before auth.
+    c.socket.write(inPieces(1));
+    await dropped(c);
+    expect(c.text().split("unknown_type")).toHaveLength(3);
+  });
+
+  it("drops a signed-in client that leaves more unread than a full queue and a page of history", async () => {
+    const r = await relay();
+    const url = r.relayUrls[0]!;
+    const seen = watchRelay();
+    const { admin, member, roster, root } = await mesh(url);
+    const writer = await session(url, member, roster, "writer");
+    const atRelay = seen.of(writer.c);
+    // The relay pushes to the writer without being asked, so making its requests wait is no help.
+    const push = (seq: number) => root.c.send(seal(roster, admin, root, ["writer@laptop"], seq, member.id));
+    push(1);
+    await writer.c.nextOf("deliver");
+    // 128 MiB for real would take the test's whole time: the amount is given instead.
+    unread(atRelay, BACKLOG.maxBytes);
+    push(2);
+    expect((await writer.c.nextOf("deliver"))["cursor"]).toBe(2);
+    unread(atRelay, BACKLOG.maxBytes + 1);
+    push(3);
+    expect((await writer.c.closed).code).toBe(1006);
+    // The message waits for the session's next connection.
+    const back = await session(url, member, roster, "writer", { sid: writer.sid, resume: writer.resume, cursor: 2 });
+    expect((await back.c.nextOf("deliver"))["cursor"]).toBe(3);
   });
 
   it("keeps nothing in memory for a mesh id that was only dialled, and keeps a mesh that exists", async () => {

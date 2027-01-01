@@ -174,6 +174,13 @@ describe("which calls may be put to another device", () => {
     for (const c of [bash(`echo a${tall}`), bash(`echo a${"\u0336".repeat(20)}`), bash("echo \u1f82\u0300"), bash("ls", { [`k${tall}`]: 1 }), call("Bash", { command: "ls" }, `/w${tall}`)]) expect(permitRefusal(c), c.input).toMatch(/more marks than can be shown/);
   });
 
+  it("marks each right-to-left word, so that a window shows a line in the order it is in", () => {
+    const lines = (permitView({ ...request(bash("\u05d0=1; touch marker; \u05d1\u0301\u05d2=2 # list")), cwd: "/work/\u0627\u0661" }, "laptop") as { lines: string[] }).lines;
+    expect(lines).toContain("\u200e  | \u05d0\u200e=1; touch marker; \u05d1\u0301\u05d2\u200e=2 # list");
+    expect(lines).toContain("\u200e  | /work/\u0627\u0661\u200e");
+    expect(lines.filter((l) => l.includes("\u200e"))).toHaveLength(2);
+  });
+
   it("refuses to remove a disk, a top-level directory or a home", () => {
     for (const c of ["rm -rf /", "rm -rf /*", "sudo rm -rf --no-preserve-root /", "rm -rf ~", 'rm -rf "$HOME"/', "cd /x; rm -r .", "rm -rf *", "rmdir /usr", "/bin/rm -rf /home/me", "echo a && rm -rf ${HOME}/*", "rm -rf ..", "Remove-Item -Recurse C:\\", "rm -rf ~/.", "rm -rf ~/.*", "rm -rf ~/{*,.*}", "rm -rf ~/.[!.]*", "rm -rf ~/[a-z]*", "rm -rf ~//*/", "rm -rf ~/x/..", "rm -rf ~bob", "rm -rf ~+", "rm -rf ./*", "rm -rf ../../*", "rm -rf a/..", "rm -rf $PWD", "rm -rf /work/../home/me/*", "rm -rf /private/etc", "rm -rf /private", "rm -rf /System/Volumes/Data", "rm -rf /System/Volumes/Data/Users/me/", "rm -rf /System/Volumes/Data/private/var/*", "rm -rf /proc/self/root/usr", "rm -rf /Volumes/Disk", "rm -rf /media/me/disk", "rm -rf /mnt/c/Users/me", "rm -rf /c/Users/me", "rm -rf /var/home/me", "rm -rf '/Users/me'", "del C:\\Windows", "rd C:\\Users\\me"]) {
       expect(permitRefusal(bash(c)), c).toMatch(/removes a whole directory tree/);
@@ -288,7 +295,7 @@ describe("how a call is shown", () => {
     expect(shown(bash(`${wide}\u5b57`))).toEqual(expect.arrayContaining([`  | ${wide}`, "  + \u5b57"]));
     expect(shown(bash(`${"x".repeat(VIEW.width - 1)}\u{1f600}`))).toEqual(expect.arrayContaining([`  | ${"x".repeat(VIEW.width - 1)}`, "  + \u{1f600}"]));
     // One character as wide as eighteen.
-    for (const c of ["\ufdfa", "\ufdfd"]) expect(shown(bash(c.repeat(4)))).toEqual(expect.arrayContaining([`  | ${c.repeat(3)}`, `  + ${c}`]));
+    for (const c of ["\ufdfa", "\ufdfd"]) expect(shown(bash(c.repeat(4)))).toEqual(expect.arrayContaining([`\u200e  | ${c.repeat(3)}\u200e`, `\u200e  + ${c}\u200e`]));
     // A tab in a dialog may be wide or narrow: here it is a mark and three spaces, and counted so.
     const tabs = shown(bash(`a\tb\n${"\t".repeat(VIEW.width / 4)}rm x`));
     expect(tabs).toEqual(expect.arrayContaining(["  | a\u21e5   b", `  | ${"\u21e5   ".repeat(VIEW.width / 4)}`, "  + rm x", "\u21e5 stands for a tab."]));

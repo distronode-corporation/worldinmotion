@@ -191,7 +191,8 @@ is from an earlier turn. A line can also say that the agent needs you; that ends
 next turn. In Claude Code, a turn that has run 5 minutes with no new line is reminded once.
 
 `wim board off` turns it off. While it is off the tool is not offered, so it costs no tokens. The states
-show either way. Both commands are yours: they are refused in an agent's shell.
+show either way. Both commands are yours: they are refused in an agent's shell. An agent that runs
+`wim board` sees the states, never the lines other agents wrote.
 
 Where an agent's config lists the tools it may use, add `board` to that list yourself: `wim setup` writes
 only the read-only tools ([tools](mcp-tools.md)). In Claude Code, allow

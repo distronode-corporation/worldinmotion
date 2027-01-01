@@ -304,6 +304,8 @@ describe("tampering", () => {
       utf8(canonical.replace("{", '{"text":"evil",')),
       utf8(canonical.replace("{", "{ ")),
       utf8(JSON.stringify(body(h))),
+      // JSON can carry half of a surrogate pair, which has no canonical encoding.
+      utf8(canonical.replace('"text":"hi"', '"text":"\\ud800"')),
     ];
     for (const p of plaintexts) {
       expect(open(craft(laptop, h, p, [server]), server), new TextDecoder().decode(p).slice(0, 40)).toEqual({

@@ -4,8 +4,8 @@
 
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { tmpdir } from "node:os";
-import { join, win32 } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, posix, win32 } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
@@ -326,6 +326,31 @@ describe("clientCommand", () => {
     });
   });
 
+  // The client runs in the opened folder, whose author must not choose the program.
+  it("reads a relative wimPath, or a script's bare name, from the home directory", () => {
+    const home = { ...base, home: "/home/me" };
+    expect(clientCommand({ ...home, wimPath: "dev/wim.mjs" }).args[0]).toBe("/home/me/dev/wim.mjs");
+    expect(clientCommand({ ...home, wimPath: "wim.mjs" }).args[0]).toBe("/home/me/wim.mjs");
+    expect(clientCommand({ ...home, wimPath: "./bin/wim" })).toMatchObject({ cmd: "/home/me/bin/wim", cwd: "/work/app" });
+    expect(clientCommand({ ...home, wimPath: "wim" }).cmd).toBe("wim");
+    expect(clientCommand({ ...base, wimPath: "dev/wim.mjs" }).args[0]).toBe(posix.resolve(homedir(), "dev/wim.mjs"));
+  });
+
+  it("looks for a bare program name on Windows only in absolute Path folders, never the opened folder", () => {
+    const win = { ...base, platform: "win32" as const, home: "C:\\Users\\me", cwd: "D:\\work", env: { Path: '.;bin;"C:\\my tools";C:\\locked;C:\\wim' } };
+    const seen: string[] = [];
+    const exists = (p: string): boolean => {
+      seen.push(p);
+      if (p.startsWith("C:\\locked")) throw Object.assign(new Error("denied"), { code: "EACCES" });
+      return p === "C:\\wim\\wim.exe";
+    };
+    expect(clientCommand({ ...win, exists, wimPath: "wim" }).cmd).toBe("C:\\wim\\wim.exe");
+    expect(seen).toEqual(["C:\\my tools\\wim.com", "C:\\my tools\\wim.exe", "C:\\locked\\wim.com", "C:\\locked\\wim.exe", "C:\\wim\\wim.com", "C:\\wim\\wim.exe"]);
+    expect(clientCommand({ ...win, exists, wimPath: "wim.exe" }).cmd).toBe("C:\\wim\\wim.exe");
+    expect(clientCommand({ ...win, exists: () => false, wimPath: "wim" }).cmd).toBe("C:\\Users\\me\\wim");
+    expect(clientCommand({ ...win, wimPath: "dev\\wim.mjs" }).args[0]).toBe("C:\\Users\\me\\dev\\wim.mjs");
+  });
+
   it("keeps the client's crash reports off while VS Code's telemetry is off, and never turns them on", () => {
     expect(clientCommand({ ...base, telemetry: false }).env).toEqual({ HOME: "/h", ELECTRON_RUN_AS_NODE: "1", WIM_NO_CRASH_REPORTS: "1" });
     expect(clientCommand({ ...base, wimPath: "/usr/local/bin/wim", telemetry: false }).env).toEqual({ HOME: "/h", WIM_NO_CRASH_REPORTS: "1" });
@@ -536,16 +561,16 @@ describe("night watch commands", () => {
     const npm = "C:\\Users\\me\\AppData\\Roaming\\npm";
     const wrapped = `${npm}\\node_modules\\worldinmotion\\wim.mjs`;
     const files = new Set([`${npm}\\wim.cmd`, wrapped]);
-    const win = { ...base, platform: "win32" as const, wimPath: " wim.cmd ", exists: (p: string) => files.has(p) };
+    const win = { ...base, platform: "win32" as const, home: "C:\\Users\\me", wimPath: " wim.cmd ", exists: (p: string) => files.has(p) };
     // Windows spells the variable Path; an empty entry is skipped.
     expect(nightWatchCommand({ ...win, env: { HOME: "/h", Path: `C:\\Windows;;${npm}` } }, ["status"])).toMatchObject({ cmd: "/electron", args: [wrapped, "night-watch", "status"] });
     expect(nightWatchCommand({ ...win, env: { HOME: "/h", PATH: `${npm}\\` } }, ["status"]).args[0]).toBe(wrapped);
     // The first wim.cmd on PATH is the one Windows runs: with no script beside it, it is kept.
     files.add("C:\\old\\wim.cmd");
-    expect(nightWatchCommand({ ...win, env: { HOME: "/h", Path: `C:\\old;${npm}` } }, ["status"]).cmd).toBe("wim.cmd");
-    // Not on PATH, or no PATH at all: kept.
-    expect(nightWatchCommand({ ...win, env: { HOME: "/h", Path: "C:\\Windows" } }, ["status"]).cmd).toBe("wim.cmd");
-    expect(nightWatchCommand({ ...win, env: { HOME: "/h" } }, ["status"]).cmd).toBe("wim.cmd");
+    expect(nightWatchCommand({ ...win, env: { HOME: "/h", Path: `C:\\old;${npm}` } }, ["status"]).cmd).toBe("C:\\old\\wim.cmd");
+    // Not on PATH, or no PATH at all: never the bare name, which Windows would look for in the current folder.
+    expect(nightWatchCommand({ ...win, env: { HOME: "/h", Path: "C:\\Windows" } }, ["status"]).cmd).toBe("C:\\Users\\me\\wim.cmd");
+    expect(nightWatchCommand({ ...win, env: { HOME: "/h" } }, ["status"]).cmd).toBe("C:\\Users\\me\\wim.cmd");
   });
 
   it("runs a person-only action in a terminal held open until Enter: /bin/sh, or PowerShell on Windows", () => {

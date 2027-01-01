@@ -30,7 +30,7 @@ function io(extra: Partial<RunnerIO> & { request?: unknown; config?: unknown } =
   const calls: Array<{ prompt: string; options: Record<string, unknown> }> = [];
   const { request, config, ...rest } = extra;
   const body = typeof request === "string" ? request : JSON.stringify(request ?? req);
-  const files: Record<string, string> = { "/cfg.json": JSON.stringify(config ?? {}), "/key": `${KEY}\n` };
+  const files: Record<string, string> = { "/cfg.json": JSON.stringify(config ?? { cwd: "/work" }), "/key": `${KEY}\n` };
   const query: QueryFn = (p) => {
     calls.push(p);
     return messages({ type: "system" }, success("the answer"));
@@ -83,7 +83,7 @@ describe("runnerMain", () => {
 
   it("accepts a request carrying a frame, and ignores it", async () => {
     const t = io({ request: { ...req, frame: { sig: "x" } } });
-    expect(await runnerMain([], t.value)).toBe(0);
+    expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(0);
     expect(t.calls[0]!.prompt).not.toContain("sig");
   });
 
@@ -91,7 +91,7 @@ describe("runnerMain", () => {
     sdkQuery.mockReturnValueOnce(messages(success("from the sdk")));
     const t = io({ query: undefined });
     delete (t.value as Partial<RunnerIO>).query;
-    expect(await runnerMain([], t.value)).toBe(0);
+    expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(0);
     expect(t.out).toEqual(["from the sdk"]);
     expect(sdkQuery).toHaveBeenCalledTimes(1);
   });
@@ -122,10 +122,10 @@ describe("runnerMain", () => {
 
   it("refuses a profile it does not know and an empty task (exit 3)", async () => {
     const t = io({ request: { ...req, profile: "zz" } });
-    expect(await runnerMain([], t.value)).toBe(RUNNER_EXIT.refused);
+    expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(RUNNER_EXIT.refused);
     expect(t.err).toEqual(["wim-agent-runner: job m1: profile not configured"]);
     const e = io({ request: { ...req, text: "  " } });
-    expect(await runnerMain([], e.value)).toBe(RUNNER_EXIT.refused);
+    expect(await runnerMain(["--config", "/cfg.json"], e.value)).toBe(RUNNER_EXIT.refused);
     expect(t.calls).toEqual([]);
   });
 
@@ -135,7 +135,7 @@ describe("runnerMain", () => {
     [JSON.stringify({ ...req, extra: 1 }), "bad request"],
   ])("fails on a bad request %#", async (request, message) => {
     const t = io({ request });
-    expect(await runnerMain([], t.value)).toBe(1);
+    expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(1);
     expect(t.err[0]).toContain(message);
   });
 
@@ -144,20 +144,20 @@ describe("runnerMain", () => {
     const at = JSON.stringify({ ...req, text: "x".repeat(RUNNER_MAX_REQUEST_BYTES - base) });
     expect(Buffer.byteLength(at)).toBe(RUNNER_MAX_REQUEST_BYTES);
     const ok = io({ request: at });
-    expect(await runnerMain([], ok.value)).toBe(0);
+    expect(await runnerMain(["--config", "/cfg.json"], ok.value)).toBe(0);
     const over = io({ request: `${at} ` });
-    expect(await runnerMain([], over.value)).toBe(1);
+    expect(await runnerMain(["--config", "/cfg.json"], over.value)).toBe(1);
     expect(over.err).toEqual([`wim-agent-runner: request over ${RUNNER_MAX_REQUEST_BYTES} bytes`]);
   });
 
   it("fails on a request over the cap in several chunks", async () => {
     const t = io({ stdin: messages("x".repeat(RUNNER_MAX_REQUEST_BYTES), "y") as AsyncIterable<string> });
-    expect(await runnerMain([], t.value)).toBe(1);
+    expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(1);
     expect(t.err).toEqual([`wim-agent-runner: request over ${RUNNER_MAX_REQUEST_BYTES} bytes`]);
   });
 
   it("fails on a bad or unreadable config", async () => {
-    const t = io({ config: { tools: "everything" } });
+    const t = io({ config: { cwd: "/work", tools: "everything" } });
     expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(1);
     expect(t.err[0]).toMatch(/^wim-agent-runner: invalid config: tools: /);
     const u = io();
@@ -167,18 +167,18 @@ describe("runnerMain", () => {
 
   it("fails without a key", async () => {
     const t = io({ env: {} });
-    expect(await runnerMain([], t.value)).toBe(1);
+    expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(1);
     expect(t.err).toEqual(["wim-agent-runner: no API key (set ANTHROPIC_API_KEY or keyFile)"]);
   });
 
   it("fails on an error result, a missing result or a thrown error, naming no detail", async () => {
     const bad = io({ query: () => messages({ type: "result", subtype: "error_max_budget_usd", is_error: true, num_turns: 9, total_cost_usd: 1 }) });
-    expect(await runnerMain([], bad.value)).toBe(1);
+    expect(await runnerMain(["--config", "/cfg.json"], bad.value)).toBe(1);
     const flagged = io({ query: () => messages({ ...success("x"), is_error: true }) });
-    expect(await runnerMain([], flagged.value)).toBe(1);
+    expect(await runnerMain(["--config", "/cfg.json"], flagged.value)).toBe(1);
     expect(flagged.out).toEqual([]);
     const none = io({ query: () => messages({ type: "assistant" }) });
-    expect(await runnerMain([], none.value)).toBe(1);
+    expect(await runnerMain(["--config", "/cfg.json"], none.value)).toBe(1);
     expect(none.err).toEqual(["wim-agent-runner: job m1 ended without a result"]);
     const thrown = io({
       query: () =>
@@ -186,20 +186,20 @@ describe("runnerMain", () => {
           throw new TypeError(`api said ${KEY}`);
         })(),
     });
-    expect(await runnerMain([], thrown.value)).toBe(1);
+    expect(await runnerMain(["--config", "/cfg.json"], thrown.value)).toBe(1);
     expect(thrown.err).toEqual(["wim-agent-runner: job m1 failed: TypeError"]);
   });
 
   it("an empty result prints nothing and succeeds", async () => {
     const t = io({ query: () => messages({ type: "result", subtype: "success" }) });
-    expect(await runnerMain([], t.value)).toBe(0);
+    expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(0);
     expect(t.out).toEqual([""]);
   });
 
   it("starts no model call when it was stopped while it read its config or key", async () => {
     for (const file of ["/cfg.json", "/key"]) {
       const ac = new AbortController();
-      const t = io({ signal: ac.signal, config: { keyFile: "/key" } });
+      const t = io({ signal: ac.signal, config: { cwd: "/work", keyFile: "/key" } });
       const read = t.value.readFile!;
       t.value.readFile = async (path) => {
         if (path === file) ac.abort();
@@ -223,15 +223,60 @@ describe("runnerMain", () => {
             if (!ends) throw new Error("aborted");
           })(),
       });
-      expect(await runnerMain([], t.value)).toBe(RUNNER_EXIT.timeout);
+      expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(RUNNER_EXIT.timeout);
     }
+  });
+});
+
+describe("what a job may read", () => {
+  const settings = (t: ReturnType<typeof io>) => (t.calls[0]!.options["settings"] as { permissions: { blockReadsOutsideWorkingDirectories: boolean; deny: string[] } }).permissions;
+
+  it.skipIf(process.platform === "win32")("only cwd, and never the runner's config, any profile's key file or the worker's state", async () => {
+    const config = { cwd: "/work", keyFile: "/key", profiles: { b: { keyFile: "/keys/b" } } };
+    const t = io({ config, env: { HOME: "/home/w", WIM_AGENT_STATE_DIR: "/home/w/wim" } });
+    expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(0);
+    expect(settings(t).blockReadsOutsideWorkingDirectories).toBe(true);
+    expect(settings(t).deny).toEqual(["/proc", "/sys", "/cfg.json", "/home/w/wim", "/key", "/keys/b"].flatMap((p) => [`Read(/${p})`, `Read(/${p}/**)`]));
+    // The variable is for the runner alone: the job never sees it.
+    expect(t.calls[0]!.options["env"]).not.toHaveProperty("WIM_AGENT_STATE_DIR");
+  });
+
+  it("starts no job without a cwd, whether a config is given or not", async () => {
+    for (const argv of [["--config", "/cfg.json"], []]) {
+      const t = io({ config: {} });
+      expect(await runnerMain(argv, t.value)).toBe(1);
+      expect(t.err).toEqual(["wim-agent-runner: the config names no cwd: set it to the one directory a job may read (`--config <runner.json>`)"]);
+      expect(t.calls).toEqual([]);
+    }
+  });
+
+  it("starts no job on a cwd that holds the home directory, the worker's keys or a key file", async () => {
+    const env = { ANTHROPIC_API_KEY: KEY, HOME: "/home/w", WIM_AGENT_STATE_DIR: "/srv/wim" };
+    for (const [config, why] of [
+      [{ cwd: "/" }, /whole file system/],
+      [{ cwd: "/home" }, /holds the home directory/],
+      [{ cwd: "/srv" }, /wim's state directory/],
+      [{ cwd: "/srv/wim/work" }, /wim's state directory/],
+      [{ cwd: "/work", profiles: { b: { keyFile: "/work/key" } } }, /which a job must not read/],
+    ] as const) {
+      const t = io({ config, env });
+      expect(await runnerMain(["--config", "/cfg.json"], t.value), config.cwd).toBe(1);
+      expect(t.err[0]).toMatch(why);
+      expect(t.calls).toEqual([]);
+    }
+  });
+
+  it("with no tools a job reads nothing, so it needs no cwd", async () => {
+    const t = io({ config: { tools: "none" } });
+    expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(0);
+    expect(t.calls[0]!.options).toMatchObject({ tools: [], cwd: "/work" });
   });
 });
 
 describe("files", () => {
   it("reads the config and key from disk by default", async () => {
     const dir = await scratchDir();
-    await writeFile(join(dir, "c.json"), JSON.stringify({ keyFile: join(dir, "key") }));
+    await writeFile(join(dir, "c.json"), JSON.stringify({ cwd: join(dir, "work"), keyFile: join(dir, "key") }));
     await writeFile(join(dir, "key"), KEY);
     const t = io({ env: {} });
     delete (t.value as Partial<RunnerIO>).readFile;
@@ -240,7 +285,7 @@ describe("files", () => {
   });
 
   it("names no detail of a key file error without a code", async () => {
-    const t = io({ config: { keyFile: "/key" }, readFile: async (p) => (p === "/cfg.json" ? JSON.stringify({ keyFile: "/key" }) : Promise.reject(new Error(`no ${KEY}`))) });
+    const t = io({ readFile: async (p) => (p === "/cfg.json" ? JSON.stringify({ cwd: "/work", keyFile: "/key" }) : Promise.reject(new Error(`no ${KEY}`))) });
     expect(await runnerMain(["--config", "/cfg.json"], t.value)).toBe(1);
     expect(t.err).toEqual(["wim-agent-runner: key file not read: error"]);
   });

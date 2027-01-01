@@ -100,6 +100,8 @@ describe("the recipient code", () => {
       // Not canonical: whitespace, and keys out of order.
       body(`{"mesh":"${MESH}", "relay":"${RELAY}","sign":"${SIGN}"}`),
       body(`{"relay":"${RELAY}","mesh":"${MESH}","sign":"${SIGN}"}`),
+      // Half of a surrogate pair in the relay's path, which has no canonical encoding.
+      body(`{"mesh":"${MESH}","relay":"${RELAY}/\\ud800","sign":"${SIGN}"}`),
     ];
     for (const code of bad) expect(parseCiRecipientCode(code), String(code).slice(0, 40)).toEqual({ ok: false, reason: "malformed" });
   });
@@ -388,6 +390,9 @@ describe("sealing and opening a notice", () => {
     expect(open(sealRaw(utf8("{"), header))).toEqual({ ok: false, reason: "plaintext_malformed" });
     expect(open(sealRaw(canonBytes(body({ kind: "msg" })), header))).toEqual({ ok: false, reason: "plaintext_malformed" });
     expect(open(sealRaw(utf8(JSON.stringify(body(), null, 1)), header))).toEqual({ ok: false, reason: "plaintext_malformed" });
+    // Half of a surrogate pair has no canonical encoding; the token is checked only after this.
+    const half = canon(body({ text: "MARK", token: "a.b.c" })).replace("MARK", "\\ud800");
+    expect(open(sealRaw(utf8(half), header))).toEqual({ ok: false, reason: "plaintext_malformed" });
     for (const over of [{ id: "01K70000000000000000000C21" }, { device: "AAAAAAAAAAAAAAAAAAAAAA" }, { to: "other" }, { at: T + 1 }]) {
       expect(open(sealRaw(canonBytes(body(over)), header)), JSON.stringify(over)).toEqual({ ok: false, reason: "header_mismatch" });
     }

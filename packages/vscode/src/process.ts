@@ -7,7 +7,8 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { join, win32 } from "node:path";
+import { homedir } from "node:os";
+import { join, posix, win32 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { NAME_RE } from "./display.ts";
 import { windowsHoldOpen } from "./nightwatch/winhold.ts";
@@ -288,31 +289,49 @@ export class EventsProcess {
 /**
  * `platform` is this machine's (`process.platform`): only on Windows is a `wim.cmd` wimPath npm's
  * shim. `exists` (fs.existsSync unless a test gives its own) is how that shim, and the script it
- * wraps, are found.
+ * wraps, are found. `home` (os.homedir() unless a test gives its own) is where a relative wimPath
+ * is resolved from.
  */
-type ClientOptions = { extensionPath: string; wimPath: string; execPath: string; env: NodeJS.ProcessEnv; telemetry: boolean; platform: NodeJS.Platform; exists?: (path: string) => boolean };
+type ClientOptions = { extensionPath: string; wimPath: string; execPath: string; env: NodeJS.ProcessEnv; telemetry: boolean; platform: NodeJS.Platform; exists?: (path: string) => boolean; home?: string };
 
 /** Where npm's global install puts the script its `wim.cmd` shim runs, beside the shim. */
 export const NPM_SHIM_SCRIPT = ["node_modules", "worldinmotion", "wim.mjs"] as const;
 
+/** The folders of Windows' Path (its variable names are case-insensitive), without the relative ones. */
+function pathFolders(env: NodeJS.ProcessEnv): string[] {
+  const value = Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
+  return value
+    .split(";")
+    .map((d) => d.trim().replace(/^"(.*)"$/, "$1"))
+    .filter((d) => win32.isAbsolute(d));
+}
+
+/**
+ * The wimPath setting as a path that means the same in every folder. A relative path, or a script's bare name, is
+ * read from the home directory. A bare program name is left to PATH, except on Windows:
+ * there it is the first match in an absolute Path folder,
+ * or, without one, a file of the home directory.
+ */
+function wimPathOf(o: ClientOptions): string {
+  const set = o.wimPath.trim();
+  if (set === "") return "";
+  const windows = o.platform === "win32";
+  const bare = !(windows ? /[\\/:]/ : /\//).test(set) && !/\.[cm]?js$/i.test(set);
+  if ((bare && !windows) || (windows ? win32 : posix).isAbsolute(set)) return set;
+  const exists = o.exists ?? existsSync;
+  const names = /\.[^.]+$/.test(set) ? [set] : [`${set}.com`, `${set}.exe`];
+  const found = bare ? pathFolders(o.env).flatMap((d) => names.map((n) => win32.join(d, n))).find((p) => readable(exists, p)) : undefined;
+  return found ?? (windows ? win32 : posix).resolve(o.home ?? homedir(), set);
+}
+
 /**
  * On Windows, the script npm's `wim.cmd` shim at `path` wraps, when it is there; anything else
- * (another platform, another batch file name, no script beside it) is `path` unchanged. A bare
- * `wim.cmd` is the first one on PATH, as Windows finds it.
+ * (another platform, another batch file name, no script beside it) is `path` unchanged.
  */
 function npmShimScript(o: ClientOptions, path: string): string {
   if (o.platform !== "win32" || win32.basename(path).toLowerCase() !== "wim.cmd") return path;
-  const exists = o.exists ?? existsSync;
-  let shim: string | undefined = path;
-  if (win32.basename(path) === path) {
-    // Windows spells it Path, and its variable names are case-insensitive.
-    const value = Object.entries(o.env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
-    const dirs = value.split(";").filter((d) => d !== "");
-    shim = dirs.map((d) => win32.join(d, path)).find((p) => exists(p));
-  }
-  if (shim === undefined) return path;
-  const wrapped = win32.join(win32.dirname(shim), ...NPM_SHIM_SCRIPT);
-  return exists(wrapped) ? wrapped : path;
+  const wrapped = win32.join(win32.dirname(path), ...NPM_SHIM_SCRIPT);
+  return (o.exists ?? existsSync)(wrapped) ? wrapped : path;
 }
 
 /** The variable that keeps the client's crash reports off, set while VS Code's telemetry is off. */
@@ -329,7 +348,7 @@ const NO_CRASH_REPORTS = { WIM_NO_CRASH_REPORTS: "1" } as const;
 function wimInvocation(o: ClientOptions, rest: string[]): { cmd: string; args: string[]; env: NodeJS.ProcessEnv; script: boolean } {
   const env: NodeJS.ProcessEnv = { ...o.env, ...(o.telemetry ? {} : NO_CRASH_REPORTS) };
   delete env.ELECTRON_RUN_AS_NODE;
-  const path = npmShimScript(o, o.wimPath.trim());
+  const path = npmShimScript(o, wimPathOf(o));
   if (path !== "" && !/\.[cm]?js$/i.test(path)) return { cmd: path, args: rest, env, script: false };
   const script = path === "" ? join(o.extensionPath, "dist", "wim.mjs") : path;
   return { cmd: o.execPath, args: [script, ...rest], env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, script: true };
@@ -445,11 +464,7 @@ function windowsNode(o: TerminalOptions): string {
     if (exists(set)) return set;
     throw new NodeNotFound(`${why} worldinmotion.nodePath is "${set}", which is not a file: point it at node.exe, or clear it to use the node.exe on Path.`);
   }
-  const value = Object.entries(o.env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
-  const found = value
-    .split(";")
-    .map((d) => d.trim().replace(/^"(.*)"$/, "$1"))
-    .filter((d) => win32.isAbsolute(d))
+  const found = pathFolders(o.env)
     .map((d) => win32.join(d, "node.exe"))
     .find((p) => readable(exists, p));
   if (found !== undefined) return found;

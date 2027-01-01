@@ -363,6 +363,22 @@ describe("the Codex home", () => {
     expect(await check(w.o)).toMatchObject({ woke: expect.any(String) });
   });
 
+  it("starts nothing when it cannot be looked at, whichever look fails", async () => {
+    const w = await world({ theirs: ["/elsewhere"] });
+    await w.item();
+    const denied = (path: string) => Promise.reject(Object.assign(new Error(`EACCES: ${path}`), { code: "EACCES" }));
+    for (const [look, path] of [["readdir", join(w.home, "rules")], ["access", join(w.home, "hooks.json")], ["access", join(w.home, "environments.toml")], ["stat", controlSocket("/elsewhere")]] as const) {
+      const real = fs[look].bind(fs) as (...a: unknown[]) => Promise<never>;
+      const spy = vi.spyOn(fs, look).mockImplementation(((p: string, ...a: unknown[]) => (p === path ? denied(path) : real(p, ...a))) as never);
+      try {
+        await none(w, /the Codex home .* cannot be checked \(EACCES: .*\), and nothing starts until it can/);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+    expect(await check(w.o)).toMatchObject({ woke: expect.any(String) });
+  });
+
   it("starts nothing when its socket is the one of the person's own Codex, by another name", async () => {
     const w = await world();
     const mine = join(w.root, "mine");

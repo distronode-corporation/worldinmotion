@@ -252,6 +252,13 @@ These repairs are in the relay. A relay you host needs the update to get them.
 - **The client carries no `ws` older than 8.23.4.** It had a second copy, 8.23.1, from the library `wim bot` uses for
   Gemini, with four published denial-of-service advisories. wim does not open a WebSocket with that copy; its own
   connections already used 8.23.4.
+- **The self-hosted relay and the client handle broken connections and malformed messages more strictly.** A relay you host gets its part with the update. The hosted relay needs nothing from you.
+- **`wim agent` workers are set up more strictly: read the update notes before you update one.** A worker with the built-in runner needs the one directory its jobs may read, and scheduled agent jobs need three changes by hand.
+- **Messages and approvals are handled more consistently when several sessions run on one computer.** The signer's windows look different on Linux. `wim held approve` and `wim held resume` show up to 4,000 characters of a message.
+- **Recovery, device list checks, the signer, VS Code and the CI watcher are more robust.** Run `wim signer autostart status` once, and enable an approvals login item again: both are rewritten. If your GitLab address redirects, set the final one as `baseUrl`. A relative `worldinmotion.wimPath` is now read from your home directory. A relay at a private address gets a full invite code, no short one.
+- **wim stops and says why when it cannot read or check a file it depends on.** This concerns `wim agent init`, a worker's directory and `wim agent doctor`.
+- **`wim agent init` never replaces a file,** also one that is made while it runs.
+- **The board, the Codex chat with nobody at it and the check-ins follow the same rules as the rest of wim** for files that cannot be read and for text that other agents wrote.
 
 ### Update notes for 3.0.0
 
@@ -266,6 +273,7 @@ These repairs are in the relay. A relay you host needs the update to get them.
   the VS Code extension. Then restart what keeps running, a signer and `wim watch` too. Sessions still on 2.3 take no
   night watch check-ins, though they still get its alerts.
 - **With `wim board share on`, a device on 2.3 lists your sessions without folder and branch.**
+- **Agent workers with the built-in runner** refuse their jobs, and say so in their log, until you name the one directory the jobs may read: `"cwd": "/path"` in the runner config, with `--config <runner.json>` in `runner.args`. `wim agent doctor` checks it.
 - **Agent workers with scheduled jobs:** install `wim-agent-job`, `wim-agent-job@.service` and `repo-digest/collect` again
   from the new kit (`wim agent init --kit`).
 

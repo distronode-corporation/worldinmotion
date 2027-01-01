@@ -181,6 +181,19 @@ describe("wim board", () => {
     expect(JSON.parse(j.out[0]!)).toMatchObject({ v: 1, at: NOW, scope: "computer", sessions: [{ address: "web@desktop", work: { state: "working", needs_person: false } }] });
   });
 
+  it("shows an agent that runs it the states, and not what other agents wrote", async () => {
+    const { device, mesh, relay } = await place();
+    await say(await put(mesh, { name: "web", work: {} }), "Fixing the login test", true, NOW, FS);
+    for (const agent of [true, false]) {
+      for (const flags of [[], ["--json"]]) {
+        const t = term(device.root, relay, { now: () => NOW }, agent ? { CLAUDECODE: "1" } : {});
+        expect(await run(t, "board", ...flags)).toBe(0);
+        expect(said(t).includes("Fixing the login test"), `${agent} ${flags}`).toBe(!agent);
+        expect(said(t)).toMatch(/Waiting for you|"needs_person":true/);
+      }
+    }
+  });
+
   it("--watch prints again only when something changed, and stops with the command", async () => {
     const { device, mesh, relay } = await place();
     const files = await put(mesh, { name: "web", work: {} });

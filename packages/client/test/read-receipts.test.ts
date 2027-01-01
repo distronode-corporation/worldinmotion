@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { READ_IDS_MAX, type MeshSession } from "../src/client.ts";
+import { fsOps } from "../src/fsx.ts";
 import { deliveryNote, type HistoryEntry } from "../src/history.ts";
 import { WimMcp } from "../src/mcp.ts";
 import { MeshFiles } from "../src/mesh.ts";
@@ -293,6 +294,30 @@ describe("read receipts", () => {
     await pass(reader.s);
     await until(async () => (await statuses(sender, sent.id)).includes("read"), undefined, "the read receipt");
     expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
+  });
+
+  it("a marked item the cursor passed while its file could not be read gets both receipts once it can", async () => {
+    const { relay, sender, reader } = await world();
+    const sent = await sender.send("reader@two", "on a bad disk");
+    await unread(reader.s);
+    const [item] = await reader.s.spool.unread();
+    const file = join(reader.s.spool.dir, itemName(item!.cursor));
+    const readFile = fsOps.readFile;
+    fsOps.readFile = async (p) => (p === file ? Promise.reject(Object.assign(new Error("EIO: read"), { code: "EIO" })) : readFile(p));
+    try {
+      await fs.writeFile(join(reader.link["read"] as string, `${sent.id}.read`), "");
+      await fs.writeFile(join(reader.s.files.dir, "spool", "cursor"), itemName(item!.cursor));
+      await pass(reader.s);
+      await pass(reader.s);
+      expect(await statuses(sender, sent.id)).toEqual([]);
+    } finally {
+      fsOps.readFile = readFile;
+    }
+    await pass(reader.s);
+    await until(async () => (await statuses(sender, sent.id)).includes("read"), undefined, "the read receipt");
+    expect(await statuses(sender, sent.id)).toEqual(["delivered", "read"]);
+    expect(await fs.readdir(reader.link["read"] as string)).toEqual([]);
+    expect(readFrames(relay)).toHaveLength(1);
   });
 
   /** A world where the reader's device lets the sender's relayed text through. */

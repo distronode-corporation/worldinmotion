@@ -8,7 +8,7 @@
 // tests do too.
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -272,6 +272,7 @@ function jobRig(conf = "enabled=yes\nprofile=main\n") {
   const seen = join(dir, "request.json");
   const runner = join(dir, "runner");
   writeFileSync(runner, `#!/usr/bin/env bash\ncat > "${seen}"\n[ "$#" = 0 ] || exit 2\nprintf 'the answer'\nexit "\${FAKE_RUNNER_EXIT:-0}"\n`, { mode: 0o755 });
+  mkdirSync(join(dir, "in"), { mode: 0o750 });
   const group = spawnSync("id", ["-gn"], { encoding: "utf8" }).stdout.trim();
   const env = (extra: Record<string, string> = {}) => ({
     PATH: process.env["PATH"] ?? "/usr/bin:/bin",
@@ -449,6 +450,63 @@ describe.skipIf(!linux)("wim-agent-job", () => {
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/could not build the request \(exit 127\)/);
     expect(existsSync(rig.seen)).toBe(false);
+  });
+
+  it("writes only where nobody else can put a link: its input directory, and every directory above it", () => {
+    const rig = jobRig();
+    rig.hook("collect", 'printf root > "$1/commits.txt"');
+    const outside = join(rig.dir, "outside");
+    mkdirSync(join(outside, "digest"), { recursive: true });
+    writeFileSync(join(outside, "digest", "kept"), "x");
+    const refused = (root: string, why: string) => {
+      const r = rig.run(["digest"], { WIM_AGENT_IN_ROOT: root });
+      expect(r.code, why).toBe(78);
+      expect(r.err, why).toMatch(/must be a directory of \S+'s that nobody else can change, move or link away/);
+      expect(existsSync(rig.seen), why).toBe(false);
+    };
+    refused(join(rig.dir, "gone"), "missing");
+    refused("in", "a relative path");
+    refused(`${rig.dir}/jobs/../in`, "a path with ..");
+    symlinkSync(outside, join(rig.dir, "link"));
+    refused(join(rig.dir, "link"), "a link");
+    // The parent is the worker's: it can rename what is in it, whoever owns that.
+    const theirs = join(rig.dir, "theirs");
+    mkdirSync(join(theirs, "in"), { recursive: true, mode: 0o750 });
+    chmodSync(theirs, 0o777);
+    refused(join(theirs, "in"), "a parent others can write");
+    chmodSync(theirs, 0o755);
+    symlinkSync(theirs, join(rig.dir, "through"));
+    refused(join(rig.dir, "through", "in"), "a link above it");
+    if (process.geteuid!() === 0) {
+      chownSync(theirs, 65534, 65534);
+      refused(join(theirs, "in"), "a parent another user owns");
+      chownSync(theirs, 0, 0);
+    }
+    chmodSync(join(theirs, "in"), 0o770);
+    refused(join(theirs, "in"), "writable by its group");
+    // Nothing was emptied or written on the way.
+    expect(readdirSync(join(outside, "digest"))).toEqual(["kept"]);
+    // A sticky parent, as /tmp is, is fine: there only an entry's owner may move it.
+    chmodSync(join(theirs, "in"), 0o750);
+    chmodSync(theirs, 0o1777);
+    expect(rig.run(["digest"], { WIM_AGENT_IN_ROOT: join(theirs, "in") }).code).toBe(0);
+  });
+
+  it("the kit's input directory is one directory everywhere, outside the worker's home", () => {
+    const at = /^IN_ROOT="\$\{WIM_AGENT_IN_ROOT:-(.*)\}"$/m.exec(readFileSync(JOB, "utf8"))![1]!;
+    const { worker } = JSON.parse(readFileSync(join(DEPLOY, "config", "privileged.json"), "utf8")) as { worker: { home: string; additionalDirectories: string[] } };
+    expect(worker.additionalDirectories).toEqual([at]);
+    expect(at.startsWith(`${worker.home}/`)).toBe(false);
+    expect(readFileSync(join(DEPLOY, "..", "docs", "deploy.md"), "utf8")).toContain(`install -d -o root -g wim-agent-worker -m 0750 ${at}\n`);
+  });
+
+  it("the guide has the input directory named in the runner's config, which `init` does not do, before a job is started", () => {
+    const guide = readFileSync(join(DEPLOY, "..", "docs", "deploy.md"), "utf8");
+    const jobs = guide.slice(guide.indexOf("## Scheduled jobs"));
+    const named = jobs.indexOf("include `/var/lib/wim-agent-in`");
+    expect(named).toBeGreaterThan(0);
+    expect(jobs.indexOf('"allowLocal": true')).toBeLessThan(jobs.indexOf("systemctl start wim-agent-job@"));
+    expect(named).toBeLessThan(jobs.indexOf("systemctl start wim-agent-job@"));
   });
 
   it("leaves no scratch files behind", () => {

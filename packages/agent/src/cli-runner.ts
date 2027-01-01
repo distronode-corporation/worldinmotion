@@ -18,6 +18,7 @@ const { join } = posix;
 import { z } from "zod";
 import { Cooldown } from "./cooldown.ts";
 import { parseRequest } from "./once.ts";
+import { STATE_DIR_ENV, workdirProblem } from "./workdir.ts";
 import { RUNNER_EXIT, RUNNER_MAX_BYTES, RUNNER_MAX_REQUEST_BYTES, signalGroup, truncateUtf8, type RunnerRequest } from "./runner.ts";
 
 export type CliName = "codex" | "agy";
@@ -590,6 +591,13 @@ export async function cliRunnerMain(argv: readonly string[], io: CliRunnerIO): P
     io.stderr(`${name}: ${(err as Error).message}`);
     return 1;
   }
+  const env = cliEnv(io.env, config, cli);
+  // The CLIs read what is under `cwd`: never the worker's keys, a home directory or the CLI's own sign-in.
+  const unsafe = await workdirProblem(config.cwd, { home: io.env["HOME"], stateDir: io.env[STATE_DIR_ENV], secrets: [env["HOME"], env["CODEX_HOME"]].filter((p) => p !== undefined) });
+  if (unsafe !== undefined) {
+    io.stderr(`${name}: ${unsafe}`);
+    return 1;
+  }
 
   const body = await readStdin(io.stdin);
   if (body === undefined) {
@@ -618,7 +626,6 @@ export async function cliRunnerMain(argv: readonly string[], io: CliRunnerIO): P
     return RUNNER_EXIT.busy;
   }
 
-  const env = cliEnv(io.env, config, cli);
   for (const g of guards(cli, config, env)) {
     let text: string | undefined;
     try {

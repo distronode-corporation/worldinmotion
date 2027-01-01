@@ -52,6 +52,8 @@ export const LIMITS = {
   sessionsPerMesh: 256,
   /** Sessions on one device. */
   sessionsPerDevice: 32,
+  /** Ended sessions a relay remembers for one device, so that sends to them get `ended`. */
+  endedPerDevice: 256,
   /** `create`, `join` and recovery `auth` frames per source address per hour, together. */
   createJoinPerSourcePerHour: 10,
   /**

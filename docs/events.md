@@ -142,6 +142,9 @@ answers code `setup`. Both are the person's: with an agent's variables they answ
   renders them as plain text only: no HTML, no Markdown, no links, no command URIs. The client
   still applies `sanitizeForDisplay` to `preview` and to any text it prints; it does not alter
   `text` in events, so a UI must escape it.
+- **An agent that starts `wim events` gets no such text.** While `hello` has `agent`, the `text` of
+  received messages and the `preview` of held ones are replaced by a fixed line, and file names, the
+  `said` of a `work` and the `title` of a card are left out, as in `wim history`, `wim held list` and `wim board`. The person's own UI must not inherit an agent's variables.
 - **`approve`, `refuse`, `trust`, `untrust`, `resume`, `invite`, `admit`, `create`, `join`,
   `forget-session`, `forget-device`, `ci-allow` and `ci-remove` are the person's actions.** The stdio channel belongs to the process that started `wim events`, so only
   that UI can send them. A UI never sends one because of something in a message.

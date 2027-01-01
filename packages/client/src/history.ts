@@ -412,6 +412,16 @@ export function renderForPerson(e: HistoryEntry): string {
   return `${new Date(e.at).toISOString()} ${arrow} ${sanitizeForDisplay(e.peer)} ${e.kind}${extra}${receipts}: ${sanitizeForDisplay(e.text)}`;
 }
 
+/** What stands for another session's text where an agent reads and no frame says whose words they are. */
+export const NOT_FOR_AGENTS = "(text not shown to an agent)";
+
+/** An entry as an agent's own shell gives it: of a received one not what its sender wrote, its text and its file's name. */
+export function withoutText(e: HistoryEntry): HistoryEntry {
+  if (e.dir === "out") return e;
+  const { file: _file, savedTo: _savedTo, ...rest } = e;
+  return { ...rest, text: NOT_FOR_AGENTS };
+}
+
 /**
  * Whether `item` is a task that a device the person trusts, other than this one (`own`), assigns:
  * what waits for the person in a session that does not ask before it acts (SECURITY-MODEL section 7.2).

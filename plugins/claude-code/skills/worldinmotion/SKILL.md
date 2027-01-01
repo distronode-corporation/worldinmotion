@@ -81,7 +81,8 @@ New Terminal):
 
 These only read, so run them yourself when they help, and report what they say:
 `wim signer status`, `wim signer autostart status`, `wim status`, `wim doctor`, `wim peers`,
-`wim devices`, `wim devices pending`, `wim held list`, `wim history`.
+`wim devices`, `wim devices pending`, `wim held list`, `wim history`. The last two leave out what
+other sessions wrote when you run them: read messages with the `inbox` and `history` tools.
 
 When a `wim init`, `wim mesh create` or `wim recovery rotate` you ran says the recovery code is
 not shown here, it keeps running for up to 10 minutes so the person can collect the code with

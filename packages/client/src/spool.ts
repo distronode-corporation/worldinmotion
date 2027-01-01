@@ -344,9 +344,11 @@ export class Spool {
     return gone;
   }
 
-  /** Relayed items and quiet notices the cursor passed but nobody has read, oldest first. One still busy is left out this time. */
-  async relayed(): Promise<SpoolItem[]> {
-    return (await this.box()).items;
+  /** Relayed items and quiet notices the cursor passed but nobody has read, oldest first. One that cannot be read now is left out, and `unread` is called then. */
+  async relayed(unread?: () => void): Promise<SpoolItem[]> {
+    const { items, busy } = await this.box();
+    if (busy) unread?.();
+    return items;
   }
 
   /**

@@ -360,6 +360,8 @@ describe("approve and refuse", () => {
     // Show all decides nothing and opens the whole set where it scrolls.
     expect(calls).toEqual([]);
     const doc = fake.state.shown.at(-1)!;
+    // In the thread language, which makes no link of an address in a held text.
+    expect(doc.languageId).toBe("wim-thread");
     const text = doc.getText();
     expect(text.split("\n").filter((l) => /^\d+ of \d+\./.test(l))).toHaveLength(n);
     expect(text).not.toContain("more from this sender");
@@ -446,9 +448,9 @@ describe("setTrust", () => {
     await actions.setTrust(d, d.nodes.device("buildbox"), "untrust");
     const asks = fake.state.messages.filter((m) => m.level === "warning");
     expect(asks.map((m) => [m.message, m.items])).toEqual([
-      ['Trust the device "buildbox"?', ["Trust"]],
-      ['Trust, relayed text too the device "buildbox"?', ["Trust, relayed text too"]],
-      ['Untrust the device "buildbox"?', ["Untrust"]],
+      ['Trust the device "buildbox"?', ["Not Now", "Trust"]],
+      ['Trust, relayed text too the device "buildbox"?', ["Not Now", "Trust, relayed text too"]],
+      ['Untrust the device "buildbox"?', ["Not Now", "Untrust"]],
     ]);
     expect(asks[0]!.options).toMatchObject({ modal: true, detail: expect.stringContaining("from hold (held for you) to deliver (trusted)") });
     expect(asks[1]!.options).toMatchObject({ detail: expect.stringContaining("to deliver-relayed (trusted, relayed text too)") });

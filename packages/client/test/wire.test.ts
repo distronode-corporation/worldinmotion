@@ -84,6 +84,8 @@ describe("checkDialable", () => {
       host("wss://0x0a.0.0.1"), host("wss://167772161"),
       // IPv4-mapped, in the dotted and the hex spelling (the URL parser turns the first into the second).
       "[::ffff:10.0.0.1]", host("wss://[::ffff:10.0.0.1]"), host("wss://[0:0:0:0:0:ffff:c0a8:1]"), "[::ffff:100.64.0.1]",
+      // IPv4-translated: the mapped form with one more group.
+      "[::ffff:0:10.0.0.1]", host("wss://[::ffff:0:192.168.0.1]"),
       // IPv4-compatible, NAT64 (well-known prefix to a private address, and the local-use prefix), 6to4.
       "[::10.0.0.1]", host("wss://[::192.168.0.1]"), "[64:ff9b::10.0.0.1]", host("wss://[64:ff9b::a9fe:1]"), "[64:ff9b:1::1]", "[2002:a00:1::1]",
       // Unspecified, site-local, and the full eight-group form; a zone index is ignored.
@@ -92,7 +94,7 @@ describe("checkDialable", () => {
     for (const h of nonPublic) expect(isPrivateAddress(h), h).toBe(true);
     const publicOrLoopback = [
       "100.63.255.255", "100.128.0.1", "192.0.1.1", "192.0.2.1", "198.17.0.1", "198.20.0.1", "1.0.0.1",
-      "[::ffff:8.8.8.8]", host("wss://[::ffff:8.8.8.8]"), "[64:ff9b::8.8.8.8]", "[64:ff9b:2::1]", "[2002:808:808::1]", "[::8.8.8.8]",
+      "[::ffff:8.8.8.8]", "[::ffff:0:8.8.8.8]", "[::1:ffff:0:10.0.0.1]", host("wss://[::ffff:8.8.8.8]"), "[64:ff9b::8.8.8.8]", "[64:ff9b:2::1]", "[2002:808:808::1]", "[::8.8.8.8]",
       // A first group that only starts with the same letters is not in the range.
       "[fd::1]", "[fe8::1]", "[fc0::1]", "[2001:db8:0:0:0:0:0:1]",
       // Loopback is unchanged: a pin is not required for it (ws:// to it is handled by the URL rule).

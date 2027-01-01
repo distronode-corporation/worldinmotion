@@ -11,7 +11,7 @@ import { ulid } from "@worldinmotion/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { heldWaitLine, PAUSE_GRACE_MS, receiptLine, SENT_MEANING } from "../src/cli.ts";
 import { clock as clock_ } from "../src/breaker.ts";
-import { heldForAgentLine, heldReceiptLine, MeshSession, RECEIPT_LOOKUPS_MAX, RECEIPTS_MAX, SENT_IDS_MAX } from "../src/client.ts";
+import { heldForAgentLine, heldReceiptLine, MeshSession, RECEIPT_LOOKUPS_MAX, RECEIPTS_MAX, RECEIPTS_PER_ID_MAX, SENT_IDS_MAX } from "../src/client.ts";
 import { deliveryNote, History, parseEntry, parseReceipt, renderForAgent, renderForPerson, type HistoryEntry } from "../src/history.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionFiles, takesSends } from "../src/session.ts";
@@ -287,6 +287,24 @@ describe("a receipt for a message this session did not send", () => {
     }
     expect(told).toEqual([]);
     expect((await a.spool.unread()).filter((i) => i.kind === "notice")).toEqual([]);
+  });
+
+  it("is taken once for each recipient and status, however often it comes, and only so many for one message", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const a = await openSession(devices[0]!, mesh, relay, { name: "sender" });
+    open.push(a);
+    const b = await openSession(devices[1]!, mesh, relay, { name: "inbox" });
+    open.push(b);
+    const { id } = await a.send("inbox@two", "one");
+    for (let i = 0; i < 50; i++) inside(a).onReceipt({ id, to: "inbox@two", status: "held" });
+    expect(a.receipts.get(id)).toEqual([{ to: "inbox@two", status: "held" }]);
+    await until(async () => (await a.spool.unread()).filter((i) => i.kind === "notice").length >= 2);
+    await sleep(50);
+    // One for the person and one for the agent.
+    expect((await a.spool.unread()).filter((i) => i.kind === "notice")).toHaveLength(2);
+    for (let i = 0; i < RECEIPTS_PER_ID_MAX + 10; i++) inside(a).onReceipt({ id, to: `x${i}@two`, status: "routed" });
+    expect(a.receipts.get(id)).toHaveLength(RECEIPTS_PER_ID_MAX);
   });
 
   it("is looked up in history a few at a time; more at once are dropped", async () => {

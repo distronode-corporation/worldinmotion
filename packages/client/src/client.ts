@@ -69,18 +69,18 @@ import { basename, dirname, join, resolve } from "node:path";
 import { sessionName } from "./approvals.ts";
 import { Breaker, pauseNotice, pauseNoticeForAgent, pauseRule, releasedNotice, clock, type Pause } from "./breaker.ts";
 import { cardFor, sameCard } from "./cards.ts";
-import { type CardWork, beatDue, cardWork, theirWork, type Shown } from "./work.ts";
+import { type CardWork, beatDue, cardWork, theirWork, unsaid, type Shown } from "./work.ts";
 import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciLabel, CiParked, ciPauseNotices, fetchJwks, jtiKey, noticeId } from "./cireceive.ts";
 import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
 import { SetupError } from "./errors.ts";
 import { ensureDir, FailedReads, fsOps, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, readUndamaged, removeFile, takeUnder, tryRemove, tryTake, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
-import { HeldBox, useDecision, preview, staysHeld, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
+import { HeldBox, useDecision, listMarks, preview, staysHeld, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
 import { directOf, frameEntry, History, isAssignment, KEEP_MS, releasedFrame, type HistoryEntry } from "./history.ts";
 import type { Device } from "./home.ts";
-import { heldFeedLimits, RosterBook, type MeshConfig, type MeshFiles, type Policy } from "./mesh.ts";
+import { heldFeedLimits, RosterBook, type AcceptResult, type MeshConfig, type MeshFiles, type Policy } from "./mesh.ts";
 import { ASSIGNMENT_WHERE, resumeEverywhere } from "./offline.ts";
 import { PausedBy, readBreakerFile, savePauses, SentTo, type PausedByEntry, type PauseRow } from "./pauses.ts";
 import type { Notifier } from "./notify.ts";
@@ -567,10 +567,21 @@ const SHUT: ReadonlySet<string> = new Set(["no_box", "legacy_box", "key_expired"
 export const PARKED_MAX = 64;
 /** How many times at most the parked messages are looked at in one go, or a new one is opened, because the roster moved on. */
 const ROSTER_LOOKS = 4;
+/**
+ * How long before a session began a message to a room or to everyone may be dated for it to take:
+ * the relay delivers one only to sessions it has then, and lets each device's clock be off by
+ * `authSkewMs`, the sender's one way and this one's the other.
+ */
+const BEFORE_SESSION_MS = 2 * LIMITS.authSkewMs;
 /** How many ids of its own sends a session remembers, to know their receipts before history has them. */
 export const SENT_IDS_MAX = 4096;
 /** How many sent ids keep their receipts in memory (MeshSession.receipts). */
 export const RECEIPTS_MAX = 1024;
+/** How many receipts are taken for one id: more than every session of a full mesh can give. */
+export const RECEIPTS_PER_ID_MAX = 4 * LIMITS.sessionsPerMesh;
+/** How long the plugin's read mark is kept for an item whose file cannot be read, from the first look at it. */
+export const READ_MARK_KEEP_MS = 24 * 60 * 60_000;
+
 /** How many ids a session keeps waiting for their `read` receipt, on either side (MeshSession.flushReads). */
 export const READ_IDS_MAX = 1024;
 /** How many history lookups for receipts of unknown ids may run at once; more are dropped. */
@@ -856,7 +867,6 @@ export class MeshSession extends EventEmitter {
   private stopped = false;
   /** Whether deliveries are left with the relay: the session is deciding whether it ends (stop). */
   private deaf = false;
-  private derivedUntil = 0;
   private sweeping: Promise<void> = Promise.resolve();
   /** Relayed items and quiet notices an agent read, through `inbox` or in a turn, so they are not kept for later. */
   private readonly readRelayed = new Set<string>();
@@ -1055,7 +1065,8 @@ export class MeshSession extends EventEmitter {
       const read = await files.toOpen();
       if (read !== undefined && fits(read.state)) {
         if (read.lost === "damaged") await fsOps.rename(files.statePath, `${files.statePath}.damaged`);
-        state = read.lost === undefined ? read.state : { ...read.state, restored: read.lost, seq: countAbove(read.state.seq, now) };
+        // What its agent was handed last, the lost file may have said alone: it goes on as derived.
+        state = read.lost === undefined ? read.state : { ...read.state, restored: read.lost, seq: countAbove(read.state.seq, now), derivedUntil: now + LIMITS.derivedWindowMs };
       }
     } finally {
       if (state === undefined) await files.release();
@@ -1087,6 +1098,9 @@ export class MeshSession extends EventEmitter {
     state ??= project?.state;
     const made = state === undefined;
     state ??= newSessionState(o.name, o.kind);
+    // In the place of one that left nothing to go on from, a new session or an offline one of this folder:
+    // what that one's agent was handed is not known.
+    if (missed !== undefined) state = { ...state, derivedUntil: now() + LIMITS.derivedWindowMs };
     // A saved session may have the kept name from before it was kept.
     state = { ...state, name: sessionName(state.name, o.kind), ...(o.cwd === undefined ? {} : { cwd: o.cwd }) };
     const files = new SessionFiles(o.mesh, state.sid, o.env);
@@ -1460,8 +1474,19 @@ export class MeshSession extends EventEmitter {
     return [...this.peers.values()].map((p) => this.withCard(p, opts.forPane !== false));
   }
 
-  /** A row with what its session's card says, where the caller may see it: an agent, of trusted devices only. */
-  private withCard(p: Peer, forPane: boolean): PeerRow {
+  /**
+   * A row with what its session's card says, where the caller may see it: an agent, of trusted devices only.
+   * `lines`: with the line its agent wrote, which is the card's title too. An agent never gets that: no frame
+   * says whose words it is.
+   */
+  private withCard(p: Peer, forPane: boolean, lines = forPane): PeerRow {
+    const row = this.withLine(p, forPane);
+    if (lines) return row;
+    const { title: _title, ...card } = row.card ?? {};
+    return { ...row, ...(row.card === undefined ? {} : { card }), ...(row.work === undefined ? {} : { work: unsaid(row.work) }) };
+  }
+
+  private withLine(p: Peer, forPane: boolean): PeerRow {
     const card = this.cards.get(this.cardKey(p));
     const shown = forPane || isTrusted(this.config, this.pairOf(p.address).split("/")[0]!);
     // Whether it checks in is this client's own reading of two numbers, so every row says it.
@@ -1647,9 +1672,10 @@ export class MeshSession extends EventEmitter {
     this.relayOffset = relayAt - this.now();
     const roster = ready.roster;
     const pin = this.book.ref;
-    // Walk forward from the pin; a relay that cannot show a valid chain is not believed.
-    if (roster.seq > pin.seq) await this.walk(link, roster.seq);
-    else if (roster.seq === pin.seq && rosterRef(roster).hash !== pin.hash) await this.forkFrom(roster, link);
+    // Walk forward from the pin; a relay that cannot show a valid chain is not believed. Once the
+    // mesh forked no roster is taken, and the session goes on with the devices from before it.
+    if (this.book.fork === undefined && roster.seq > pin.seq) await this.walk(link, roster.seq);
+    else await this.forkFrom(roster, link);
     // A device keeps the name it joined with; the roster has no rename (SPEC section 4).
     const address = `${ready.name}@${this.device.name}`;
     // The address this session had, or for a new one the address it asked for.
@@ -1829,7 +1855,7 @@ export class MeshSession extends EventEmitter {
       }
       const result = await this.book.accept(page.chain);
       if (!result.ok) {
-        if (result.fork !== undefined) await this.alertFork(result.fork.a, result.fork.b, link);
+        await this.rosterRefused(result, link);
         throw new WireError(`the relay served a roster chain that does not verify (${result.reason})`, "roster");
       }
       // A page that moved nothing forward ends the walk, so a relay cannot keep it looping.
@@ -1838,8 +1864,57 @@ export class MeshSession extends EventEmitter {
   }
 
   private async forkFrom(other: Roster, link: Link): Promise<void> {
-    const result = await this.book.accept([other]);
-    if (!result.ok && result.fork !== undefined) await this.alertFork(result.fork.a, result.fork.b, link);
+    await this.rosterRefused(await this.book.accept([other]), link);
+  }
+
+  /**
+   * What a refused roster means for the person. A proved fork is told as one. A roster that does
+   * not match this device's, or does not follow its newest one, comes from a branch that may have
+   * left this device's further back: the relay is asked for the rosters before it, until the first
+   * that differs proves the fork. A relay that serves none that does is told once per device.
+   */
+  async rosterRefused(result: AcceptResult, link: Link | undefined): Promise<void> {
+    if (result.ok) return;
+    let fork = result.fork;
+    if (fork === undefined) {
+      if (link === undefined || (result.reason !== "roster_mismatch" && result.reason !== "roster_wrong_prev")) return;
+      // Once per connection: the pages of the search come here as pushes too, and each would start another.
+      if (this.forkSearched === link) return;
+      this.forkSearched = link;
+      fork = await this.findFork(link);
+    }
+    if (fork !== undefined) return this.alertFork(fork.a, fork.b, link);
+    // A push may have proved it meanwhile, and told it.
+    if (this.book.fork !== undefined || !(await this.o.mesh.mismatchFirst(this.book.ref, this.now()))) return;
+    const line = `the relay's rosters do not match the ones this device verified (its newest is seq ${this.roster.seq}), and what the relay serves does not show where they part. Roster changes from this relay are not accepted here. Compare \`wim status\` on this device with another device of the mesh, and check with the mesh's admins.`;
+    this.log(`wim: ${line}`);
+    await this.notice(this.address, line);
+    await this.o.notifier?.notify("worldinmotion: the relay's device list does not match this device's; check the mesh");
+  }
+
+  /** The connection on which this session last looked for a fork (rosterRefused). */
+  private forkSearched: Link | undefined;
+
+  /** Reads the relay's rosters from ever further below this device's newest one, until one proves a fork (undefined: none does). */
+  private async findFork(link: Link): Promise<{ a: Roster; b: Roster } | undefined> {
+    const top = this.roster.seq;
+    for (let back = 0; ; back = back * 2 + 1) {
+      const from = Math.max(1, top - back);
+      // From a roster both have, the pages up to this device's newest hold the first that differs.
+      for (let at = from; ; ) {
+        const page = await link.request({ t: "roster.get", from: at }, (f) => f.t === "roster" || errorFor("roster.get")(f), this.answerMs).catch(() => undefined);
+        if (page === undefined) return undefined;
+        // It may hold none this new.
+        if (page.t !== "roster") break;
+        const result = await this.book.accept(page.chain);
+        if (!result.ok && result.fork !== undefined) return result.fork;
+        const last = page.chain.at(-1)!.seq;
+        // Every page reaches further, so a relay cannot keep this going.
+        if (!result.ok || last <= at || last >= top) break;
+        at = last;
+      }
+      if (from === 1) return undefined;
+    }
   }
 
   private async alertFork(a: Roster, b: Roster, link: Link | undefined): Promise<void> {
@@ -2100,7 +2175,7 @@ export class MeshSession extends EventEmitter {
   private async onRosterPush(chain: Roster[]): Promise<void> {
     const result = await this.book.accept(chain);
     if (!result.ok && result.reason === "gap" && this.link !== undefined) await this.walk(this.link, chain.at(-1)!.seq);
-    else if (!result.ok && result.fork !== undefined) await this.alertFork(result.fork.a, result.fork.b, this.link);
+    else await this.rosterRefused(result, this.link);
     if (this.roster.revoked.includes(this.device.id)) this.emit("fatal", "this device was revoked from the mesh");
     await this.retryParked();
   }
@@ -2273,14 +2348,35 @@ export class MeshSession extends EventEmitter {
    * the spool or already in the box, is read: `inbox` does not return it again (#375). A direct one
    * (its `delivered` sent, or its file still in the spool, whether or not the cursor has passed it)
    * gets a read receipt. Marks for anything else are dropped, so a stream of room or `*` items, or
-   * marks for ids it never had, cannot push a direct one out of the bounded wait.
+   * marks for ids it never had, cannot push a direct one out of the bounded wait. A marked item
+   * that may be in a file that cannot be read is taken as one that informs, once. Returns the marks
+   * of such items, which stay: until the item is read or no file is unreadable any more, and for
+   * READ_MARK_KEEP_MS at most, since the item may be gone and the file another one.
    */
-  private async noteShown(ids: readonly string[]): Promise<void> {
-    const spooled = await this.spool.onDisk();
-    const shown = [...spooled, ...(await this.spool.relayed())].filter((i) => keptInBox(i) && ids.includes(i.id)).map((i) => i.id);
+  private async noteShown(ids: readonly string[]): Promise<ReadonlySet<string>> {
+    const { items: spooled, unreadable } = await this.spool.onDiskNow();
+    let unread = unreadable !== undefined;
+    const handed = [...spooled, ...(await this.spool.relayed(() => void (unread = true)))].filter((i) => ids.includes(i.id));
+    const missing = unread ? ids.filter((id) => !handed.some((i) => i.id === id)) : [];
+    await this.informed(this.firstUnread(missing) ? undefined : handed);
+    const shown = handed.filter(keptInBox).map((i) => i.id);
     for (const id of shown) this.readRelayed.add(id);
     this.shownRelayed = [...this.shownRelayed, ...shown];
     this.readByAgent(ids.filter((id) => this.readable.has(id) || spooled.some((i) => i.id === id && i.direct === true)));
+    // One in `readable` was read by the sweep that delivered it.
+    return new Set(missing.filter((id) => !this.readable.has(id) && this.steady() - this.unreadMarks.get(id)! < READ_MARK_KEEP_MS));
+  }
+
+  /** The read marks whose item could not be looked at, and when that was first so (by `steady`). */
+  private readonly unreadMarks = new Map<string, number>();
+  /** Milliseconds this process has run: setting the computer's clock does not move it. */
+  private readonly steady: () => number = () => performance.now();
+
+  /** Notes these marks as such; whether any was not one before, so that each opens the `derived` window once. */
+  private firstUnread(ids: readonly string[]): boolean {
+    const added = ids.filter((id) => !this.unreadMarks.has(id));
+    for (const id of added) this.unreadMarks.set(id, this.steady());
+    return added.length > 0;
   }
 
   /**
@@ -2349,24 +2445,30 @@ export class MeshSession extends EventEmitter {
       return "dropped";
     }
     this.learn(msg.pk);
-    const fork = this.book.fork;
-    if (fork !== undefined && !fork.base.includes(msg.from.device)) {
-      this.log(`wim: dropped ${msg.id}: its sender was added after the roster fork`);
+    const refused = this.senderRefused(msg);
+    if (refused !== undefined) {
+      this.log(`wim: dropped ${msg.id}: its sender ${refused}`);
       return "dropped";
     }
     const p = r.value;
     // A card is never a message: it comes only in card frames, so one delivered is dropped.
     if (p.kind === "card") return "dropped";
-    // A device whose key is a published test-vector key is not believed (SPEC section 16): its secret is public.
-    const sender = this.roster.devices.find((d) => d.id === msg.from.device)!;
-    if ([sender.sign, sender.box].some(isVectorKey)) {
-      this.log(`wim: dropped ${msg.id}: its sender holds a published test-vector key`);
-      return "dropped";
-    }
     // Keyed by this session's id, never its address: the relay assigns the name (SPEC section 6, dedupe).
     const replay = this.replayKey;
     if (await this.seen.has(p.id, replay, this.now())) return "dropped";
     if (!(await this.seqs.isNew(replay, msg.from.device, msg.from.sid, msg.seq))) return "dropped";
+    // Another session of this device may have taken it before: the relay says which one has a name.
+    // By the address it was sent to, also one this session gave up since: another may have that now.
+    const address = this.addressFor(p);
+    if (p.to.includes(address)) {
+      if (!(await this.seen.claimAddressed(p.id, address, replay, dedupeExpiry(p.at), this.now()))) {
+        this.log(`wim: dropped ${msg.id}: another session of this device took it as ${address}`);
+        return "dropped";
+      }
+    } else if (this.beganAfter(p.at)) {
+      this.log(`wim: dropped ${msg.id}: it was sent to a room or to everyone before this session began`);
+      return "dropped";
+    }
     // The verified frame rides along to in-process consumers that asked for it (`withFrame`),
     // in memory only, for as long as this item is being accepted.
     if (this.o.withFrame === true) this.frames.set(p.id, msg);
@@ -2378,6 +2480,24 @@ export class MeshSession extends EventEmitter {
     await this.seen.add(p.id, replay, dedupeExpiry(p.at), this.now());
     await this.seqs.record(replay, msg.from.device, msg.from.sid, msg.seq, this.now());
     return "accepted";
+  }
+
+  /** Why nothing from the sender of an opened frame is shown, live or from history; undefined when it may be. */
+  private senderRefused(msg: SendFrame): string | undefined {
+    const fork = this.book.fork;
+    if (fork !== undefined && !fork.base.includes(msg.from.device)) return "was added after the roster fork";
+    // A device whose key is a published test-vector key is not believed (SPEC section 16): its secret is public.
+    const sender = this.roster.devices.find((d) => d.id === msg.from.device);
+    return sender !== undefined && [sender.sign, sender.box].some(isVectorKey) ? "holds a published test-vector key" : undefined;
+  }
+
+  /**
+   * Whether this session began (its id says when) too long after `at` for the relay to have had it
+   * then. Never when the id's time is still to come: the clock has been set back since.
+   */
+  private beganAfter(at: number): boolean {
+    const began = ulidTime(this.state.sid);
+    return began <= this.now() && at < began - BEFORE_SESSION_MS;
   }
 
   /**
@@ -2797,7 +2917,7 @@ export class MeshSession extends EventEmitter {
       this.receipt(p.id, "refused");
       return;
     }
-    const unsolicited = p.kind === "result" && !(await this.solicited(p.reply_to, p.from.device, p.from.session));
+    const unsolicited = await this.isUnsolicited(p);
     if (p.kind === "result" && !unsolicited) {
       await this.taskAnswered(p.reply_to).catch((error: unknown) => {
         if (localFault(error)) throw error;
@@ -2945,11 +3065,20 @@ export class MeshSession extends EventEmitter {
     }
     const entry = { ...item.entry };
     // A session that keeps no message content does not fetch a file to disk either (and holds one without its key).
-    if (file !== undefined) entry.savedTo = "key" in file && !this.redacting ? await this.fetchFile(item.id, file).catch((e: unknown) => `(not saved: ${(e as Error).message})`) : REDACTED_FILE;
+    if (file !== undefined) entry.savedTo = "key" in file && !this.redacting ? await this.fetchFile(item.id, file).catch((e: unknown) => this.notSaved(item.id, e as Error)) : REDACTED_FILE;
     // The same trust decision as a release applied on disk (offline.ts). A quiet item's history
     // entry says so too, so a UI that follows history never wakes the session for it.
     const framed = releasedFrame(this.config, item.device, entry, this.assigns(item.device, by));
     await this.deliver({ kind: item.kind, from: item.from, device: item.device, id: item.id, at: item.at, ...framed, ...directOf(entry) }, framed.quiet === true ? { ...entry, quiet: true } : entry, written);
+  }
+
+  /**
+   * What stands in an item's frame for a file that was not saved: this client's own words only. The
+   * frame's lines above the text are the client's, so what the relay said goes to the log.
+   */
+  private notSaved(id: string, error: Error & { quote?: RelayQuote | undefined }): string {
+    this.log(`wim: the file of ${id} was not saved: ${error.message}`);
+    return `(not saved: ${error.quote?.what ?? error.message})`;
   }
 
   /** `pause`: the breaker tripped on this item, which the person and (once) the agent are told. */
@@ -2984,16 +3113,24 @@ export class MeshSession extends EventEmitter {
 
   /**
    * Starts (or extends) the `derived` window (revision 8): for a while after the agent was handed
-   * information it may not act on, what this session sends is marked as derived from it.
+   * information it may not act on, what this session sends is marked as derived from it. Kept with
+   * the session's state, so a restart does not end it: the next process may run the same agent.
    */
-  informed(items: ReadonlyArray<{ informs?: true }> = [{ informs: true }]): void {
-    if (items.some((i) => i.informs === true)) this.derivedUntil = this.now() + LIMITS.derivedWindowMs;
+  async informed(items: ReadonlyArray<{ informs?: true }> = [{ informs: true }]): Promise<void> {
+    if (!items.some((i) => i.informs === true)) return;
+    await this.save({ derivedUntil: this.now() + LIMITS.derivedWindowMs }).catch((e: unknown) => this.log(`wim: the derived window was not written: ${(e as Error).message}`));
   }
 
   /** Whether a send now is derived: during a turn a mesh item started, or inside the window. */
-  private async isDerived(): Promise<boolean> {
+  async isDerived(): Promise<boolean> {
+    // What the plugin added to the running turn since the last pass counts too (noteShown).
+    await this.sweep().catch(ignore);
     const presence = (await readText(this.files.presencePath))?.trim();
-    return presence === "busy-mesh" || this.now() < this.derivedUntil;
+    const now = this.now();
+    const until = this.state.derivedUntil ?? 0;
+    // Further off than a window lasts: the clock was set back since. The window starts again, so it also ends.
+    if (until > now + LIMITS.derivedWindowMs) await this.informed();
+    return presence === "busy-mesh" || now < until;
   }
 
   /**
@@ -3018,7 +3155,7 @@ export class MeshSession extends EventEmitter {
 
   /** `afterWrite`: runs once the item is durably in the spool, before anything takes it from there. */
   private async deliverNow(item: Omit<SpoolItem, "cursor">, entry: HistoryEntry | undefined, afterWrite?: () => Promise<void>): Promise<SpoolItem> {
-    this.informed([item]);
+    await this.informed([item]);
     const stored = await this.spool.write(this.redacting && item.kind !== "notice" ? { ...item, rendered: REDACTED_TEXT } : item);
     if (afterWrite !== undefined) await afterWrite();
     await this.save({});
@@ -3281,9 +3418,10 @@ export class MeshSession extends EventEmitter {
   /** A receipt for a message this session sent: kept for `send --wait` (the newest RECEIPTS_MAX ids), told, recorded. */
   private takeReceipt(f: { id: string; to: string; status: string }): void {
     const list = this.receipts.get(f.id) ?? [];
-    // An expiry comes as a receipt and in the relay's notice, whose lookups may finish in either
-    // order: it is taken once.
-    if (f.status === "expired" && list.some((r) => r.to === f.to && r.status === "expired")) return;
+    // Each status is taken once from each recipient: an expiry comes as a receipt and in the
+    // relay's notice, whose lookups may finish in either order, and one repeated by its sender or
+    // the relay would be another notice each time.
+    if (list.length >= RECEIPTS_PER_ID_MAX || list.some((r) => r.to === f.to && r.status === f.status)) return;
     list.push({ to: f.to, status: f.status });
     this.receipts.delete(f.id);
     this.receipts.set(f.id, list);
@@ -3371,8 +3509,7 @@ export class MeshSession extends EventEmitter {
       // The plugin's marks for items it handed into a turn, taken even when reads are off. Inside
       // the sweep, so no other sweep moves an item between the spool and `readable` or the box
       // meanwhile, and before the box is written: one the agent was shown is not kept for `inbox` too.
-      const reads = (await takeMarks(this.files.readDir, ["read"], this.o.env)).map((m) => m.id);
-      if (reads.length > 0) await this.noteShown(reads);
+      await this.takeReads();
       // Notices are the client's own, and CI notices (no device) get no receipt. A direct item
       // whose `delivered` went may get a `read` after it, once its agent is shown it.
       for (const item of await this.spool.sweep(this.readRelayed, (id) => this.proven(id))) {
@@ -3384,6 +3521,27 @@ export class MeshSession extends EventEmitter {
     });
     this.sweeping = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * Acts on the plugin's read marks, then removes them: a mark goes only once its item was looked
+   * at (noteShown says which were not), and noting one twice changes nothing. When that fails, the
+   * agent may have been handed information all the same, so the `derived` window opens, once for each
+   * mark; the marks left wait for the next pass.
+   */
+  private async takeReads(): Promise<void> {
+    let ids: string[] | undefined;
+    try {
+      ids = (await listMarks(this.files.readDir, ["read"])).map((m) => m.id);
+      if (ids.length === 0) return;
+      const waiting = await this.noteShown(ids);
+      for (const id of ids) {
+        if (!waiting.has(id) && (await tryRemove(join(this.files.readDir, `${id}.read`), this.o.env))) this.unreadMarks.delete(id);
+      }
+    } catch (error) {
+      this.log(`wim: the plugin's read marks: ${(error as Error).message}`);
+      if (ids === undefined || this.firstUnread(ids)) await this.informed();
+    }
   }
 
   // ---- housekeeping ----
@@ -4410,6 +4568,11 @@ export class MeshSession extends EventEmitter {
     return `${device?.id ?? "?"}/${address.slice(0, at)}`;
   }
 
+  /** Whether a message is a result nobody asked its sender for. */
+  private async isUnsolicited(p: Message): Promise<boolean> {
+    return p.kind === "result" && !(await this.solicited(p.reply_to, p.from.device, p.from.session));
+  }
+
   /**
    * A result answers a task only from one of that task's addressees (revision 4, M3). A fault of the
    * machine's holds the result back until it passes (inboundFailed). With a damaged record it is
@@ -4869,7 +5032,7 @@ export class MeshSession extends EventEmitter {
       const result = await Promise.race([got, timeout]);
       clearTimeout(timer);
       // Text that only informs starts the derived window, as reading it from the inbox does.
-      if (result !== undefined) this.informed([result]);
+      if (result !== undefined) await this.informed([result]);
       return result === undefined ? { task_id: id, results: sent.results, pending: true } : { task_id: id, results: sent.results, result };
     } finally {
       this.askWaiters.delete(id);
@@ -4966,16 +5129,16 @@ export class MeshSession extends EventEmitter {
 
   /**
    * Fresh peer rows from the relay. Card fields are shown to an agent only for devices the person
-   * delivers from; the person's own pane (`forPane`) sees every card (revision 4, M1).
+   * delivers from; the person's own pane (`forPane`) sees every card (revision 4, M1). `lines`: withCard.
    */
-  async listPeers(opts: { forPane?: boolean } = {}): Promise<PeerRow[]> {
+  async listPeers(opts: { forPane?: boolean; lines?: boolean } = {}): Promise<PeerRow[]> {
     const link = await this.ready();
     const answer = await link.peers(this.answerMs);
     this.config = await this.o.mesh.loadConfig();
     // Every page of cards is read, and the cards that came before this answer: a command that lists once has no later look.
     // Bounded: a card whose opening stalls (a signer that does not answer) holds up no listing.
     await this.allCardsRead(link);
-    return answer.peers.map((p) => this.withCard(p, opts.forPane === true));
+    return answer.peers.map((p) => this.withCard(p, opts.forPane === true, opts.lines));
   }
 
   /** How a SendMessage target would be treated (the plugin's `_internal` op `route`). */
@@ -5115,7 +5278,7 @@ export class MeshSession extends EventEmitter {
     let withheld = 0;
     for (const { cursor, msg } of page.msgs) {
       const r = await this.openFresh(msg, true);
-      if (!r.ok) continue;
+      if (!r.ok || this.senderRefused(msg) !== undefined) continue;
       // A card is addressed to `*` only, and a ping or pong to sessions only (the plaintext
       // schema), so a room never holds one.
       const p = r.value as Message;
@@ -5126,11 +5289,13 @@ export class MeshSession extends EventEmitter {
         continue;
       }
       const entry = entryOf(p, this.fromAddress(p));
+      // A record that cannot be read just now hides no history: the result is shown as one nobody asked for.
+      if (await this.isUnsolicited(p).catch(() => true)) entry.unsolicited = true;
       if (p.kind === "file") entry.savedTo = "(not fetched: an earlier file from room history)";
       items.push(`(room history, cursor ${cursor}: an earlier message, not a new one to act on)\n${frameEntry(entry)}`);
     }
     // Only peer text starts the derived window, never this line of the client's own.
-    if (items.length > 0) this.informed();
+    if (items.length > 0) await this.informed();
     if (withheld > 0) items.push(`(room history: ${withheld} earlier message${withheld === 1 ? "" : "s"} not shown, from senders whose messages wait for the person's approval)`);
     // A relay that says `more` for an empty page gives no cursor to go on from.
     const oldest = page.msgs.length === 0 ? undefined : Math.min(...page.msgs.map((m) => m.cursor));
@@ -5381,6 +5546,8 @@ export class MeshSession extends EventEmitter {
     const kept = await this.spool.relayed();
     const items = [...kept, ...(await this.spool.unread())];
     if (!peek) await this.markRead(items);
+    // Shown all the same, and what is sent next may come from them.
+    else await this.informed(items);
     return items;
   }
 
@@ -5396,7 +5563,7 @@ export class MeshSession extends EventEmitter {
     if (newest > this.spool.taken) await this.take(newest);
     // A pass that was already writing one to the box when the read began is undone here.
     await this.spool.dismissRelayed([...this.readRelayed, ...items.map((i) => i.id)]);
-    this.informed(items);
+    await this.informed(items);
   }
 
   /** The next unread item, waiting up to `timeoutMs`. Marks it read. */
@@ -5424,10 +5591,9 @@ export class MeshSession extends EventEmitter {
         finish();
         // A relayed item or a quiet notice is read now, so the sweep does not keep it in the box for inbox.
         if (keptInBox(first)) this.readRelayed.add(first.id);
-        this.take(first.cursor).then(() => {
-          this.informed([first]);
-          resolve(first);
-        }, reject);
+        this.take(first.cursor)
+          .then(() => this.informed([first]))
+          .then(() => resolve(first), reject);
       };
       const look = (): void => void this.spool.unread().then(takeFirst, fail);
       // The time counts from the end of the first look, so an item already unread is returned

@@ -154,6 +154,13 @@ export async function disable(dir: string): Promise<boolean> {
   return had;
 }
 
+/** A small file of this directory, or undefined when it is not there. One that cannot be read is an error: what it says would be lost. */
+async function readThere(path: string): Promise<string | undefined> {
+  const text = await readRegular(path, SMALL_FILE_BYTES);
+  if (text === false) throw new Error(`${path} cannot be read`);
+  return text;
+}
+
 /** A small JSON file of this directory that fits `schema`, or undefined. */
 async function readSmall<T>(path: string, schema: z.ZodType<T>): Promise<T | undefined> {
   const json = parseJson((await readRegular(path, SMALL_FILE_BYTES)) || "");
@@ -217,9 +224,10 @@ export async function deliverDrop(dir: string, draft: WatchDraft, receiptMs: num
 const CHECKIN_FILE = "checkin.json";
 const Taking = z.strictObject({ id: DropId, outcome: z.enum(["turn", "quiet"]) });
 
-/** What a session wrote down of the check-in dropped as `id`, or undefined when none took it. Only reads. */
+/** What a session wrote down of the check-in dropped as `id`, or undefined when none took it. Only reads. Rejects when the file is there and cannot be read: it may have been taken. */
 export async function checkinOutcome(dir: string, id: string): Promise<"turn" | "quiet" | undefined> {
-  const taken = await readSmall(join(dir, CHECKIN_FILE), Taking);
+  const json = parseJson((await readThere(join(dir, CHECKIN_FILE))) ?? "");
+  const taken = json.ok ? Taking.safeParse(json.value).data : undefined;
   return taken?.id === id ? taken.outcome : undefined;
 }
 
@@ -291,7 +299,7 @@ const CHECKIN_TURNS_FILE = "checkin-turns.json";
 
 /** When this grant's watch turns started, within the last day. */
 async function readTurns(dir: string, now: number, file: string): Promise<number[]> {
-  const json = parseJson((await readRegular(join(dir, file), SMALL_FILE_BYTES)) || "[]");
+  const json = parseJson((await readThere(join(dir, file))) ?? "[]");
   const list = json.ok && Array.isArray(json.value) ? json.value : [];
   // A turn stamped after now (the clock was set back) still counts, so setting it back frees no turn.
   return list.filter((t): t is number => typeof t === "number" && t > now - 86_400_000);

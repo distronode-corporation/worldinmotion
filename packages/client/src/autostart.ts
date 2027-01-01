@@ -23,9 +23,10 @@ export type RunResult = { code: number | null; stdout: string; stderr: string; s
 /**
  * How long a program may run, and what ends it early; either ends it (`stopped` in the result).
  * `killMs`: how long after that it may take to go. Then it is killed, and the call returns with no
- * exit code, also when something it started still holds its output open.
+ * exit code, also when something it started still holds its output open. `env`: variables it gets
+ * beside this process's own.
  */
-export type RunOptions = { timeoutMs?: number; signal?: AbortSignal; killMs?: number };
+export type RunOptions = { timeoutMs?: number; signal?: AbortSignal; killMs?: number; env?: Record<string, string> };
 
 /** Runs a program without a shell, `input` on its stdin; rejects when it cannot start (ENOENT: not installed). */
 export type Run = (cmd: string, args: readonly string[], input?: string, options?: RunOptions) => Promise<RunResult>;
@@ -89,7 +90,7 @@ export function systemProgram(name: "security" | "secret-tool" | "schtasks" | "w
 
 export function runProgram(cmd: string, args: readonly string[], input = "", options: RunOptions = {}, spawn: typeof nodeSpawn = nodeSpawn): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, [...args], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(cmd, [...args], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(options.env === undefined ? {} : { env: { ...process.env, ...options.env } }) });
     let stdout = "";
     let stderr = "";
     let stopped = false;
@@ -170,23 +171,68 @@ export function psEncoded(script: string): string {
 }
 
 /**
+ * The first statement of every PowerShell script here that uses a cmdlet. It
+ * leaves only Windows PowerShell's own modules.
+ */
+export const PS_MODULES = "$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')";
+
+/**
+ * One dialog of a program. On Linux and macOS none of its arguments holds the text of a message or a tool call: it goes over stdin (`input`)
+ * or in a variable (`env`), which only this user can read. `first`: the arguments of a window that
+ * comes before and shows `input`, for a program that cannot show it and ask in one.
+ */
+type Dialog = { cmd: string; args: string[]; input?: string; env?: Record<string, string>; first?: string[] };
+
+/** Shows one dialog within `ms`, in both its windows when it has two; undefined when the program is not installed. */
+async function show(run: Run, d: Dialog, ms: number, signal: AbortSignal | undefined): Promise<RunResult | undefined> {
+  const until = Date.now() + ms;
+  const more = { ...(signal === undefined ? {} : { signal }), ...(d.env === undefined ? {} : { env: d.env }) };
+  const r = await run(d.cmd, d.first ?? d.args, d.input ?? "", { timeoutMs: ms, ...more }).catch(unlessMissing);
+  if (d.first === undefined || r === undefined || r.stopped === true || r.code !== 0) return r;
+  return run(d.cmd, d.args, "", { timeoutMs: Math.max(1, until - Date.now()), ...more });
+}
+
+/** The variable a macOS dialog's text is in. */
+const TEXT_VAR = "WIM_DIALOG_TEXT";
+
+/**
  * A macOS dialog: `dialog` (a `display dialog ...`) is kept in `r`, and `after` reads it there.
  * Never `result`: AppleScript sets that anew with each statement, and an `if` whose branch does not
- * run leaves it undefined, an error of its own. The text is the script's argument, never part of it,
- * and after `--`: osascript would take one that starts with `-` as an option of its own.
+ * run leaves it undefined, an error of its own. The text is in a variable, never part of the script
+ * (`t` holds it), and read through a shell, since AppleScript's own way to read one is not UTF-8.
  */
-function appleDialog(before: readonly string[], dialog: string, after: readonly string[], text: string): { cmd: string; args: string[] } {
-  return { cmd: dialogProgram("osascript"), args: [...["on run argv", ...before, `set r to ${dialog}`, ...after, "end run"].flatMap((line) => ["-e", line]), "--", text] };
+function appleDialog(before: readonly string[], dialog: string, after: readonly string[], text: string): Dialog {
+  const read = `set t to do shell script "printf %s \\"$${TEXT_VAR}\\"" without altering line endings`;
+  return { cmd: dialogProgram("osascript"), args: ["on run", ...before, read, `set r to ${dialog}`, ...after, "end run"].flatMap((line) => ["-e", line]), env: { [TEXT_VAR]: text } };
 }
+
+/**
+ * zenity's window for a text that comes over stdin, shown as it is. Its two buttons of its own are
+ * what Return and Escape press, so neither may mean yes: `safe` names them, and every real answer
+ * is a button more, which prints its name. It breaks a line only at a space and draws no scroll
+ * bar, so a longer run is cut (`cutRuns`), and a long text says how long it is.
+ */
+function zenityText(title: string, text: string, seconds: number, safe: readonly [ok: string, cancel: string], answers: readonly string[]): Dialog {
+  const n = text.split("\n").length;
+  return {
+    cmd: dialogProgram("zenity"),
+    args: ["--text-info", "--width=660", `--height=${170 + 18 * Math.min(40, n + Math.ceil(text.length / 80))}`, `--timeout=${seconds}`, `--title=${title}`, `--ok-label=${safe[0]}`, `--cancel-label=${safe[1]}`, ...answers.map((a) => `--extra-button=${a}`)],
+    input: n > 12 ? `(${n} lines: scroll to the last one before you answer.)\n\n${text}` : text,
+  };
+}
+
+/** kdialog's window for a text that comes over stdin, before the one that asks. */
+const kdialogText = (title: string, html: string): Pick<Dialog, "first" | "input"> => ({ first: ["--title", title, "--textbox", "-", "660", "640"], input: html });
 
 /**
  * The prompts to try, in order. macOS: an AppleScript dialog with a hidden answer. Windows: the
  * credential dialog of Windows PowerShell (5.1 shows a window; PowerShell 7 would ask in a console).
- * Elsewhere: zenity, then kdialog. Each prints the passphrase on stdout and exits non-zero on Cancel.
+ * Elsewhere: zenity, then kdialog, which take this text as an argument: it is this client's own line,
+ * never a message or a call. Each prints the passphrase on stdout and exits non-zero on Cancel.
  */
-export function guiPrompts(platform: Platform, text: string, title = GUI_TITLE): Array<{ cmd: string; args: string[] }> {
+export function guiPrompts(platform: Platform, text: string, title = GUI_TITLE): Dialog[] {
   if (platform === "darwin") {
-    const dialog = `display dialog (item 1 of argv) default answer "" with hidden answer with title "${title}" buttons {"Cancel", "OK"} default button "OK"`;
+    const dialog = `display dialog t default answer "" with hidden answer with title "${title}" buttons {"Cancel", "OK"} default button "OK"`;
     // Brought to the front: osascript started from the background would open it behind other windows.
     return [appleDialog(["activate"], dialog, ["return text returned of r"], text)];
   }
@@ -194,6 +240,7 @@ export function guiPrompts(platform: Platform, text: string, title = GUI_TITLE):
     // This dialog has no title to set: one of its own stands above the text.
     const message = title === GUI_TITLE ? text : `${title}\n\n${text}`;
     const script = [
+      PS_MODULES,
       "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
       `$c = Get-Credential -UserName ${psQuote(GUI_TITLE)} -Message ${psQuote(message)}`,
       "if ($null -eq $c) { exit 1 }",
@@ -219,7 +266,7 @@ export async function askGui(platform: Platform, run: Run, text: string, trust: 
   let failure: string | undefined;
   for (const [i, p] of prompts.entries()) {
     if (!(await trusted(trust, p.cmd))) continue;
-    const got = answered(platform, await run(p.cmd, p.args).catch(unlessMissing), p.cmd, i === prompts.length - 1);
+    const got = answered(platform, await run(p.cmd, p.args, "", p.env === undefined ? {} : { env: p.env }).catch(unlessMissing), p.cmd, i === prompts.length - 1);
     if (typeof got === "string") return got;
     failure = got?.failed ?? failure;
   }
@@ -256,31 +303,41 @@ export function kdialogRich(text: string, wraps = false): string {
 
 const SIGN = "Sign";
 
+/** Breaks every run without a space that could be wider than zenity's window. */
+const cutRuns = (text: string): string => text.replace(/\S{25}(?=\S)/gu, "$&\n");
+
 /**
- * The confirmation dialogs to try, in order, each exiting 0 only on the person's Sign; the scripts
- * print that word too, since a script can also end with 0 for a reason of its own. The text is
- * never part of a script's code: osascript takes it as an argument, PowerShell as a quoted literal
- * (psQuote) in an encoded command, zenity with markup off, kdialog with every character of it escaped. Cancel is the default button where the tool
- * lets it be.
+ * The confirmation dialogs to try, in order, and how each one's end is read: `undefined` when it
+ * could not be shown. A yes is the word Sign, which every tool but kdialog prints, never an exit of 0
+ * alone, since a script can also end so for a reason of its own. The text is never part of a script's
+ * code: osascript takes it from a variable, zenity and kdialog over stdin (kdialog with every
+ * character of it escaped), PowerShell as a quoted literal (psQuote) in an encoded command. Return
+ * presses Cancel where the tool lets it.
  */
-export function confirmPrompts(platform: Platform, text: string, title = GUI_TITLE): Array<{ cmd: string; args: string[] }> {
+export function confirmPrompts(platform: Platform, text: string, title = GUI_TITLE): Array<Dialog & { read: (r: RunResult) => boolean | undefined }> {
+  const signed = (r: RunResult): true | undefined => (r.code === 0 && r.stdout.trim() === SIGN ? true : undefined);
   if (platform === "darwin") {
-    const dialog = `display dialog (item 1 of argv) with title "${title}" buttons {"Cancel", "${SIGN}"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
-    return [appleDialog([], dialog, ["if gave up of r then error number -128", "return button returned of r"], text)];
+    const dialog = `display dialog t with title "${title}" buttons {"Cancel", "${SIGN}"} default button "Cancel" cancel button "Cancel" giving up after ${CONFIRM_SECONDS}`;
+    return [{ ...appleDialog([], dialog, ["if gave up of r then error number -128", "return button returned of r"], text), read: (r) => (cancelled(platform, r) ? false : signed(r)) }];
   }
   if (platform === "win32") {
     // A script that fails ends with 1 (Stop), a No with 2: the one is not taken for the other.
     const script = [
+      PS_MODULES,
       "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.Windows.Forms",
       `$r = [System.Windows.Forms.MessageBox]::Show(${psQuote(text)}, ${psQuote(title)}, 'YesNo', 'Warning', 'Button2')`,
       `if ($r -eq 'Yes') { '${SIGN}' } else { exit 2 }`,
     ].join("; ");
-    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)] }];
+    return [{ cmd: dialogProgram("powershell"), args: ["-NoProfile", "-EncodedCommand", psEncoded(script)], read: (r) => (r.code === 2 ? false : signed(r)) }];
   }
   return [
-    { cmd: dialogProgram("zenity"), args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${CONFIRM_SECONDS}`, `--ok-label=${SIGN}`, "--cancel-label=Cancel", `--title=${title}`, `--text=${text}`] },
-    { cmd: dialogProgram("kdialog"), args: ["--title", title, "--yesno", kdialogRich(text, true)] },
+    {
+      ...zenityText(title, cutRuns(text), CONFIRM_SECONDS, ["Cancel", "Close"], [SIGN]),
+      // A button more exits 1 as Escape does, with its name on stdout; 5 is the time running out.
+      read: (r) => (r.code === 1 && r.stdout.trim() === SIGN ? true : r.code === 0 || r.code === 5 || cancelled(platform, r) ? false : undefined),
+    },
+    { cmd: dialogProgram("kdialog"), ...kdialogText(title, kdialogRich(text, true)), args: ["--title", title, "--yesno", "Sign what you just read?"], read: (r) => (r.code === 0 ? true : r.code === 2 || cancelled(platform, r) ? false : undefined) },
   ];
 }
 
@@ -296,15 +353,12 @@ export async function confirmGui(platform: Platform, run: Run, lines: readonly s
     if (!(await trusted(trust, p.cmd))) continue;
     // Every dialog ends after CONFIRM_SECONDS (kdialog and the Windows box have no timer of their
     // own), or when the asker goes away: either is a no.
-    const r = await run(p.cmd, p.args, "", { timeoutMs: CONFIRM_SECONDS * 1000, ...(signal === undefined ? {} : { signal }) }).catch(unlessMissing);
+    const r = await show(run, p, CONFIRM_SECONDS * 1000, signal);
     if (r === undefined) continue;
-    if (r.stopped === true) return false;
-    // zenity and kdialog have no word to print: there 0 is the yes button's alone.
-    if (r.code === 0 && ((platform !== "darwin" && platform !== "win32") || r.stdout.trim() === SIGN)) return true;
-    // Cancel or No (1, kdialog's and the Windows script's 2), or the dialog's time ran out (zenity's
-    // 5). Anything else (no display, a script that failed, a refused argument: zenity in a locale
-    // that is not UTF-8) passes to the next tool.
-    if (r.code === 2 || r.code === 5 || (platform !== "win32" && cancelled(platform, r))) return false;
+    // Anything that is no answer (no display, a script that failed, a refused argument: zenity in a
+    // locale that is not UTF-8) passes to the next tool.
+    const answer = r.stopped === true ? false : p.read(r);
+    if (answer !== undefined) return answer;
     failure = howItEnded(p.cmd, r);
   }
   throw new SetupError(
@@ -332,16 +386,17 @@ const NOT_NOW = "Not now";
  * tool gives for that button, never a mere exit code another failure shares. The text is passed as
  * confirmPrompts passes it.
  */
-export function choosePrompts(platform: Platform, text: string, seconds: number): Array<{ cmd: string; args: string[]; read: (r: RunResult) => PermitChoice | undefined }> {
+export function choosePrompts(platform: Platform, text: string, seconds: number): Array<Dialog & { read: (r: RunResult) => PermitChoice | undefined }> {
   const buttons = new Map<string, PermitChoice>([[APPROVE, "allow"], [REJECT, "deny"], [NOT_NOW, "later"]]);
   const named = (r: RunResult): PermitChoice | undefined => (r.code === 0 ? buttons.get(r.stdout.trim()) : undefined);
   if (platform === "darwin") {
-    const dialog = `display dialog (item 1 of argv) with title "${PERMIT_TITLE}" buttons {"${REJECT}", "${NOT_NOW}", "${APPROVE}"} default button "${NOT_NOW}" with icon caution giving up after ${seconds}`;
+    const dialog = `display dialog t with title "${PERMIT_TITLE}" buttons {"${REJECT}", "${NOT_NOW}", "${APPROVE}"} default button "${NOT_NOW}" with icon caution giving up after ${seconds}`;
     // Brought to the front: osascript started from the background would open it behind other windows.
     return [{ ...appleDialog(["activate"], dialog, [`if gave up of r then return "${NOT_NOW}"`, "return button returned of r"], text), read: named }];
   }
   if (platform === "win32") {
     const script = [
+      PS_MODULES,
       "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.Windows.Forms",
       "$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }",
@@ -352,19 +407,16 @@ export function choosePrompts(platform: Platform, text: string, seconds: number)
   }
   return [
     {
-      cmd: dialogProgram("zenity"),
-      args: ["--question", "--no-markup", "--default-cancel", "--width=560", `--timeout=${seconds}`, `--ok-label=${APPROVE}`, `--cancel-label=${NOT_NOW}`, `--extra-button=${REJECT}`, `--title=${PERMIT_TITLE}`, `--text=${text}`],
-      // The extra button exits 1 as Cancel does, with its label on stdout; 5 is the time running out.
-      read: (r) => {
-        if (r.code === 0) return "allow";
-        if (r.code === 1 && r.stdout.trim() === REJECT) return "deny";
-        return r.code === 5 || cancelled(platform, r) ? "later" : undefined;
-      },
+      // The call's lines are already no wider than the window (permitView).
+      ...zenityText(PERMIT_TITLE, text, seconds, [NOT_NOW, "Close"], [REJECT, APPROVE]),
+      // A button more exits 1 as Escape does, with its name on stdout; 5 is the time running out.
+      read: (r) => (r.code === 1 ? buttons.get(r.stdout.trim()) : undefined) ?? (r.code === 0 || r.code === 5 || cancelled(platform, r) ? "later" : undefined),
     },
     {
       // A list, since kdialog's Yes is always what Return presses: here it is Not now.
       cmd: dialogProgram("kdialog"),
-      args: ["--title", PERMIT_TITLE, "--menu", kdialogRich(text), NOT_NOW, NOT_NOW, REJECT, REJECT, APPROVE, APPROVE, "--default", NOT_NOW],
+      ...kdialogText(PERMIT_TITLE, kdialogRich(text)),
+      args: ["--title", PERMIT_TITLE, "--menu", "The tool call you just read:", NOT_NOW, NOT_NOW, REJECT, REJECT, APPROVE, APPROVE, "--default", NOT_NOW],
       read: (r) => (cancelled(platform, r) ? "later" : named(r)),
     },
   ];
@@ -375,7 +427,7 @@ export async function chooseGui(platform: Platform, run: Run, lines: readonly st
   let failure = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
   for (const p of choosePrompts(platform, lines.join("\n"), Math.ceil(ms / 1000))) {
     if (!(await trusted(trust, p.cmd))) continue;
-    const r = await run(p.cmd, p.args, "", { timeoutMs: ms, ...(signal === undefined ? {} : { signal }) }).catch(unlessMissing);
+    const r = await show(run, p, ms, signal);
     if (r === undefined) continue;
     const choice = r.stopped === true ? "later" : p.read(r);
     if (choice !== undefined) return choice;
@@ -394,7 +446,7 @@ export async function passphraseGui(platform: Platform, run: Run, lines: readonl
   let failure = "it has none (on Linux it needs zenity or kdialog in a desktop session)";
   for (const p of guiPrompts(platform, lines.join("\n"), title)) {
     if (!(await trusted(trust, p.cmd))) continue;
-    const r = await run(p.cmd, p.args, "", { timeoutMs: ms, ...(signal === undefined ? {} : { signal }) }).catch(unlessMissing);
+    const r = await show(run, p, ms, signal);
     if (r === undefined) continue;
     if (r.stopped === true) return undefined;
     if (r.code === 0) return r.stdout.replace(/\r?\n$/, "");
@@ -644,7 +696,7 @@ export function loginItem(o: AutostartOptions, source: LoginSource): LoginItem {
       "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
       "    <Enabled>true</Enabled>",
       "  </Settings>",
-      `  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -WindowStyle Hidden -EncodedCommand ${psEncoded(script)}</Arguments></Exec></Actions>`,
+      `  <Actions Context="Author"><Exec><Command>${xml(dialogProgram("powershell", windowsRoot(o.env["SystemRoot"])))}</Command><Arguments>-NoProfile -WindowStyle Hidden -EncodedCommand ${psEncoded(script)}</Arguments></Exec></Actions>`,
       "</Task>",
       "",
     ].join("\r\n");
@@ -656,8 +708,9 @@ export function loginItem(o: AutostartOptions, source: LoginSource): LoginItem {
     "Type=Application",
     `Name=worldinmotion ${job.name}`,
     `Comment=${job.does}`,
+    // Its programs by absolute path, as the dialogs'.
     // sh appends the command's output to the log; the paths reach it as arguments, never as script text.
-    `Exec=${["env", `WIM_HOME=${o.root}`, "sh", "-c", 'log="$1"; shift; exec "$@" >>"$log" 2>&1', "sh", log, ...command].map(execArg).join(" ")}`,
+    `Exec=${["/usr/bin/env", `WIM_HOME=${o.root}`, "/bin/sh", "-c", 'log="$1"; shift; exec "$@" >>"$log" 2>&1', "sh", log, ...command].map(execArg).join(" ")}`,
     "Terminal=false",
     "NoDisplay=true",
     "X-GNOME-Autostart-enabled=true",
@@ -740,8 +793,8 @@ export async function autostartStatus(o: AutostartOptions): Promise<{ where: str
   const source: LoginSource = text.includes("--keyring") ? "keyring" : "ask-gui";
   // Stale: written for another command line, such as `wim agent start` before the signer became
   // `wim signer`, or a wim that has moved. schtasks gives back its own XML, so a task is judged by
-  // the command its description names.
-  const stale = item.kind === "task" ? !text.includes(`wim ${xml(jobOf(o, source).args.join(" "))}`) : text !== loginItem(o, source).text;
+  // the command its description names, and by a PowerShell named without its folder, as before.
+  const stale = item.kind === "task" ? !text.includes(`wim ${xml(jobOf(o, source).args.join(" "))}`) || text.includes("<Command>powershell.exe<") : text !== loginItem(o, source).text;
   return { where: item.where, source, log: item.log, stale };
 }
 

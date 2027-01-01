@@ -157,6 +157,11 @@ state on the receiving device only; no frame changed, and the reference client c
 an older client kept by address over to the session that last held that address. Every existing
 client and relay is compatible, so this is a `wim/1` change.
 
+Version note, unreleased: section 6 lets only one session of a device take a message that names its
+address, and drops a broadcast or room message from before the receiving session began. It is state
+on the receiving device only; no frame changed. Every existing client and relay is compatible, so this is
+a `wim/1` change.
+
 Version note, unreleased: section 14 adds an optional `timeout` to `lease.acquire`, how long a
 `wait` lasts (without it a wait lasts the `ttl`, as before), and fixes three answers: a lease that
 expires is handed to a waiter whose wait was still running at the lease's `until`, even when the
@@ -615,7 +620,8 @@ wim2-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX[@<relay>]
   authentication string still stops them.
 - **Pinned relays.** A client MUST NOT offer a short code for an invite that carries `tls`: the
   joiner, holding only the short code, would fetch the box before it had the pin. It shows the full
-  code instead.
+  code instead. A private or link-local relay is dialled only with a pin (section 2), so a client
+  neither offers nor follows a short code that names one; a full code for it needs `tls` as well.
 - **Compatibility.** Only a new frame and a new endpoint. A client that does not know `wim2-` uses
   the full code, which the admin device prints when asked (`wim invite --full`). An admin device on
   a relay that answers `rdv.put` with `unknown_type` or `unsupported` shows only the full code.
@@ -710,6 +716,10 @@ A session sends:
   broadcast once. It is never keyed by the receiving address: the name in it is the one the relay
   gave in `ready` (section 8), so a relay that gave another name, or a rename, would otherwise
   start an empty store, and the same message would be accepted again while it is still fresh.
+  Since the relay also chooses which session has an address, a message whose `to` names the
+  receiving address is taken by one session of the device only: the first that takes it under that
+  address, for as long as its id is remembered. One that reaches a session only through `*` or a
+  room is dropped when its `at` is more than 10 minutes before the session began.
 - **Seq.** The receiver tracks the highest `seq` per sender (device id, sid) and receiving session
   (its `sid`, as for dedupe), and drops anything at or below it. A jump is not an error and is not reported: one session's seq
   counts its messages to all of its recipients. The receiver MAY forget a sender's entry 48 hours
@@ -1065,7 +1075,7 @@ it counts the drop in `$WIM_HOME/legacy-boxes-dropped`, which `wim status` shows
   only one that holds nothing back, so never one with anything queued (section 8, the session
   cap). When the relay forgets an offline session at the end of those 24 hours, every connected
   session gets a new `peers` list. A session that said `bye` leaves a tombstone (so sends to it
-  get `ended`) for 24 hours.
+  get `ended`) for 24 hours, or until its device has left 256 newer ones.
 
 ## 8. Connection
 
@@ -1335,6 +1345,7 @@ ignores `idle.armed`, an unknown type, and the new keys. None of them adds a key
 | idle notice offline grace | 60 seconds |
 | sessions per mesh | 256 |
 | sessions per device | 32 |
+| ended sessions remembered per device | 256, the newest |
 | live invites per device | 16 |
 | invite lifetime | 1 hour by default, at most 7 days |
 | short invite code box (section 5) | at most 4 KiB, kept until the invite's expiry and at most 1 hour, handed out 3 times |

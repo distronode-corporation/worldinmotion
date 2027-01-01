@@ -47,7 +47,7 @@ import {
   type SendResult,
 } from "@worldinmotion/protocol";
 import type { RdvOutcome, RdvPut } from "./rdv.ts";
-import type { ExpiryRow, ForkRow, IdleRow, JoinRow, LeaseRow, MeshStore, QueueItem, RoomRow, SessionRow } from "./store.ts";
+import { ENDED_TRIM_BATCH, type ExpiryRow, type ForkRow, type IdleRow, type JoinRow, type LeaseRow, type MeshStore, type QueueItem, type RoomRow, type SessionRow } from "./store.ts";
 
 /** One client connection, as the host's transport presents it. */
 export type Conn = {
@@ -355,6 +355,7 @@ export class MeshRelay {
     // Sessions first, so a sender gone for a day no longer receives receipts below.
     const sessions = this.store.sessions();
     let forgotAbandoned = false;
+    const ended = new Map<string, SessionRow[]>();
     for (const s of sessions) {
       const tombstoneDone = s.ended !== null && s.ended <= now - L.queueLifetimeMs;
       const abandoned = s.ended === null && s.conn === null && s.since <= now - L.queueLifetimeMs;
@@ -363,8 +364,14 @@ export class MeshRelay {
       if (tombstoneDone || (abandoned && this.store.queueCount(s.sid, "msg") + this.store.queueCount(s.sid, "ci") === 0)) {
         this.forget(s, now);
         if (abandoned) forgotAbandoned = true;
+      } else if (s.ended !== null) {
+        const of = ended.get(s.device);
+        if (of === undefined) ended.set(s.device, [s]);
+        else of.push(s);
       }
     }
+    // A relay from before the cap may have left more than it allows.
+    for (const rows of ended.values()) this.trimEnded(rows, now);
     // A forgotten session stays in every connected session's peer list until the next push,
     // so the sweep pushes once when it forgot at least one abandoned session. Tombstones
     // need no push: ended sessions are not in peer lists.
@@ -1168,7 +1175,19 @@ export class MeshRelay {
     this.releaseAll(s.sid, now);
     this.store.putSession({ ...s, conn: null, ended: now, since: now });
     this.fireIdle(s, "ended", now);
+    this.trimEnded(this.store.sessionsOf(s.device).filter((o) => o.ended !== null), now);
     this.pushPeers();
+  }
+
+  /**
+   * Keeps the newest of one device's ended sessions (`rows`), since every sweep reads each of them:
+   * the others are forgotten early, at most ENDED_TRIM_BATCH at once, and sends to them get `unknown`.
+   */
+  private trimEnded(rows: SessionRow[], now: number): void {
+    const over = Math.min(rows.length - this.limits.endedPerDevice, ENDED_TRIM_BATCH);
+    if (over <= 0) return;
+    rows.sort((a, b) => a.ended! - b.ended!);
+    for (const s of rows.slice(0, over)) this.forget(s, now);
   }
 
   /** Marks a session offline and tells the others. One marked so already (reconcile) has only to be told. */

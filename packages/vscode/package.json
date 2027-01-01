@@ -743,7 +743,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Path to another wim client to run instead of the one bundled with the extension. A .mjs or .js file runs on VS Code's own Node; anything else runs as an executable. User or remote settings only, never workspace settings."
+          "description": "Path to another wim client to run instead of the one bundled with the extension. A .mjs or .js file runs on VS Code's own Node; anything else runs as an executable. A relative path is read from your home directory. User or remote settings only, never workspace settings."
         },
         "worldinmotion.nodePath": {
           "type": "string",

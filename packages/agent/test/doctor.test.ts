@@ -67,6 +67,7 @@ function deps(m: Machine, seen: string[] = []): DoctorDeps {
     },
     which: async () => m.which,
     sdk: () => m.sdk,
+    workdirProblem: async (cwd, secrets) => (secrets.some((k) => k.startsWith(`${cwd}/`)) ? `cwd ${cwd} holds a key` : undefined),
     loadPrivileged: async () => {
       if (m.priv === undefined) throw errno("ENOENT");
       if (m.priv instanceof Error) throw m.priv;
@@ -94,12 +95,13 @@ const mesh: DoctorInput["mesh"] = {
 const directConfig = (over: Record<string, unknown> = {}) => ({
   senders: { devices: [LAPTOP] },
   wake: { mode: "none" },
-  runner: { command: "/usr/bin/node", args: ["/opt/wim.mjs", "agent", "runner"] },
+  runner: { command: "/usr/bin/node", args: ["/opt/wim.mjs", "agent", "runner", "--config", "/w/direct.json"] },
   limits: { ledgerPath: "/var/lib/w/ledger.json" },
   ...over,
 });
 const privConfig = (over: Record<string, unknown> = {}) => directConfig({ wake: { mode: "runner" }, runner: { command: "sudo", args: ["-n", LAUNCHER], timeoutSeconds: 2760 }, ...over });
 
+const jobUser = (user: string, additionalDirectories: string[] = []): PrivilegedView["worker"] => ({ user, home: "/var/lib/job", additionalDirectories });
 const privView = (over: Partial<PrivilegedView> = {}): PrivilegedView => ({
   profiles: { a: { auth: { type: "api-key", keyFile: "/etc/w/a.key" } }, b: { auth: { type: "wif", identity: { type: "file" } } } },
   defaultProfile: "a",
@@ -107,7 +109,7 @@ const privView = (over: Partial<PrivilegedView> = {}): PrivilegedView => ({
   timeoutSeconds: 1800,
   killGraceSeconds: 15,
   wakeCode: { file: "/etc/w/wake-code" },
-  worker: { user: "job" },
+  worker: jobUser("job"),
   runDir: "/run/w",
   statePath: "/var/lib/w/state.json",
   recipient: { home: "/var/lib/peer/.wim", mesh: "m1", address: "worker@box", user: "peer" },
@@ -133,10 +135,11 @@ const healthyPriv = (): Machine => ({
     "/etc/w/a.key": file(0, 0o600),
     "/run/w": file(0, 0o750, "dir"),
     "/var/lib/w": file(0, 0o700, "dir"),
+    "/srv/work": file(1001, 0o700, "dir"),
     "/var/lib/peer/.wim/device.json": file(1001, 0o600),
     "/var/lib/peer/.wim/meshes/m1/prekeys.json": file(1001, 0o600),
   },
-  texts: { [SUDOERS]: `# the worker\npeer ALL=(root) NOPASSWD: ${LAUNCHER} ""\n`, "/var/lib/peer/.wim/device.json": JSON.stringify({ v: 1 }) },
+  texts: { "/w/direct.json": JSON.stringify({ cwd: "/srv/work" }), [SUDOERS]: `# the worker\npeer ALL=(root) NOPASSWD: ${LAUNCHER} ""\n`, "/var/lib/peer/.wim/device.json": JSON.stringify({ v: 1 }) },
   probes: {},
   priv: privView(),
   sdk: { version: "0.3.310" },
@@ -298,6 +301,53 @@ describe("direct runner", () => {
     }
   });
 
+  it("the built-in runner's config names a directory of its own for the jobs", async () => {
+    const runner = (args: string[]) => directConfig({ runner: { command: "/usr/bin/node", args: ["/opt/wim.mjs", "agent", "runner", ...args] } });
+    const of = (rc: unknown) => doctor(runner(["--config", "/w/r.json"]), { ...healthyPriv(), uid: 1001, texts: { "/w/r.json": JSON.stringify(rc) }, files: { "/srv/work": file(1001, 0o700, "dir"), "/srv/file": file(1001, 0o600), "/srv/work/k": file(1001, 0o600) } });
+    expect((await doctor(runner([]), { ...healthyPriv(), uid: 1001 })).has("problem", /needs `--config <runner\.json>`, which names the one directory a job may read/)).toBe(true);
+    expect((await of({ cwd: "/srv/work" })).has("ok", /a job can read the files under \/srv\/work, and nothing else/)).toBe(true);
+    expect((await of({})).has("problem", /runner config \/w\/r\.json names no `cwd`/)).toBe(true);
+    expect((await of({ cwd: "/srv/work", keyFile: "/srv/work/k" })).has("problem", /runner config \/w\/r\.json: cwd \/srv\/work holds a key/)).toBe(true);
+    expect((await of({ cwd: "/srv/gone" })).has("problem", /cwd \/srv\/gone is not a directory \(ENOENT\)/)).toBe(true);
+    expect((await of({ cwd: "/srv/file" })).has("problem", /cwd \/srv\/file is not a directory \(file\)/)).toBe(true);
+    expect((await of({ tools: "none" })).lines.some((c) => /cwd|a job can read/.test(c.line))).toBe(false);
+  });
+
+  it("checks the built-in runner's config as the runner does: what it refuses is a problem, whatever its directory", async () => {
+    const of = (rc: unknown, ...args: string[]) =>
+      doctor(directConfig({ runner: { command: "/usr/bin/node", args: ["/opt/wim.mjs", "agent", "runner", ...args, "--config", "/w/r.json"] } }), { ...healthyPriv(), uid: 1001, texts: { "/w/r.json": JSON.stringify(rc) }, files: { "/srv/work": file(1001, 0o700, "dir"), "/srv/k": file(1001, 0o600) } });
+    for (const [rc, why] of [
+      [{ cwd: "/srv/work", tools: "readonly" }, /runner config \/w\/r\.json: tools: /],
+      [{ cwd: "/srv/work", tool: "none" }, /runner config \/w\/r\.json: : Unrecognized key/],
+      [{ cwd: "/srv/work", maxTurns: 0, profiles: { a: { effort: "most" } } }, /maxTurns: .*; profiles\.a\.effort: /],
+      [[], /runner config \/w\/r\.json: : /],
+    ] as const) {
+      const d = await of(rc);
+      expect(d.has("problem", why), JSON.stringify(rc)).toBe(true);
+      expect(d.has("ok", /a job can read/), JSON.stringify(rc)).toBe(false);
+    }
+    // Every key version 2.3.0 took, as it took them: nothing to say but that it names no directory.
+    const old = { model: "claude-opus-5-5", effort: "high", tools: ["Read", "Bash"], maxTurns: 12, maxBudgetUsd: 1.5, keyFile: "/srv/k", systemPrompt: "Be brief.", claudeCodePath: "/opt/claude", profiles: { a: { model: "m", effort: "low", keyFile: "/srv/k" }, b: {} } };
+    const said = async (rc: unknown) => (await of(rc)).lines.filter((c) => c.level === "problem" && c.line.startsWith("runner config")).map((c) => c.line);
+    expect(await said(old)).toEqual([expect.stringMatching(/names no `cwd`/)]);
+    expect(await said({ ...old, cwd: "/srv/work" })).toEqual([]);
+    // A Codex or Antigravity runner has a config of its own kind.
+    const cli = await of({ cwd: "/srv/work", cooldown: { path: "/srv/cooldown.json" } }, "--cli", "codex");
+    expect(cli.has("ok", /a job can read the files under \/srv\/work/)).toBe(true);
+    const cooldown = { path: "/srv/cooldown.json" };
+    for (const [name, rc, why] of [
+      ["codex", { cwd: "/srv/work" }, /runner config \/w\/r\.json: invalid codex runner config: cooldown: /],
+      ["agy", { cwd: "/srv/work" }, /invalid agy runner config: cooldown: /],
+      ["agy", { cwd: "/srv/work", cooldown, effort: "minimal" }, /effort: agy takes low, medium/],
+      ["codex", { cwd: "/srv/work", cooldown, tools: "none" }, /Unrecognized key/],
+      ["claude", { cwd: "/srv/work", cooldown }, /the built-in runner's --cli is codex or agy/],
+    ] as const) {
+      const d = await of(rc, "--cli", name);
+      expect(d.has("problem", why), `${name} ${JSON.stringify(rc)}`).toBe(true);
+      expect(d.has("ok", /a job can read/), `${name} ${JSON.stringify(rc)}`).toBe(false);
+    }
+  });
+
   it("your own runner: profiles are its business and the SDK is not checked", async () => {
     const d = await doctor(directConfig({ profiles: { allowed: ["a"], default: "a" }, runner: { command: "/opt/my-runner", args: [], passEnv: ["PATH"] } }), { ...healthyPriv(), uid: 1001, which: "/opt/my-runner" });
     expect(d.has("info", /profiles a go to your runner/)).toBe(true);
@@ -436,12 +486,18 @@ describe("privileged runner", () => {
   });
 
   it("the job user: missing, root, the peer itself", async () => {
-    expect((await doctor(privConfig(), { ...healthyPriv(), priv: privView({ worker: { user: "nobody-here" } }) })).has("problem", /job user nobody-here: no such user/)).toBe(true);
-    expect((await doctor(privConfig(), { ...healthyPriv(), priv: privView({ worker: { user: "root" } }) })).has("problem", /job user root is root/)).toBe(true);
-    expect((await doctor(privConfig(), { ...healthyPriv(), priv: privView({ worker: { user: "peer" } }) })).has("problem", /job user peer is the peer user/)).toBe(true);
+    expect((await doctor(privConfig(), { ...healthyPriv(), priv: privView({ worker: jobUser("nobody-here") }) })).has("problem", /job user nobody-here: no such user/)).toBe(true);
+    expect((await doctor(privConfig(), { ...healthyPriv(), priv: privView({ worker: jobUser("root") }) })).has("problem", /job user root is root/)).toBe(true);
+    expect((await doctor(privConfig(), { ...healthyPriv(), priv: privView({ worker: jobUser("peer") }) })).has("problem", /job user peer is the peer user/)).toBe(true);
     // The peer unknown: the job user is still checked on its own.
     const ghost = await doctor(privConfig(), healthyPriv(), { peerUser: "ghost" });
     expect(ghost.has("ok", /job user job cannot reach/)).toBe(true);
+  });
+
+  it("the inputs of scheduled jobs are out of the job user's home", async () => {
+    const at = (dir: string) => doctor(privConfig(), { ...healthyPriv(), priv: privView({ worker: jobUser("job", [dir]) }) });
+    expect((await at("/var/lib/job/in")).has("problem", /\/var\/lib\/job\/in is in the job user's own home, and only root may be able to change/)).toBe(true);
+    expect((await at("/var/lib/job-in")).problems).toBe(0);
   });
 
   it("the run directory and lock", async () => {
@@ -461,7 +517,7 @@ describe("privileged runner", () => {
     const broken = await run(file(0, 0o750, "dir"), { "peer read": "error" });
     expect(broken.has("problem", /peer user peer: the read probe of \/run\/w failed to run/)).toBe(true);
     // A root job user is reported, and never probed.
-    const rootJob = await doctor(privConfig(), { ...healthyPriv(), priv: privView({ worker: { user: "root" } }) });
+    const rootJob = await doctor(privConfig(), { ...healthyPriv(), priv: privView({ worker: jobUser("root") }) });
     expect(rootJob.seen.some((s) => s.startsWith("root "))).toBe(false);
   });
 });

@@ -16,7 +16,7 @@ import { z } from "zod";
 import { admitPending, createMesh, issueInvite, joinMesh } from "./admin.ts";
 import { ClientError, MeshSession, type PeerRow } from "./client.ts";
 import { noFollow, openNoFollow, readText, type FsEnv } from "./fsx.ts";
-import { History, parseEntry, type HistoryEntry } from "./history.ts";
+import { History, NOT_FOR_AGENTS, parseEntry, withoutText, type HistoryEntry } from "./history.ts";
 import type { Device, Home } from "./home.ts";
 import { Invites, PendingJoins } from "./joins.ts";
 import { addersOf, joinApproval, MeshFiles, setDevicePolicy, trustLevel, type Adder } from "./mesh.ts";
@@ -27,7 +27,7 @@ import { ASSIGNMENT_WHERE, decideHeld, listAllHeld, needsItsSession, resumeEvery
 import { allRules, checkRule, honouredRules, isCiRuleId, loadCiRules, readCiRulesFile, ruleLine, type CiRule } from "./cirules.ts";
 import { addRule, allowBase, allowLines, countedRules, keptLine, publicIds, recipient, relayTakesPatterns, removeRule, roomFor, ruleOf, rulesNow, type SignedChange } from "./cicli.ts";
 import { localWork, sharesWork, type BoardSettings } from "./board.ts";
-import type { Shown } from "./work.ts";
+import { unsaid, type Shown } from "./work.ts";
 import type { Verdict } from "./held.ts";
 import { CI_NEEDS_SIGNER, CODE_RE, decisionCode, decisionFor, decisionsFor, NEEDS_SIGNER, type CiChangeRequest, type DecideRequest, type Decision, type DecisionVerdict, type SignedRules } from "./decisions.ts";
 import { pinsIds, setFields, setKey } from "./heldsets.ts";
@@ -182,7 +182,7 @@ export function stableJson(value: unknown): string {
  * set is from; a CI notice adds what its job claimed (`ci`) and, when approving it pins its rule's
  * ids, those ids (`pins`): it is then approved only on its own, at the person's terminal.
  */
-function heldRow(h: HeldRow, session: string, rules: readonly CiRule[]): Row {
+function heldRow(h: HeldRow, session: string, rules: readonly CiRule[], agent: boolean): Row {
   return {
     id: h.id,
     session,
@@ -190,10 +190,11 @@ function heldRow(h: HeldRow, session: string, rules: readonly CiRule[]): Row {
     device: h.device,
     kind: h.kind,
     at: h.at,
-    preview: h.preview,
+    // An agent reads what waits for the person's yes as in `wim held list`: not the text.
+    preview: agent ? NOT_FOR_AGENTS : h.preview,
     reason: h.reason,
     ...setFields(h, rules),
-    ...(h.entry.file === undefined ? {} : { file: h.entry.file }),
+    ...(h.entry.file === undefined || agent ? {} : { file: h.entry.file }),
     ...(h.pause === undefined ? {} : { pause: h.pause }),
   };
 }
@@ -257,6 +258,11 @@ export async function runEvents(d: EventsDeps): Promise<void> {
    * told to the minute, so that a session that works is no event every 10 seconds.
    */
   const workOf = (p: PeerRow): { work?: Shown } => {
+    const { work } = workSaid(p);
+    // As `wim board`: an agent that runs this gets no line that another agent wrote.
+    return work === undefined ? {} : { work: d.agent === undefined ? work : unsaid(work) };
+  };
+  const workSaid = (p: PeerRow): { work?: Shown } => {
     const minute = (t: number): number => Math.floor(t / 60_000) * 60_000;
     // This device's rows have none here. A row from an older relay names no sid, and then matches none.
     if (p.work !== undefined) return { work: { ...p.work, ...(p.work.seen === undefined ? {} : { seen: minute(p.work.seen) }) } };
@@ -506,7 +512,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
     for (const h of listed) {
       const address = addresses.get(h.sid) ?? (await addressOf(h.sid));
       addresses.set(h.sid, address);
-      out.set(`${h.sid}/${h.id}`, { sid: h.sid, row: heldRow(h, address, rules) });
+      out.set(`${h.sid}/${h.id}`, { sid: h.sid, row: heldRow(h, address, rules, d.agent !== undefined) });
     }
     return out;
   }
@@ -608,7 +614,7 @@ export async function runEvents(d: EventsDeps): Promise<void> {
   const peerGone = (r: Row): Row => ({ address: r["address"] });
 
   /** A history entry as a message row: `to` lists an outgoing message's recipients. */
-  const messageRow = (e: HistoryEntry, session: string): Row => ({ ...e, session, ...(e.dir === "out" ? { to: e.peer.split(",") } : {}) });
+  const messageRow = (e: HistoryEntry, session: string): Row => ({ ...(d.agent === undefined ? e : withoutText(e)), session, ...(e.dir === "out" ? { to: e.peer.split(",") } : {}) });
 
   // ---- message events: follow every local session's history ----
   /** A local session's address, from its state (the name the relay last assigned), read each time: a rename changes it. */

@@ -2,17 +2,18 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { b64u, nextRoster, makeDeviceRecord, generateDeviceKeys, sealMessage, ulid, type Roster, type SendFrame } from "@worldinmotion/protocol";
+import { b64u, canon, canonBytes, nextRoster, makeDeviceRecord, generateDeviceKeys, rosterRef, sealBox, sealMessage, sha256, signObject, ulid, utf8, type Roster, type SendFrame } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { decideJoin, issueInvite, joinMesh, revokeDevice } from "../src/admin.ts";
+import { decideJoin, issueInvite, joinMesh, publishRoster, revokeDevice } from "../src/admin.ts";
 import { clock } from "../src/breaker.ts";
 import { heldSendLine, MeshSession, type HeldBreaker } from "../src/client.ts";
+import { fsOps } from "../src/fsx.ts";
 import { HeldBox } from "../src/held.ts";
-import { DEFAULT_BREAKER, MeshFiles } from "../src/mesh.ts";
+import { DEFAULT_BREAKER, MeshFiles, RosterBook } from "../src/mesh.ts";
 import { mayStartTurn, type SpoolItem } from "../src/spool.ts";
-import { BY_HAND, cardsSent, FS, knowsPrekey, makeMesh, newDevice, openSession, RELAY, RelayHarness, scratch, sleep, spooled, until, type TestDevice, keysOf, unframed } from "./helpers.ts";
+import { BY_HAND, cardsSent, FS, knowsPrekey, makeMesh, newDevice, openSession, RELAY, RelayHarness, scratch, sessionOpts, prekeysOf, sleep, spooled, until, type TestDevice, keysOf, unframed } from "./helpers.ts";
 
 const open: MeshSession[] = [];
 afterEach(async () => {
@@ -56,6 +57,46 @@ describe("receiving checks", () => {
     relay.inject(mesh, JSON.stringify({ t: "deliver", cursor: 1, msg: frame }));
     await sleep(50);
     expect((await unread(b)).length).toBe(1);
+  });
+
+  /** A send frame whose text holds half of a surrogate pair, which `sealMessage` refuses to seal. */
+  function halfPair(from: MeshSession, to: MeshSession, addresses: string[], roster: { seq: number; hash: string } = rosterRef(from.roster)): SendFrame {
+    const at = Date.now();
+    const header = { t: "send" as const, mesh: from.roster.mesh, id: ulid(), from: { device: from.device.id, session: from.state.name, sid: from.sid }, to: addresses, seq: 100, at, roster };
+    const plaintext = utf8(canon({ v: 1, kind: "msg", id: header.id, from: header.from, to: addresses, at, roster, text: "MARK" }).replace("MARK", "\\ud800"));
+    const prekey = prekeysOf(to).prekeys[to.device.id]!;
+    const keys = keysOf(from.device);
+    const box = sealBox(keys.boxSec, { mesh: header.mesh, sender: from.device.id, recipient: to.device.id, recipientBox: to.device.keyring.boxPub, prekey: { id: prekey.id, pub: b64u.decode(prekey.pub) }, aad: sha256(canonBytes(header)), plaintext });
+    return signObject("send", { ...header, boxes: { [to.device.id]: box } }, keys.signSec);
+  }
+
+  it("drops a message with half of a surrogate pair at once: connected, room history whole, nothing left parked", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const a = await session(devices[0]!, mesh, relay, { name: "a" });
+    const b = await session(devices[1]!, mesh, relay, { name: "b", answerMs: 200 });
+    await a.joinRoom("#r");
+    await b.joinRoom("#r");
+    let closes = 0;
+    b.on("connection", (state: string) => void (state === "closed" && closes++));
+    // Both sides through the relay: live to b, then kept in the room's history.
+    const bad = halfPair(a, b, ["#r"]);
+    a.link!.send(bad);
+    await until(() => relay.sentByClients.some((t) => t.startsWith('{"t":"ack"')) || closes > 0);
+    expect(closes).toBe(0);
+    expect(await b.receive(bad)).toBe("dropped");
+    await a.send("#r", "a good one");
+    await until(async () => (await unread(b)).length === 1);
+    const history = await b.roomHistory("#r");
+    expect(history.items).toHaveLength(1);
+    expect(history.items[0]).toContain("a good one");
+    // One that named a roster b did not have yet goes when that roster comes.
+    const next = nextRoster(b.roster, { add: [makeDeviceRecord("later", generateDeviceKeys(), "member", Date.now())] }, { keys: keysOf(devices[0]!.device) }, Date.now());
+    expect(await b.receive(halfPair(a, b, ["b@two"], rosterRef(next)))).toBe("behind");
+    expect(await fs.readdir(b.files.behindDir)).toHaveLength(1);
+    expect((await b.book.accept([next])).ok).toBe(true);
+    await (b as unknown as { retryParked(): Promise<void> }).retryParked();
+    expect(await fs.readdir(b.files.behindDir)).toEqual([]);
   });
 
   it("drops a revoked sender, and a revoked device's own session is told", async () => {
@@ -130,6 +171,107 @@ describe("receiving checks", () => {
     await until(async () => (await unread(b)).filter((i) => i.kind === "msg").length === 1);
     await sleep(50);
     expect((await unread(b)).filter((i) => i.kind === "msg").map((i) => i.from)).toEqual(["a@one"]);
+  });
+
+  /** Rosters after `from`, each adding one device, signed by `admin`. */
+  function branch(from: Roster, admin: TestDevice, names: string[]): Roster[] {
+    const out: Roster[] = [];
+    for (const n of names) out.push(nextRoster(out.at(-1) ?? from, { add: [makeDeviceRecord(n, generateDeviceKeys(), "member", Date.now())] }, { keys: keysOf(admin.device) }, Date.now()));
+    return out;
+  }
+
+  /** A mesh whose relay took `real` rosters while device two kept `own` different ones after the same roster. */
+  async function parted(real: number, own: number) {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const files = new MeshFiles(devices[1]!.home.meshDir(mesh), FS);
+    const base = (await files.loadRoster((await files.loadConfig()).pin.seq))!;
+    const a = await session(devices[0]!, mesh, relay, { name: "a" });
+    for (let i = 0; i < real; i++) await publishRoster(a, (cur) => branch(cur, devices[0]!, [`real${i}`])[0]!);
+    expect((await (await RosterBook.open(files)).accept(branch(base, devices[0]!, Array.from({ length: own }, (_, i) => `own${i}`)))).ok).toBe(true);
+    return { relay, mesh, devices, files, base };
+  }
+
+  it("finds a fork further back than its newest roster, wherever the relay's chain stands", async () => {
+    // The relay ahead or level; device two always more than one roster past the fork.
+    for (const [real, own] of [[5, 3], [3, 3], [10, 9]] as const) {
+      const { relay, mesh, devices, files, base } = await parted(real, own);
+      // Short pages, so that the search follows several.
+      relay.toClient = (text) => {
+        const f = JSON.parse(text) as { t: string; chain?: Roster[] };
+        return f.t === "roster" ? JSON.stringify({ ...f, chain: f.chain!.slice(0, 2), more: true }) : text;
+      };
+      const b = await MeshSession.open(sessionOpts(devices[1]!, mesh, relay, { name: "b" }));
+      open.push(b);
+      b.start();
+      await until(async () => (await unread(b)).some((i) => i.kind === "notice" && i.rendered.includes(`forked at seq ${base.seq + 1}`)), 5000, `${real}/${own}`);
+      expect((await files.loadConfig()).fork?.seq).toBe(base.seq + 1);
+      expect(relay.sentByClients.some((t) => t.startsWith('{"t":"roster.fork"'))).toBe(true);
+      await b.ready(3000);
+      await b.stop();
+    }
+  }, 30_000);
+
+  it("finds the fork behind a pushed roster that does not follow its newest one", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    const a = await session(devices[0]!, mesh, relay, { name: "a" });
+    const b = await session(devices[1]!, mesh, relay, { name: "b" });
+    const base = b.roster;
+    expect((await b.book.accept(branch(base, devices[0]!, ["own0", "own1"]))).ok).toBe(true);
+    // The pushes of the first two real rosters are lost on the way to b.
+    const bConn = [...relay.relays.get(mesh)!.states.entries()].find(([, st]) => st.sid === b.sid)![0];
+    relay.toClient = (text, conn) => (conn === bConn && text.startsWith('{"t":"roster"') ? undefined : text);
+    for (const n of ["real0", "real1", "real2"]) {
+      if (n === "real2") relay.toClient = undefined;
+      await publishRoster(a, (cur) => branch(cur, devices[0]!, [n])[0]!);
+      await sleep(20);
+    }
+    await until(() => b.book.fork !== undefined, 5000, "fork");
+    expect(b.book.fork!.seq).toBe(base.seq + 1);
+  });
+
+  it("tells the person once per device when the relay's rosters differ and it shows no fork", async () => {
+    const { relay, mesh, devices, files } = await parted(3, 3);
+    let refused = 0;
+    relay.toRelay = (text) => (text.startsWith('{"t":"roster.get"') ? (refused++, JSON.stringify({ t: "roster.get", from: 1_000_000 })) : text);
+    const told: string[] = [];
+    const notifier = { notify: async (line: string) => void told.push(line) } as unknown as NonNullable<Parameters<typeof sessionOpts>[3]>["notifier"];
+    for (const name of ["b", "c"]) {
+      const before = refused;
+      const s = await session(devices[1]!, mesh, relay, { name, notifier });
+      await until(() => refused > before);
+      const notices = (await unread(s)).filter((i) => i.kind === "notice" && i.rendered.includes("do not match the ones this device verified"));
+      expect(notices).toHaveLength(name === "b" ? 1 : 0);
+      expect(s.book.fork).toBeUndefined();
+    }
+    expect(told).toEqual(["worldinmotion: the relay's device list does not match this device's; check the mesh"]);
+    // The pages of the search come as pushes too: they start no search of their own.
+    relay.toRelay = undefined;
+    relay.toClient = (text) => {
+      const f = JSON.parse(text) as { t: string; chain?: Roster[] };
+      return f.t === "roster" ? (refused++, JSON.stringify({ ...f, chain: f.chain!.map((r) => ({ ...r, at: r.at + 1 })) })) : text;
+    };
+    refused = 0;
+    await session(devices[1]!, mesh, relay, { name: "d" });
+    await until(() => refused > 0);
+    await sleep(200);
+    expect(refused).toBeLessThan(10);
+    // A relay that repeats itself, or whose chain never differs, ends the search too.
+    const own = await files.loadRoster(open.at(-1)!.roster.seq);
+    relay.toClient = (text) => (text.startsWith('{"t":"roster","chain":[') ? JSON.stringify({ t: "roster", chain: [own], more: true }) : text);
+    refused = 0;
+    relay.toRelay = (text) => (text.startsWith('{"t":"roster.get"') && refused++, text);
+    const b = await session(devices[1]!, mesh, relay, { name: "e" });
+    await until(() => refused >= 3);
+    // Nor does one that does not answer say more.
+    relay.toRelay = (text) => (text.startsWith('{"t":"roster.get"') ? undefined : text);
+    await (await session(devices[1]!, mesh, relay, { name: "f", answerMs: 50 })).ready();
+    // Other refusals, and one with no relay to ask, say nothing.
+    await b.rosterRefused({ ok: false, reason: "roster_bad_signature" }, b.link);
+    await b.rosterRefused({ ok: false, reason: "roster_mismatch" }, undefined);
+    await b.rosterRefused({ ok: true, advanced: false }, b.link);
+    expect(told).toHaveLength(1);
   });
 
   it("probes for a fork when a message names its roster seq with another hash", async () => {
@@ -404,7 +546,7 @@ describe("inbound policy and the breaker", () => {
     await setPolicy(devices[0]!, mesh, devices[1]!.device.id, "deliver-relayed");
     const a = await session(devices[0]!, mesh, relay, { name: "a" });
     const b = await session(devices[1]!, mesh, relay, { name: "b" });
-    const window = (): number => (a as unknown as { derivedUntil: number }).derivedUntil;
+    const window = (): number => a.state.derivedUntil ?? 0;
     const answer = async (asked: string, opts: { relayed?: true }): Promise<void> => {
       const task = await spooled(b, (i) => i.kind === "task" && i.rendered.includes(asked));
       await b.send("a@one", "an answer", { kind: "result", reply_to: task.id, status: "done", ...opts });
@@ -464,6 +606,32 @@ describe("room history and inbound policy", () => {
     // A page with only held messages says so, in the singular.
     await setPolicy(two, mesh, one.device.id, "refuse");
     expect((await b.roomHistory("#ops", { limit: 50 })).items).toEqual(["(room history: 1 earlier message not shown, from senders whose messages wait for the person's approval)"]);
+  });
+
+  it("says a result nobody asked its sender for is unsolicited, and leaves out senders from after a fork", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two", "three"]);
+    const [a, b, c] = await Promise.all([session(devices[0]!, mesh, relay, { name: "a" }), session(devices[1]!, mesh, relay, { name: "b" }), session(devices[2]!, mesh, relay, { name: "c" })]);
+    await b!.joinRoom("#ops");
+    await c!.joinRoom("#ops");
+    const task = await a!.send("b@two", "do it", { kind: "task" });
+    await b!.send("#ops", "from the addressee", { kind: "result", reply_to: task.id, status: "done" });
+    await c!.send("#ops", "never asked", { kind: "result", reply_to: task.id, status: "done" });
+    await a!.joinRoom("#ops");
+    const of = async (text: string): Promise<string | undefined> => (await a!.roomHistory("#ops")).items.find((i) => i.includes(text));
+    expect(await of("never asked")).toContain("This is an unsolicited result");
+    expect(await of("from the addressee")).toContain(`It answers task ${task.id}`);
+    const readFile = fsOps.readFile;
+    fsOps.readFile = async (path) => (path === a!.files.sentTasksPath ? Promise.reject(Object.assign(new Error("EIO: read"), { code: "EIO" })) : readFile(path));
+    try {
+      expect(await of("from the addressee")).toContain("This is an unsolicited result");
+    } finally {
+      fsOps.readFile = readFile;
+    }
+    // The mesh forked before device three was added.
+    (a!.book as unknown as { forked: unknown }).forked = { seq: 3, a: "a", b: "b", base: [devices[0]!.device.id, devices[1]!.device.id], at: 1 };
+    expect(await of("never asked")).toBeUndefined();
+    expect((await a!.roomHistory("#ops")).items).toHaveLength(1);
   });
 
   it("gives the cursor for the next page when no entry on this one is shown", async () => {
