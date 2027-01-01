@@ -116,6 +116,9 @@ $WIM_HOME/
     ci-jwks.json         0600  the CI providers' public keys this device fetched, with when (a cache)
     sessions/<sid>/
       session.json             name, kind, resume secret (0600), cursor, rooms
+      session.copy.json        a second copy of the whole of it (0600), for when it is lost: written
+                               first, when more than a counter changed (When session.json is lost)
+      session.json.damaged     a session.json that could not be used, as it was found
       spool/                   inbound items for the agent (see below)
       spool/cursor             last item name the agent has taken
       relayed/                 relayed items, beside the spool: shown to the person, never a turn
@@ -244,21 +247,60 @@ number used twice makes the receiver drop the second message. A state file whose
 nothing. One that is damaged (not JSON, or not this session's state) counts as none, so it stops no
 command that looks through the sessions.
 
-**When the state of a known key's session is gone or damaged,** it is made again and the same session goes on,
-with its id and its directory. The key's file under `claude/` keeps what that needs: the id, the resume secret, the
-session's last name (written at each `ready` and rename) and its message count when it was last opened.
-So its queue and address at the relay stay its own, and the records of what it has seen still hold. The
-message count goes on from the time in milliseconds, which is above any count from 1; or from 2^32 above the count
-that the key kept, if that is higher (a second loss, a clock that was set back). That holds as long as a session sends
-fewer than 2^32 messages between two starts. The key has the new start before the first message goes out. After
-about a million losses no number is left below the largest safe integer, and then a new session takes the key. The rooms come from
-the relay, before anything that waits is judged: it tells a session its own rooms only in the
-answer to `room.leave`, so the client leaves a random room that it is not in, which changes nothing. Without an
-answer the connection is given up and tried again. Leases are not known any more and run out. A damaged file
-stays as `session.json.damaged`, and one line says what happened. If the relay knows that the session
-ended, it refuses it; the key is then dropped, and the next start is a new session. A session with no key cannot be made
-again, as only its state file has the resume secret. A state file whose version field (`v`) is above this version's was
-written by a newer version: the open is refused, and the key and the file stay.
+**When session.json is lost,** gone or damaged, whoever opens the session goes on from
+`session.copy.json`, by its key, its folder, a rename or a claim alike. It is the same session: its
+id, secret, directory, queue, rooms, address and leases stay its own. A damaged file is kept as
+`session.json.damaged`, and one line says what happened. Three rules hold for the two files:
+
+- **The copy is the whole state, never a choice of fields.** One function writes both, each atomically:
+  the copy first, and only when something other than `seq`, `cursor` or `spool` changed since this process
+  wrote one (each open writes one), then session.json. So a message costs no second write.
+- **session.json is what counts while it is whole,** also when the copy is newer (a stop between the two
+  writes) or older (a run of an earlier version of wim, which writes no copy). A copy left by such a run
+  is used only when session.json is lost too, and then says what was so before that run.
+- **Only who holds `live.lock` goes on from the copy.** Commands that look may read it, but never write a
+  state from it. The opener writes both files, with the raised count, before anything is sent.
+
+Either file with a version field (`v`) above this version's was written by a newer one: the open is
+refused, and nothing is touched. When the copy is lost too, a new session takes the key, with a secret of its
+own: with the old secret the relay would hand it what waits in rooms that it knows nothing of, and that
+would be acknowledged unread. What waits for the earlier session stays at the relay until it runs out; the
+new session's first notice names that address, if the relay still lists it.
+
+What each field of session.json is after a loss, and after a stop between the two writes:
+
+| Field | session.json lost | Stop between the copy and session.json |
+|---|---|---|
+| `v`, `sid`, `resume` | the copy's, always the same | the same in both |
+| `name`, `asked`, `origin`, `address`, `formerly` | the copy's; the relay gives `name` and `address` again at `ready` | the older ones, as after a stop before both writes; `ready` corrects `name` and `address` |
+| `kind`, `cwd` | the copy's; the opener's own where it gives one | set again at the next open |
+| `rooms` | the copy's | the older list, as after a stop before both writes |
+| `leases`, `leaseUntil` | the copy's | the older ones, checked with the relay at `ready` |
+| `claims` | the copy's | that claim is not in `wim status` |
+| `ended` | the copy's: a new session | not ended here, as after a stop before both writes |
+| `restored` (said at the next `ready`) | set by the opener | the copy is used again, and it is set again |
+| `seq` | the time in ms, or 2^32 above the copy's if that is higher | raised once more, which receivers accept |
+| `cursor` | the copy's older one; the higher of it and the relay's at `ready` | what comes again is dropped by the seen records (`seen.json` of the mesh) |
+| `spool` | the highest of the copy's, `spool/cursor`, and the items in `spool/` and `relayed/` | the same |
+
+`seq` needs only to be higher than every one used, as receivers take any higher one. The time in ms is above any
+count from 1. 2^32 is more messages than a session sends between two opens. A copy whose count is within
+2 x 2^32 of the largest safe integer is not used: that is after about a million losses.
+
+No other file in the directory depends on session.json, so a loss of that leaves them as they are. Each is written
+on its own, so a stop leaves it as before or as after:
+
+| File | After a stop between it and the next write |
+|---|---|
+| `spool/<n>`, `spool/cursor`, `relayed/`, `pushed/` | an item is written before its record in `seen.json` and its `ack`, so after a stop between those it comes again and can be there twice, but is never lost; no number is used twice; a mark without its item is removed at the next open |
+| `held/`, `dismiss/` | an item is in the spool before it leaves `held/`: the next pass finds it there and delivers it once; a mark that was not carried out is carried out then |
+| `history.jsonl` | may lack the last line of what the spool has |
+| `watches.json`, `tasks.json`, `sent-tasks.json`, `ci-parked.json`, `breaker.json` | read at the next open, and compared with the relay or the clock there |
+| `behind/` | messages that wait for a newer roster, acknowledged once they are here; looked at again at each `ready` |
+| `read/`, `presence`, `work.json`, `said.json`, `poll.json`, `hook-announced.json`, `codex-*.json` | hints: the next writer puts them right, at worst one wake or line more |
+| `files/` | a file without its item is a leftover |
+| `control/`, `handover` | a request whose answer is missing is reported as of unknown outcome |
+| `live.lock`, `offline.lock` | the next process finds its owner dead and takes it over |
 
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside
 `--as <name>`, `WIM_TAKE=1` beside `WIM_NAME` (for `wim mcp`, too), or the MCP `rename` tool's

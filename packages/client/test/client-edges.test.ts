@@ -92,14 +92,18 @@ async function pair(trust = true, more: Partial<Parameters<typeof openSession>[3
 }
 
 describe("session opening", () => {
-  it("rebuilds a keyed session whose state file is gone, and knows its address before ready", async () => {
+  it("opens a new session, with a secret of its own, for a key whose session left nothing here", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);
     const files = new MeshFiles(devices[0]!.home.meshDir(mesh), FS);
-    await new SessionKeys(files, FS, Date.now).remember("key:x", "01J0000000000000000000000Z", b64u.encode(new Uint8Array(32)));
-    const s = await MeshSession.open({ ...sessionOpts(devices[0]!, mesh, relay, { name: "x" }), sessionKey: "key:x" });
-    expect(s.sid).toBe("01J0000000000000000000000Z");
-    expect(s.address).toBe("x@one");
+    const keys = new SessionKeys(files, FS, Date.now);
+    const lost = { sid: "01J0000000000000000000000Z", resume: b64u.encode(new Uint8Array(32)) };
+    await keys.remember("key:x", lost.sid, lost.resume);
+    const s = await openSession(devices[0]!, mesh, relay, { name: "x", sessionKey: "key:x" });
+    expect([s.sid === lost.sid, s.state.resume === lost.resume, (await keys.lookup("key:x"))!.sid]).toEqual([false, false, s.sid]);
+    // The relay knows nothing of the earlier one, so the line has no address for it.
+    await s.settled();
+    await until(async () => (await s.spool.unread()).some((i) => i.rendered.includes("What waits for that one at the relay cannot be had here any more.")));
     await s.stop();
   });
 

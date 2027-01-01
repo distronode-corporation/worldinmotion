@@ -8,11 +8,14 @@
 
 import { ulid } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
 import { fsOps } from "../src/fsx.ts";
+import { HeldBox } from "../src/held.ts";
 import { MeshFiles } from "../src/mesh.ts";
-import { rebuildState, SessionFiles, SessionKeys } from "../src/session.ts";
+import { decideHeld, listAllHeld } from "../src/offline.ts";
+import { countAbove, parseSessionState, SessionFiles, SessionKeys, type SessionState } from "../src/session.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, sessionOpts, until } from "./helpers.ts";
 
 const cleanup: Array<() => unknown> = [];
@@ -104,6 +107,22 @@ describe.each(Object.keys(WAYS))("a session taken back by its %s", (way) => {
   }, 30_000);
 });
 
+describe.each(Object.keys(WAYS))("a session taken back by its %s after its session.json was lost", (way) => {
+  it.each(["gone", "{"])("goes on from the copy, above its last number (%s)", async (left) => {
+    const w = await world(way);
+    await until(async () => JSON.stringify(await w.peer.spool.unread()).includes("FIRST"), 5000, "the first message");
+    if (left === "gone") await fs.rm(w.old.files.statePath);
+    else await fs.writeFile(w.old.files.statePath, left);
+    const s = await w.open();
+    expect(s.sid).toBe(w.old.sid);
+    for (const path of [s.files.statePath, s.files.copyPath]) expect(JSON.parse(await fs.readFile(path, "utf8")).seq).toBe(s.state.seq);
+    s.start();
+    await s.ready(5000);
+    await s.send("peer@two", "SECOND");
+    await until(async () => JSON.stringify(await w.peer.spool.unread()).includes("SECOND"), 5000, "the next message");
+  }, 30_000);
+});
+
 describe("a session whose key is known", () => {
   /** What the key `k` names now. */
   const named = async (w: Awaited<ReturnType<typeof world>>) => (await new SessionKeys(w.old.mesh, FS, Date.now).lookup("k"))!.sid;
@@ -117,36 +136,49 @@ describe("a session whose key is known", () => {
     const w = await world("key");
     const before = await ready(await w.open());
     await before.joinRoom("#ops");
+    await before.acquireLease("deploy", 60_000, false);
     await before.stop();
     await comes(w.peer, "FIRST");
     for (const to of ["one-key@one", "#ops"]) await w.peer.send(to, `WAITED FOR ${to}`);
     await lose[why](w.old.files.statePath);
-    const s = await ready(await w.open());
-    expect([s.sid, s.address, s.isNew]).toEqual([w.old.sid, "one-key@one", false]);
+    const s = await w.open();
+    // All of it is known before the relay says a word.
+    expect([s.sid, s.address, s.isNew, s.state.rooms, s.state.leases]).toEqual([w.old.sid, "one-key@one", false, ["#ops"], before.state.leases]);
+    expect(Object.keys(s.state.leases)).toHaveLength(1);
+    await ready(s);
     expect((await s.send("peer@two", "SECOND")).results[0]!.status).toBe("routed");
     await comes(w.peer, "SECOND");
     for (const to of ["one-key@one", "#ops"]) await comes(s, `WAITED FOR ${to}`);
     expect(s.state.rooms).toEqual(["#ops"]);
     expect(await named(w)).toBe(w.old.sid);
     const [line, ...more] = await notices(s);
-    expect([line, more]).toEqual([expect.stringContaining(`goes on as one-key@one, with its rooms and the messages that wait for it, after its state was lost.`), []]);
-    expect(line).toContain(why === "gone" ? `was gone: ${w.old.files.statePath}` : `is kept as ${w.old.files.statePath}.damaged`);
+    expect([line, more]).toEqual([expect.stringContaining(`goes on as one-key@one from a second copy of its state: ${w.old.files.statePath} was ${why}`), []]);
+    expect(line).toContain(why === "gone" ? "was gone. " : `is kept as ${w.old.files.statePath}.damaged`);
     expect(await fs.readFile(`${w.old.files.statePath}.damaged`, "utf8").catch(() => "none")).toBe(why === "gone" ? "none" : '{"v":1,');
     // Said once.
     await s.stop();
     expect(await notices(await ready(await w.open()))).toHaveLength(1);
   }, 30_000);
 
-  it("goes on also when its whole directory is gone", async () => {
+  it.each(["directory is gone", "two files are damaged"] as const)("is a new session when its %s, and confirms nothing that waits for the earlier one", async (what) => {
     const w = await world("key");
-    await w.peer.send("one-key@one", "WAITED");
-    await comes(w.peer, "FIRST");
-    await fs.rm(w.old.files.dir, { recursive: true });
+    const before = await ready(await w.open());
+    await before.joinRoom("#ops");
+    await before.stop();
+    for (const to of ["one-key@one", "#ops"]) await w.peer.send(to, `WAITED FOR ${to}`);
+    if (what === "directory is gone") await fs.rm(w.old.files.dir, { recursive: true });
+    else for (const path of [w.old.files.statePath, w.old.files.copyPath]) await fs.writeFile(path, "{");
+    const waits = () => (w.relay.relay(w.mesh) as unknown as { store: { queueCount(sid: string): number } }).store.queueCount(w.old.sid);
+    expect(waits()).toBe(2);
     const s = await ready(await w.open());
-    await s.send("peer@two", "SECOND");
-    await comes(w.peer, "SECOND");
-    await comes(s, "WAITED");
-    expect(s.sid).toBe(w.old.sid);
+    await s.listPeers();
+    await s.settled();
+    expect([s.sid === w.old.sid, s.address, waits()]).toEqual([false, "one-key-2@one", 2]);
+    expect(await texts(s)).not.toContain("WAITED");
+    expect((await notices(s)).filter((n) => n.includes("is a new session"))).toEqual([expect.stringContaining(`(${w.old.files.dir}). What waits for that one at the relay, where its address is one-key@one, cannot be had here any more.`)]);
+    expect(await named(w)).toBe(s.sid);
+    await s.stop();
+    expect((await ready(await w.open())).sid).toBe(s.sid);
   }, 30_000);
 
   it.each(["a rename", "the relay"] as const)("keeps the name it got from %s, also with a relay that gives the one asked for at once", async (from) => {
@@ -169,41 +201,85 @@ describe("a session whose key is known", () => {
     await comes(back, "WAITED");
   }, 30_000);
 
-  it("judges nothing before the relay told its rooms, and asks again on the next connection, and at the next start", async () => {
+  it("is refused for a wrong clock and loses nothing by that", async () => {
     const w = await world("key");
-    const before = await ready(await w.open());
-    await before.joinRoom("#ops");
-    await before.stop();
-    await w.peer.send("#ops", "WAITED");
+    await w.peer.send("one-key@one", "WAITED");
     await fs.rm(w.old.files.statePath);
-    const asked: string[] = [];
-    let answers = false;
-    w.relay.toRelay = (frame) => {
-      const f = JSON.parse(frame) as { t: string; room?: string };
-      if (f.t === "ack") expect(answers).toBe(true);
-      if (f.t !== "room.leave") return frame;
-      asked.push(f.room!);
-      return answers ? frame : undefined;
-    };
-    const o = { ...sessionOpts(w.one, w.mesh, w.relay, { name: "one-key" }), sessionKey: "k", answerMs: 100 };
-    const first = await MeshSession.open(o);
-    first.start();
-    await until(async () => asked.length >= 2, 5000, "a second question");
-    await expect(first.ready(50)).rejects.toThrow();
-    await first.stop();
-    const so = asked.length;
-    answers = true;
-    const s = await MeshSession.open(o);
-    cleanup.push(() => s.stop());
-    await ready(s);
-    await comes(s, "WAITED");
-    expect(asked).toHaveLength(so + 1);
-    expect(new Set(asked).size).toBe(asked.length);
-    expect(asked).not.toContain("#ops");
-    // A start with its state asks nothing.
+    const s = await w.open();
+    w.relay.now = () => Date.now() + 3_600_000;
+    s.start();
+    await expect(s.ready(5000)).rejects.toThrow(/clock/);
     await s.stop();
-    await ready(await w.open());
-    expect(asked).toHaveLength(so + 1);
+    w.relay.now = Date.now;
+    const back = await ready(await w.open());
+    expect(back.sid).toBe(w.old.sid);
+    await comes(back, "WAITED");
+  }, 30_000);
+
+  it("takes mail for an address it gave up before its state was lost", async () => {
+    const w = await world("key");
+    const s = await ready(await w.open());
+    // On its way as the session takes another name.
+    w.relay.toClient = (frame) => (frame.startsWith('{"t":"deliver"') ? undefined : frame);
+    await w.peer.send("one-key@one", "BEFORE THE RENAME");
+    await s.rename("writer");
+    await s.stop();
+    w.relay.toClient = undefined;
+    await fs.rm(w.old.files.statePath);
+    const back = await ready(await w.open());
+    expect(back.address).toBe("writer@one");
+    await comes(back, "BEFORE THE RENAME");
+  }, 30_000);
+
+  it("goes by session.json while that is whole, also after a stop between its two files or a run of an older version", async () => {
+    const w = await world("key");
+    const s = await ready(await w.open());
+    const rename = fsOps.rename;
+    // The copy is written, and the process stops before the other.
+    vi.spyOn(fsOps, "rename").mockImplementation(async (from, to) => {
+      if (to === w.old.files.statePath) throw new Error("stopped here");
+      return rename(from, to);
+    });
+    await expect(s.joinRoom("#ops")).rejects.toThrow("stopped here");
+    vi.restoreAllMocks();
+    const read = async (path: string) => JSON.parse(await fs.readFile(path, "utf8")) as { rooms: string[]; seq: number };
+    expect([(await read(w.old.files.copyPath)).rooms, (await read(w.old.files.statePath)).rooms]).toEqual([["#ops"], []]);
+    expect((await w.old.files.look())).toMatchObject({ state: { rooms: [] } });
+    await s.files.release();
+    // What only session.json has is what counts: an older version writes no copy.
+    await fs.writeFile(w.old.files.statePath, JSON.stringify({ ...(await read(w.old.files.statePath)), seq: 7 }));
+    const next = await w.open();
+    expect([next.state.seq, next.state.rooms, (await read(w.old.files.copyPath)).seq]).toEqual([7, [], 7]);
+  }, 30_000);
+
+  it.each([["rename", "damaged"], ["write", "gone"]] as const)("is free, and goes on, after a %s that failed as its lost state was made good", async (what, why) => {
+    const w = await world("key");
+    await lose[why](w.old.files.statePath);
+    const rename = fsOps.rename;
+    vi.spyOn(fsOps, "rename").mockImplementation(async (from, to) => {
+      if (what === "rename" ? from === w.old.files.statePath : to === w.old.files.statePath) throw new Error("stopped here");
+      return rename(from, to);
+    });
+    await expect(w.open()).rejects.toThrow("stopped here");
+    vi.restoreAllMocks();
+    expect(await w.old.files.holds()).toBe(false);
+    const s = await ready(await w.open());
+    expect(s.sid).toBe(w.old.sid);
+    await s.send("peer@two", "SECOND");
+    await comes(w.peer, "SECOND");
+  }, 30_000);
+
+  it("is read, and not written, by who only looks at it", async () => {
+    const w = await world("key");
+    const copy = await fs.readFile(w.old.files.copyPath, "utf8");
+    await fs.rm(w.old.files.statePath);
+    const id = ulid();
+    const entry = { dir: "in" as const, peer: "ci:github:o/r", id, kind: "msg" as const, at: 1, text: "HELD", relayed: true as const, ci: { via: "github" as const, repo: "o/r", ref: "refs/heads/main" } };
+    await new HeldBox(w.old.files.heldDir, FS).add({ id, from: "ci:github:o/r", device: "", kind: "msg", at: 1, preview: "n", rendered: "HELD", reason: "policy", entry, ci: { rule: "r" } });
+    expect((await listAllHeld(w.old.mesh, FS)).map((r) => r.session)).toEqual(["one-key"]);
+    expect(await decideHeld(w.old.mesh, id, "approve", FS, Date.now)).toBe(1);
+    expect([await fs.readFile(w.old.files.copyPath, "utf8"), await fs.readFile(w.old.files.statePath, "utf8").catch(() => "none")]).toEqual([copy, "none"]);
+    await comes(await w.open(), "HELD");
   }, 30_000);
 
   it("does not take again what it had before, though the relay never heard of that", async () => {
@@ -242,32 +318,28 @@ describe("a session whose key is known", () => {
     }
   }, 30_000);
 
-  it("starts its count below the largest safe number whatever the clock says, and is a new session when none is left", () => {
-    const kept = { sid: ulid(), resume: "r" };
-    const o = { name: "n", kind: "k", device: "d", ownName: false };
-    const seq = (now: number, used?: number) => rebuildState({ ...kept, ...(used === undefined ? {} : { seq: used }) }, "gone", { ...o, now })?.seq;
-    expect(seq(0)).toBe(2 ** 40);
-    expect(seq(1.8e12)).toBe(1.8e12);
-    expect(seq(8.64e15)).toBe(2 ** 52);
-    expect(seq(0, 2 ** 52)).toBe(2 ** 52 + 2 ** 32);
+  it("starts its count below the largest safe number whatever the clock says, and is a new session when none is left", async () => {
+    expect(countAbove(3, 0)).toBe(2 ** 40);
+    expect(countAbove(3, 1.8e12)).toBe(1.8e12);
+    expect(countAbove(3, 8.64e15)).toBe(2 ** 52);
+    expect(countAbove(2 ** 52, 0)).toBe(2 ** 52 + 2 ** 32);
     // After a million losses, each with the clock as far ahead as it goes.
-    expect(seq(8.64e15, 2 ** 52 + 1_000_000 * 2 ** 32)).toBe(2 ** 52 + 1_000_001 * 2 ** 32);
-    expect(seq(0, Number.MAX_SAFE_INTEGER - 2 ** 33)).toBe(Number.MAX_SAFE_INTEGER - 2 ** 32);
-    expect(seq(0, Number.MAX_SAFE_INTEGER - 2 ** 33 + 1)).toBeUndefined();
+    expect(countAbove(2 ** 52 + 1_000_000 * 2 ** 32, 8.64e15)).toBe(2 ** 52 + 1_000_001 * 2 ** 32);
+    const w = await world("key");
+    const state = (await w.old.files.load())!;
+    await fs.rm(w.old.files.statePath);
+    for (const [seq, last] of [[Number.MAX_SAFE_INTEGER - 2 ** 33, true], [Number.MAX_SAFE_INTEGER - 2 ** 33 + 1, false]] as const) {
+      await fs.writeFile(w.old.files.copyPath, JSON.stringify({ ...state, seq }));
+      expect(await w.old.files.look()).toEqual(last ? { state: { ...state, seq }, lost: "gone" } : { none: "gone" });
+    }
   });
 
-  it("is a new session at the next start when the relay knows that it ended", async () => {
+  it("is a new session when it had ended, as the copy says so", async () => {
     const w = await world("key");
     await (await ready(await w.open())).stop({ ended: true });
     await fs.rm(w.old.files.statePath);
-    const s = await w.open();
-    expect(s.sid).toBe(w.old.sid);
-    const why = new Promise<string>((resolve) => s.once("fatal", resolve));
-    s.start();
-    expect(await why).toContain("refused");
-    await s.stop();
     const next = await ready(await w.open());
-    expect([next.sid === w.old.sid, next.address]).toEqual([false, "one-key@one"]);
+    expect([next.sid === w.old.sid, next.address, await notices(next)]).toEqual([false, "one-key@one", []]);
   }, 30_000);
 
   it("is not touched while another process runs it", async () => {
@@ -277,26 +349,45 @@ describe("a session whose key is known", () => {
     expect(await holder.claim()).toBe(true);
     const s = await w.open();
     expect(s.sid).not.toBe(w.old.sid);
-    expect(await holder.look()).toBe("gone");
+    expect(await holder.look()).toMatchObject({ lost: "gone" });
     await holder.release();
   }, 30_000);
 
-  it.each(["newer", "unreadable"] as const)("opens nothing when its state file is %s, and the key stays", async (why) => {
+  it.each([
+    ["session.json is from a newer version", '{"v":2}', undefined],
+    ["its copy is", undefined, '{"v":2}'],
+    ["session.json is lost and its copy is", "{", '{"v":2}'],
+    ["session.json cannot be read", "EIO", undefined],
+    ["session.json is lost and its copy cannot be read", "{", "EIO"],
+  ] as const)("opens nothing, and touches nothing, when %s", async (_what, state, copy) => {
     const w = await world("key");
-    const text = why === "newer" ? '{"v":2}' : await fs.readFile(w.old.files.statePath, "utf8");
-    await fs.writeFile(w.old.files.statePath, text);
+    const paths = [[w.old.files.statePath, state], [w.old.files.copyPath, copy]] as const;
+    for (const [path, text] of paths) if (text !== undefined && text !== "EIO") await fs.writeFile(path, text);
+    const now = () => Promise.all([...paths.map(([path]) => fs.readFile(path, "utf8")), fs.readdir(w.old.files.dir)]);
+    const before = await now();
     const read = fsOps.readFile;
-    if (why === "unreadable") {
-      vi.spyOn(fsOps, "readFile").mockImplementation(async (path) => {
-        if (path === w.old.files.statePath) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
-        return read(path);
-      });
-    }
-    await expect(w.open()).rejects.toThrow(why === "newer" ? "was written by a newer version of wim" : "EIO");
+    vi.spyOn(fsOps, "readFile").mockImplementation(async (path) => {
+      if (paths.some(([p, text]) => p === path && text === "EIO")) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+      return read(path);
+    });
+    await expect(w.open()).rejects.toThrow(state === "EIO" || copy === "EIO" ? "EIO" : "was written by a newer version of wim");
     vi.restoreAllMocks();
     expect(await w.old.files.holds()).toBe(false);
     expect(await named(w)).toBe(w.old.sid);
-    expect(await fs.readFile(w.old.files.statePath, "utf8")).toBe(text);
+    expect(await now()).toEqual(before);
+  }, 30_000);
+
+  it("is opened with a copy that cannot be read, or has none yet, and writes it anew for its owner alone", async () => {
+    const w = await world("key");
+    const read = fsOps.readFile;
+    vi.spyOn(fsOps, "readFile").mockImplementation(async (path) => (path === w.old.files.copyPath ? Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" })) : read(path)));
+    await (await w.open()).stop();
+    vi.restoreAllMocks();
+    await fs.rm(w.old.files.copyPath);
+    const s = await w.open();
+    expect(s.sid).toBe(w.old.sid);
+    expect(JSON.parse(await fs.readFile(w.old.files.copyPath, "utf8"))).toEqual(JSON.parse(await fs.readFile(w.old.files.statePath, "utf8")));
+    if (process.platform !== "win32") expect((await fs.stat(w.old.files.copyPath)).mode & 0o777).toBe(0o600);
   }, 30_000);
 
   it.each([{ seq: undefined }, { seq: null }, { seq: -1 }, { seq: "1" }, { seq: 1.5 }, { rooms: undefined }, { rooms: "#ops" }])("counts a state with %j as damaged, and its next message arrives", async (bad) => {
@@ -304,7 +395,7 @@ describe("a session whose key is known", () => {
     const texts = async () => JSON.stringify(await w.peer.spool.unread());
     await until(async () => (await texts()).includes("FIRST"), 5000, "the first message");
     await fs.writeFile(w.old.files.statePath, JSON.stringify({ ...(await w.old.files.load())!, ...bad }));
-    expect(await w.old.files.look()).toBe("damaged");
+    expect(await w.old.files.look()).toMatchObject({ lost: "damaged" });
     const s = await w.open();
     s.start();
     await s.ready(5000);
@@ -314,10 +405,16 @@ describe("a session whose key is known", () => {
 
   it.each(['null', '"text"', '{"v":"2"}', '{"v":1}', '{"v":1,"v":2}', ""])("counts a state file with %j as damaged", async (text) => {
     const files = new SessionFiles(new MeshFiles(await scratch("look"), FS), ulid(), FS);
-    expect(await files.look()).toBe("gone");
+    expect(await files.look()).toEqual({ none: "gone" });
     await fs.mkdir(files.dir, { recursive: true });
     await fs.writeFile(files.statePath, text);
-    expect([await files.look(), await files.load()]).toEqual(["damaged", undefined]);
+    expect([await files.look(), await files.load()]).toEqual([{ none: "damaged" }, undefined]);
+  });
+
+  it("reads every state file that a released version wrote as whole", async () => {
+    const { made: _made, ...versions } = JSON.parse(await fs.readFile(join(import.meta.dirname, "fixtures", "session-states.json"), "utf8")) as Record<string, SessionState[]>;
+    expect(Object.keys(versions)).toEqual(["1.0.0", "1.0.1", "1.2.1", "2.0.0", "2.3.0"]);
+    for (const [version, states] of Object.entries(versions)) for (const state of states) expect(parseSessionState(state), version).toEqual(state);
   });
 
   it("is asked for again when it ended just after it was found", async () => {

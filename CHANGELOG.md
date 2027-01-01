@@ -163,11 +163,12 @@ body line with a bracket.
   very session a second time in the same process, and peers then dropped messages it sent. A session that runs is now
   taken by nobody else, not by its own process either. In a container, where every start can get the same process
   number, a session that a stopped one left no longer counts as running.
-- **A tab or a terminal session whose `session.json` is missing or damaged goes on.** Before, a damaged
+- **A session whose `session.json` is missing or damaged goes on.** Before, a damaged
   file stopped it, and every `wim` command that looks through the sessions, until somebody deleted the file. With
-  a missing one it went on, but peers dropped its next messages as already seen. Now it keeps its address, its rooms and
-  what waits for it, and says once what happened; a damaged file is kept beside the new one. A file
-  that a newer version wrote is left alone, and the command says so.
+  a missing one it went on, but peers dropped its next messages as already seen. Now each session keeps a second copy
+  of that file, `session.copy.json`, and goes on from it with its address, its rooms, its leases and what waits for it, and
+  says so once; a damaged file is kept beside the new one. A file that a newer version wrote is left alone, and
+  the command says so.
 - **A held message approved in two terminals at once is delivered once.** That is for a session that no program runs. The second
   terminal waits for the first and then says that the message is not held. Before, both delivered it. An
   approval given again after one that stopped half way also no longer delivers twice when a stored message
@@ -178,9 +179,6 @@ body line with a bracket.
   with `<U+200D>` in the middle, because of a fault in the regular expressions of Node 26.15.1.
 - **A session file that lost its message count, or its rooms, counts as damaged.** Before, the count began at zero again and
   peers dropped the session's next messages as already seen.
-- **Answers to a `wim send` that ran beside another command are found when that session's state is lost.** The next send goes on
-  with the same session and its address, and `wim inbox --as <name>-2` shows what waits there. Before, a new session
-  took its place, and the answers stayed where nobody looked.
 - **A held message is not delivered twice when a stored one cannot be read as the session starts.** It stays held, and is
   settled as soon as the file can be read.
   Nor when its own copy cannot be read or removed then, or when the agent read it before the session looked again.

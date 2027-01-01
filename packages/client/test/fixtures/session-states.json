@@ -1,0 +1,318 @@
+{
+ "made": "session.json files as wim 1.0.0 to 2.3.0 wrote them (wim mcp against a local relay): a command line session, one that only connected, one that sent twice, one in a room. Only sid, resume and cwd were replaced.",
+ "1.0.0": [
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000001",
+   "name": "cli",
+   "kind": "cli",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "asked": "cli",
+   "address": "cli@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000002",
+   "name": "quiet",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "quiet",
+   "address": "quiet@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000003",
+   "name": "sender",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 2,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "sender",
+   "address": "sender@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000004",
+   "name": "roomy",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [
+    "#ops"
+   ],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "roomy",
+   "address": "roomy@box"
+  }
+ ],
+ "1.0.1": [
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000005",
+   "name": "cli",
+   "kind": "cli",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "asked": "cli",
+   "address": "cli@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000006",
+   "name": "quiet",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "quiet",
+   "address": "quiet@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000007",
+   "name": "sender",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 2,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "sender",
+   "address": "sender@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000008",
+   "name": "roomy",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [
+    "#ops"
+   ],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "roomy",
+   "address": "roomy@box"
+  }
+ ],
+ "1.2.1": [
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000009",
+   "name": "cli",
+   "kind": "cli",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "asked": "cli",
+   "address": "cli@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000010",
+   "name": "quiet",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "quiet",
+   "address": "quiet@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000011",
+   "name": "sender",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 2,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "sender",
+   "address": "sender@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000012",
+   "name": "roomy",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [
+    "#ops"
+   ],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "roomy",
+   "address": "roomy@box"
+  }
+ ],
+ "2.0.0": [
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000013",
+   "name": "cli",
+   "kind": "cli",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "asked": "cli",
+   "address": "cli@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000014",
+   "name": "quiet",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "quiet",
+   "address": "quiet@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000015",
+   "name": "sender",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 2,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "sender",
+   "address": "sender@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000016",
+   "name": "roomy",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [
+    "#ops"
+   ],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "roomy",
+   "address": "roomy@box"
+  }
+ ],
+ "2.3.0": [
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000017",
+   "name": "cli",
+   "kind": "cli",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "asked": "cli",
+   "address": "cli@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000018",
+   "name": "quiet",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "quiet",
+   "address": "quiet@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000019",
+   "name": "sender",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [],
+   "seq": 2,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "sender",
+   "address": "sender@box"
+  },
+  {
+   "v": 1,
+   "sid": "01J00000000000000000000020",
+   "name": "roomy",
+   "kind": "mcp",
+   "resume": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "cursor": 0,
+   "rooms": [
+    "#ops"
+   ],
+   "seq": 0,
+   "spool": 0,
+   "leases": {},
+   "cwd": "/work",
+   "asked": "roomy",
+   "address": "roomy@box"
+  }
+ ]
+}

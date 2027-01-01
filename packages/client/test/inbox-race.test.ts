@@ -98,7 +98,7 @@ describe("a terminal session whose state file is no state", () => {
     const t = term(one.root, relay);
     expect(await run(t, "inbox", "--as", NAME)).toBe(0);
     expect(said(t)).toContain("PEER TEXT");
-    expect(t.err.filter((l) => l.startsWith(`wim: this session goes on as ${NAME}@one`) && l.endsWith(`${old!.files.statePath}.damaged`))).toHaveLength(1);
+    expect(t.err.filter((l) => l.startsWith(`wim: this session goes on as ${NAME}@one`) && l.includes(`${old!.files.statePath}.damaged`))).toHaveLength(1);
     const again = term(one.root, relay);
     expect(await run(again, "inbox", "--as", NAME)).toBe(0);
     expect(said(again)).not.toContain("goes on as");
@@ -427,9 +427,13 @@ describe("a name that another terminal session of this device has at the relay",
     expect(await inbox()).toBe(1);
     const second = await aside();
     expect([second.sid === first.sid, await count()]).toEqual([false, before + 1]);
-    await fs.rm(second.dir, { recursive: true });
+    await fs.rm(second.statePath);
     for (let i = 0; i < 2; i++) expect(await inbox()).toBe(1);
     expect([(await aside()).sid, await count()]).toEqual([second.sid, before + 1]);
+    // With its copy lost too it is over: one new session, and no more.
+    await fs.rm(second.dir, { recursive: true });
+    for (let i = 0; i < 2; i++) expect(await inbox()).toBe(1);
+    expect([(await aside()).sid === second.sid, await count()]).toEqual([false, before + 1]);
   }, 30_000);
 
   it.each(["open", "send"] as const)("leaves no session busy when its %s lock cannot be removed", async (which) => {
@@ -475,8 +479,9 @@ describe("a name that another terminal session of this device has at the relay",
     const o = sessionOpts(w.one, w.mesh, w.relay, { name: "other", kind: "cli" });
     expect(await MeshSession.reopen(o, made.sid)).toBeUndefined();
     await made.stop();
-    // Its file is damaged or gone, or the session is over: it is not opened, and not kept busy.
+    // Its state is damaged or gone, its copy too, or the session is over: it is not opened, and not kept busy.
     const state = (await made.files.load())!;
+    await fs.rm(made.files.copyPath);
     await fs.writeFile(made.files.statePath, "{");
     expect(await MeshSession.reopen(o, made.sid)).toBeUndefined();
     await fs.rm(made.files.statePath);

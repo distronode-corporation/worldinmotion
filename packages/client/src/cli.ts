@@ -42,7 +42,7 @@ import { asksFirst, isStalePeer, peerLine, policyLevel } from "./render.ts";
 import { checkingIn, standbyNote } from "./standby.ts";
 import { deviceForgotLines, deviceToForget, ForgottenList, isForgotten, sessionForgotLines, sessionToForget } from "./forgotten.ts";
 import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
-import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys, type KeptSession, type SessionState } from "./session.ts";
+import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys, type SessionState } from "./session.ts";
 import { Spool, type SpoolItem } from "./spool.ts";
 import { LIMITS } from "@worldinmotion/protocol";
 import { BOARD_USAGE, boardCommand, readBoardSettings, sharesWork } from "./board.ts";
@@ -511,17 +511,15 @@ class Ctx {
       for (let n = 1; ; n++) {
         const sessionKey = sendKey(name, n);
         const known = await keys.lookup(sessionKey);
-        if (known === undefined || (await new SessionFiles(o.mesh, known.sid, this.fsEnv).load())?.ended === true) {
+        const saved = known === undefined ? undefined : (await new SessionFiles(o.mesh, known.sid, this.fsEnv).toOpen())?.state;
+        if (saved === undefined || saved.ended === true) {
           let own: string;
           let i = n;
           do own = `${name.slice(0, 28 - `${++i}`.length)}-${i}`;
           while (name.startsWith(own) || (await savedAs(o.mesh, own, this.fsEnv)) !== undefined);
-          // Without the key, so it is a new one for certain.
-          const s = await MeshSession.open({ ...o, name: own });
-          return orStop(s, () => s.keyedBy(sessionKey).then(() => s));
+          return MeshSession.open({ ...o, name: own, sessionKey });
         }
-        // One whose state is lost goes on: a peer may have answered to it.
-        const s = await MeshSession.reopen({ ...o, sessionKey }, known.sid, known);
+        const s = await MeshSession.reopen({ ...o, sessionKey }, known!.sid);
         if (s !== undefined) return s;
       }
     };
@@ -555,9 +553,8 @@ class Ctx {
       const known = await keys.lookup(key);
       if (known === undefined) return false;
       const s = new SessionFiles(files, known.sid, this.fsEnv);
-      // One whose state is lost goes by the name its key kept.
-      const saved = await s.look().then((l) => (typeof l !== "string" ? l : l === "newer" ? undefined : { name: known.name, spool: 0, ended: undefined }), () => undefined);
-      if (saved?.name === undefined || saved.ended === true) return true;
+      const saved = await s.load().catch(() => undefined);
+      if (saved === undefined || saved.ended === true) return true;
       const waiting = (await waitingHere(new Spool(s.spoolDir, this.fsEnv, saved.spool))) ?? 0;
       if (waiting > 0) found.set(saved.name, waiting);
       return true;
@@ -585,7 +582,7 @@ class Ctx {
       // Otherwise say what the connection last reported (a close code, a failure).
       throw new SetupError(`${(error as Error).message} (${heard.last})`);
     }
-    if (s.rebuiltSaid !== undefined) this.io.err(`wim: ${s.rebuiltSaid}`);
+    if (s.lostSaid !== undefined) this.io.err(`wim: ${s.lostSaid}`);
   }
 
   /**
@@ -605,12 +602,12 @@ class Ctx {
     if (under !== undefined && under.name !== name && under.asked === under.name) await putAside(keys, name, known!);
     const aside = await keys.lookup(asideKey(name));
     if (aside === undefined) return "free";
-    const saved = await new SessionFiles(mesh, aside.sid, this.fsEnv).load();
+    const saved = (await new SessionFiles(mesh, aside.sid, this.fsEnv).toOpen())?.state;
     // The same, when it died half way.
     await keys.forget(`cli:${name}`, aside.sid);
-    if (saved?.ended !== true && (await savedAs(mesh, name, this.fsEnv)) === undefined) {
+    if (saved !== undefined && saved.ended !== true && (await savedAs(mesh, name, this.fsEnv)) === undefined) {
       const heard = heardFrom(base.log!);
-      const s = await MeshSession.reopen({ ...base, log: heard.log, sessionKey: asideKey(name) }, aside.sid, aside);
+      const s = await MeshSession.reopen({ ...base, log: heard.log, sessionKey: asideKey(name) }, aside.sid);
       if (s === undefined) {
         // No other session may ask in its place.
         if (own) throw new NameBusy(name);
@@ -671,8 +668,8 @@ async function adoptByName(mesh: MeshFiles, name: string, env: FsEnv, now: () =>
   const keys = new SessionKeys(mesh, env, now);
   const known = await keys.lookup(`cli:${name}`);
   if (known !== undefined && (await new SessionFiles(mesh, known.sid, env).load())?.name === name) return;
-  const state = (await savedAs(mesh, name, env)) ?? (known === undefined ? await keys.keptAs(name) : undefined);
-  if (state !== undefined) await keys.remember(`cli:${name}`, state.sid, state.resume, state);
+  const state = await savedAs(mesh, name, env);
+  if (state !== undefined) await keys.remember(`cli:${name}`, state.sid, state.resume);
 }
 
 /** The CLI session that goes by `name` in this state directory and did not end, if any. */
@@ -752,8 +749,8 @@ const asideKey = (name: string): string => `aside:${name}`;
 const sendKey = (name: string, n: number): string => `send:${name}:${n}`;
 
 /** Makes the session the one that was put aside for `name`, and no longer the one its key stands for. */
-async function putAside(keys: SessionKeys, name: string, s: KeptSession): Promise<void> {
-  await keys.remember(asideKey(name), s.sid, s.resume, s);
+async function putAside(keys: SessionKeys, name: string, s: { sid: string; resume: string }): Promise<void> {
+  await keys.remember(asideKey(name), s.sid, s.resume);
   await keys.forget(`cli:${name}`, s.sid);
 }
 

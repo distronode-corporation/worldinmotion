@@ -128,12 +128,13 @@ class OfflineSession {
    * Records the spool's highest number in the session's state, once anything was written to it.
    * The state is read again just before, and only its counter changes: a resume may edit a session
    * that this process runs (a UI's events process), which saves its own state meanwhile, and that is kept.
+   * With session.json lost nothing is written: that is for who opens the session, above its count.
    */
   async done(): Promise<void> {
     if (!this.wrote) return;
     const spool = (await this.opened)!;
-    const state = await this.files.load();
-    if (state !== undefined) await this.files.save({ ...state, spool: Math.max(state.spool, spool.highest) });
+    const saved = await this.files.look();
+    if ("state" in saved && saved.lost === undefined) await this.files.save({ ...saved.state, spool: Math.max(saved.state.spool, spool.highest) });
   }
 
   /**

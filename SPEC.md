@@ -1216,8 +1216,7 @@ CI senders do not use the WebSocket: they make two HTTP requests to `<relay>/v1/
 
 **Replies.** Besides the replies named elsewhere, the relay answers `create` with
 `roster { chain: [<genesis>], more: false }`, `invite.create` with `invite.created { invite }`, and
-`rename` and `room.leave` with the session's own `peer` row. `room.leave` is answered so for any
-room name, also for a room the session is not in, which changes nothing.
+`rename` and `room.leave` with the session's own `peer` row.
 
 **Error codes** include `unknown_type`, `malformed`, `too_large`, `duplicate_key`, `unauthorized`,
 `limited`, `roster_conflict`, `mesh_exists`, `full`, `name_taken`, `invite_used`, `room_limit`,
