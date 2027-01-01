@@ -65,11 +65,13 @@ export function wakeText(messages: number, notices = 0): string {
 /** What waits in a session that may wake: how many messages and notices, and the newest item's number. */
 export type Waiting = { messages: number; notices: number; newest: number };
 
-/** The unread items in `files`' spool that may wake (wakeKind). */
-export async function waitingItems(mesh: MeshFiles, files: SessionFiles, env: FsEnv, now: number): Promise<SpoolItem[]> {
+/** The unread items in `files`' spool that may wake (wakeKind). With `all`, one that is busy now is an error, not the end of the list. */
+export async function waitingItems(mesh: MeshFiles, files: SessionFiles, env: FsEnv, now: number, all = false): Promise<SpoolItem[]> {
   const config = await mesh.loadConfig();
   const paused = new Set((await readPauses(files.breakerPath, now)).map((p) => p.peer));
-  return (await new Spool(files.spoolDir, env, 0).unread()).filter((i) => wakeKind(i, config, paused) !== undefined);
+  const { items, whole } = await new Spool(files.spoolDir, env, 0).unreadNow();
+  if (all && !whole) throw new Error("an unread message cannot be read just now");
+  return items.filter((i) => wakeKind(i, config, paused) !== undefined);
 }
 
 /** Those items, counted; undefined when there are none. */

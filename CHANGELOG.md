@@ -75,6 +75,9 @@ body line with a bracket.
   tries again. Before, it removed the file and kept the message held.
 - **`wim bot` and `wim a2a` answer the task that waited for them while they were off.** They connected before
   they listened, so a task the relay handed over at once could be missed.
+- **Headless Codex (`wim codex panel-wake --mode headless`) tells the sender also when the look at its mail
+  failed.** A message the turn left unread got no automatic answer when the inbox could not be read as the
+  turn ended. The next check looks again now.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.
