@@ -192,7 +192,10 @@ describe("print", () => {
     const io = processIo(procWith(out), machine);
     expect(await io.print!("one")).toBe(true);
     expect(await io.print!("two")).toBe(true);
-    expect(out.read()?.toString()).toBe("one\ntwo\n");
+    // Node 26 gives one chunk for each read, Node 24 all that is buffered.
+    let text = "";
+    for (let chunk: unknown; (chunk = out.read()) !== null; ) text += String(chunk);
+    expect(text).toBe("one\ntwo\n");
   });
 
   it("resolves false for a write that fails (EPIPE), without an error thrown at the process", async () => {
