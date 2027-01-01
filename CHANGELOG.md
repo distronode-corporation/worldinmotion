@@ -88,6 +88,8 @@ body line with a bracket.
 - **`wim inbox` exits `1` and says why when its output cannot be written**, a full disk say. Before, it exited `0`.
 - **`wim approvals use`, `accept` and `wim ping` no longer end a session of yours under `WIM_TAKE=1`.** They took over
   the offline session of the name and ended it with what waited in it.
+- **Night watch places no further call when every alert closed just before it.** It did not look again after the
+  last seconds of the wait. A look that fails no longer ends a call either: the calls go on.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.

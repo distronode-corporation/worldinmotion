@@ -323,6 +323,29 @@ describe("the attempt loop", () => {
     expect(h.provider.calls).toHaveLength(1);
   });
 
+  it("places no call when everything was closed in the last step of the wait before it", async () => {
+    // At the very end of the wait, a little before it, and with a clock that jumped over the rest of it.
+    for (const [closed, jump] of [[120_000, 0], [119_000, 0], [20_000, 600_000]] as const) {
+      const h = harness([[{ status: "no-answer" }], [PRESSED]]);
+      const from = h.clock.steady();
+      const steady = (): number => h.clock.steady() + (h.clock.steady() - from >= closed ? jump : 0);
+      const r = await escalate(req(), { ...h.deps, steady, stopped: () => Promise.resolve(h.clock.steady() - from >= closed) });
+      expect(h.provider.calls).toHaveLength(1);
+      expect(r).toEqual({ acknowledged: false, stopped: true, attempts: 1, outcomes: ["no-answer"] });
+      expect(h.provider.sms).toEqual([]);
+    }
+  });
+
+  it("calls, calls again and sends the final text when nobody can say whether the alerts are closed, and says so once", async () => {
+    const h = harness([[RINGING, { status: "no-answer" }], [RINGING, { status: "no-answer" }]]);
+    const r = await escalate(req({ attempts: 2 }), { ...h.deps, stopped: () => Promise.reject(new Error("EIO")) });
+    expect(r).toMatchObject({ acknowledged: false, attempts: 2, outcomes: ["no-answer", "no-answer"] });
+    expect(h.provider.calls).toHaveLength(2);
+    expect(h.provider.sms).toHaveLength(1);
+    expect(h.provider.ended).toEqual([]);
+    expect(h.lines.filter((l) => l.startsWith("could not check whether the alerts are closed"))).toEqual(["could not check whether the alerts are closed, so the calls go on: EIO"]);
+  });
+
   it("sends no final text when everything was closed after the last attempt ended", async () => {
     const h = harness([[{ status: "no-answer" }]]);
     let asked = 0;

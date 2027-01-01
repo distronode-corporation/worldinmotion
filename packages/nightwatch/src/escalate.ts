@@ -88,6 +88,9 @@ export type EscalateDeps = {
   pollMs?: number;
 };
 
+/** The same inside a run, which always asks (closedCheck). */
+type Running = EscalateDeps & { stopped: () => Promise<boolean> };
+
 export type EscalateRequest = { to: string; from: string; smsFrom: string; message: string; summary: string; call: CallSettings };
 
 /** `stopped`: the calls ended because `stopped()` said so, which is not an acknowledgement. */
@@ -114,7 +117,7 @@ function halt(deps: EscalateDeps): void {
 const isMachine = (answeredBy: string | undefined): boolean => answeredBy !== undefined && (answeredBy.startsWith("machine") || answeredBy === "fax");
 
 /** One call, from creation to its outcome. Ends the call itself on a machine, a timeout or an interrupt. */
-async function attemptCall(req: EscalateRequest, deps: EscalateDeps, attempt: number): Promise<Outcome> {
+async function attemptCall(req: EscalateRequest, deps: Running, attempt: number): Promise<Outcome> {
   const { provider, log } = deps;
   const pollMs = deps.pollMs ?? POLL_MS;
   const { ref, status: first } = await provider.createCall({
@@ -133,7 +136,7 @@ async function attemptCall(req: EscalateRequest, deps: EscalateDeps, attempt: nu
   let last = "";
   try {
     for (;;) {
-      if (deps.stopped !== undefined && (await deps.stopped())) {
+      if (await deps.stopped()) {
         log(`attempt ${attempt}: acknowledged elsewhere; ending call ${ref.id}`);
         if (!TERMINAL.has(status)) await provider.endCall(ref, status);
         return "stopped";
@@ -186,14 +189,29 @@ async function attemptCall(req: EscalateRequest, deps: EscalateDeps, attempt: nu
   }
 }
 
+/** `deps.stopped`, where a check that fails counts as open: it must not cost a call that may be needed. Said once. */
+function closedCheck({ stopped, log }: EscalateDeps): () => Promise<boolean> {
+  let said = false;
+  return async () => {
+    try {
+      return stopped !== undefined && (await stopped());
+    } catch (error) {
+      if (!said) log(`could not check whether the alerts are closed, so the calls go on: ${(error as Error).message}`);
+      said = true;
+      return false;
+    }
+  };
+}
+
 /**
  * Rings until the person presses the key, at most `call.attempts` times, one attempt every
  * `call.intervalSeconds` (start to start; one that runs longer is followed MIN_GAP_MS after it
  * ends). A refusal that cannot succeed on retry (a 4xx other than 429) stops the redials. Throws
  * Interrupted when the person stops it.
  */
-export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promise<EscalateResult> {
-  const { log } = deps;
+export async function escalate(req: EscalateRequest, given: EscalateDeps): Promise<EscalateResult> {
+  const { log } = given;
+  const deps: Running = { ...given, stopped: closedCheck(given) };
   log(`start: up to ${req.call.attempts} attempts, one every ${req.call.intervalSeconds}s, from ${req.from}, summary ${JSON.stringify(req.summary)}`);
   const outcomes: Outcome[] = [];
   for (let attempt = 1; attempt <= req.call.attempts; attempt++) {
@@ -227,11 +245,13 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
     let wait = due - deps.steady();
     log(`next attempt in ${Math.round(wait / 1000)}s`);
     const step = deps.pollMs ?? POLL_MS;
-    while (wait > 0) {
-      if (deps.stopped !== undefined && (await deps.stopped())) {
+    // Asked once more when the wait is over, or an alert that closed in its last step is phoned again.
+    for (;;) {
+      if (await deps.stopped()) {
         log("acknowledged elsewhere; stopping");
         return { acknowledged: false, stopped: true, attempts: attempt, outcomes };
       }
+      if (wait <= 0) break;
       const slice = Math.min(step, wait);
       await deps.sleep(slice);
       wait = due - deps.steady();
@@ -244,7 +264,7 @@ export async function escalate(req: EscalateRequest, deps: EscalateDeps): Promis
   }
   halt(deps);
   // Closed after the last attempt ended (acknowledged elsewhere, or resolved at its source): not "not acknowledged".
-  if (deps.stopped !== undefined && (await deps.stopped())) {
+  if (await deps.stopped()) {
     log(`not acknowledged after ${attempts} attempts, but everything on the page was closed meanwhile; no final SMS`);
     return { acknowledged: false, stopped: true, attempts, outcomes };
   }
