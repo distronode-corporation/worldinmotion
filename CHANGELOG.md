@@ -216,6 +216,9 @@ body line with a bracket.
 - **A mesh deleted on the Cloudflare relay cannot come back.** The relay said a mesh was deleted before it
   had deleted it, so a stop at that moment left the mesh in place. It is now deleted first, and so is a mesh
   that expired. Its place in the mesh count comes back too, once, when the relay stops before that.
+- **A mesh that was never made takes no place on the Cloudflare relay.** When making one failed at the wrong
+  moment, it stayed counted for good, and a relay with `WIM_MAX_MESHES` could end up refusing every new mesh.
+  Places that were lost this way before the update stay counted.
 
 ### Security
 

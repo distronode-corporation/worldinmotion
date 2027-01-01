@@ -8,8 +8,8 @@
 //
 //   node packages/relay-core/test/stopped-2.3/make.ts <checkout of v2.3.0>
 //
-// Each tale is run once whole and once for every statement of every step, with the relay stopped
-// right after it. A relay that stops, or that throws on what an earlier stop left, is started again on
+// Each tale is run whole, once for every statement of every step with the relay stopped right after it,
+// and once for every two of these. A relay that stops, or that throws on what an earlier stop left, is started again on
 // the same database; a sender whose message got no answer sends it again.
 
 import { writeFileSync } from "node:fs";
@@ -34,8 +34,8 @@ const TALES: Step[][] = [
 ];
 type Frame = { t: string; cursor: number; msg: { id: string; seq: number; from: { sid: string } } };
 
-/** Runs a tale with a stop after statement `at` of step `stop`; returns what is left, or undefined if the step has no such statement. */
-function run(tale: Step[], stop: number, at: number) {
+/** Runs a tale with stops, each after a statement of a step; returns what is left, or undefined if the last of them has no such statement. */
+function run(tale: Step[], stops: [step: number, statement: number][]) {
   const raw = new DatabaseSync(":memory:");
   const db = sqlDb(raw);
   const exec = db.exec as (...a: unknown[]) => void;
@@ -88,6 +88,7 @@ function run(tale: Step[], stop: number, at: number) {
   const steps: Record<Step, () => void> = {
     on: connect,
     off: () => {
+      if (!on) return;
       on = false;
       h.drop(writer.conn);
     },
@@ -100,13 +101,13 @@ function run(tale: Step[], stop: number, at: number) {
     },
     back: () => void (h.now -= 5000),
   };
-  let hit = false;
+  let hit = -1;
   tale.forEach((step, i) => {
-    if (i === stop) left = at;
+    left = stops.find(([at]) => at === i)?.[1] ?? Infinity;
     try {
       steps[step]();
     } catch {
-      hit ||= i === stop;
+      if (left === 0) hit = i;
       left = Infinity;
       h.conns.clear();
       h.states.clear();
@@ -114,30 +115,40 @@ function run(tale: Step[], stop: number, at: number) {
       root.connect();
       second.connect();
       // The writer comes back by itself, unless it was about to go.
+      if (on && tale[i + 1] === "off") on = false;
       if (on) connect();
     }
     left = Infinity;
   });
-  if (stop >= 0 && !hit) return undefined;
+  if (stops.length > 0 && hit !== stops.at(-1)![0]) return undefined;
   const messages = (raw.prepare("SELECT sid, cur, id, kind, fromDevice, queuedAt, bytes, msg FROM queue ORDER BY rowid").all() as { msg: string }[]).map((m) => {
     // Of the sealed message, what the writer's rules need.
     const { id, from, seq } = JSON.parse(m.msg) as { id: string; from: unknown; seq: number };
     return { ...m, msg: JSON.stringify({ id, from, seq }) };
   });
   const session = raw.prepare("SELECT sid, device, name, kind, status, since, acked, delivered, nextCursor FROM sessions WHERE name = 'writer'").get();
-  return { tale: tale.map((s, i) => (i === stop ? `${s} (stopped after statement ${at})` : s)).join(", "), session, queue: messages, held: { ...held, taken } };
+  return { tale: tale.map((s, i) => `${s}${stops.filter(([at]) => at === i).map(([, n]) => ` (stopped after statement ${n})`).join("")}`).join(", "), session, queue: messages, held: { ...held, taken } };
 }
 
 const cases = TALES.flatMap((tale) => {
-  const out = [run(tale, -1, Infinity)];
-  for (let i = 0; i < tale.length; i++) {
-    for (let at = 1; ; at++) {
-      const c = run(tale, i, at);
-      if (c === undefined) break;
-      out.push(c);
+  /** What one more stop after step `from` leaves, for every statement there is. */
+  const more = (stops: [number, number][], from: number) => {
+    const out: { stops: [number, number][]; left: NonNullable<ReturnType<typeof run>> }[] = [];
+    for (let i = from; i < tale.length; i++) {
+      for (let n = 1; ; n++) {
+        const next: [number, number][] = [...stops, [i, n]];
+        const left = run(tale, next);
+        if (left === undefined) break;
+        out.push({ stops: next, left });
+      }
     }
-  }
-  return out;
+    return out;
+  };
+  const once = more([], 0);
+  const twice = once.flatMap((o) => more(o.stops, o.stops[0]![0] + 1));
+  // Of two stops, only what leaves mail at a cursor given out before: the rest looks like one stop or none.
+  const reused = twice.filter(({ left: { session: s, queue } }) => queue.length > 0 && (queue[0] as unknown as { cur: number }).cur <= Math.max(Number(s?.["acked"]), Number(s?.["delivered"])));
+  return [run(tale, [])!, ...[...once, ...reused].map((o) => o.left)];
 });
 // Many stops leave the same thing; each is kept once. Ids are new in every run, so senders go by their order here.
 type Kept = { session: { acked: number; delivered: number; nextCursor: number } | undefined; queue: { cur: number; queuedAt: number; msg: string }[]; held: { cursor: number; taken: string[] } };

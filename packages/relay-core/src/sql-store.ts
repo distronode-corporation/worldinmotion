@@ -254,6 +254,12 @@ const SID_COLUMNS = [["queue", "sid"], ["idle", "sub"], ["idle", "target"], ["ro
  * - a cursor given out but not counted: a session's or room's next one is past every one in use, and
  *   a queue with mail at a cursor its session had acknowledged before gets new ones, in the same order,
  *   so all of it is delivered.
+ *
+ * The first time on a database, a cursor is taken for used when it was delivered, not only when it was
+ * acknowledged: a relay that stopped twice could give out a cursor its client had acknowledged, with no
+ * record of that, and a client that comes back with it would delete the new mail there unread. Once every
+ * event is one commit, mail delivered and not yet acknowledged is what every restart finds, and moving it
+ * would only send it to its client twice. `wim_meta.repaired` records the first time.
  */
 export function repair(db: SqlDb, now: number): number {
   let changed = 0;
@@ -262,6 +268,8 @@ export function repair(db: SqlDb, now: number): number {
     changed += num(db.one("SELECT changes() AS n")!["n"]);
   };
   db.transaction(() => {
+    const first = db.one("SELECT v FROM wim_meta WHERE k = 'repaired'") === undefined;
+    if (first) db.exec("INSERT INTO wim_meta (k, v) VALUES ('repaired', 1)");
     for (const t of meshTables(db)) run(`DELETE FROM ${t} WHERE mesh NOT IN (SELECT mesh FROM rosters WHERE seq = 1)`);
 
     run(`${GONE} INSERT OR IGNORE INTO retired_sids (mesh, sid, device, at) SELECT mesh, sid, device, ? FROM sessions WHERE (mesh, device) IN gone`, now);
@@ -279,7 +287,7 @@ export function repair(db: SqlDb, now: number): number {
     // in (its clock can be set back), and a client drops mail older than what it has from that sender.
     // Every new cursor is past all that were given out, so none is one the client already holds.
     const missed = db.all(`SELECT s.mesh AS mesh, s.sid AS sid, s.nextCursor - MIN(q.cur) AS up FROM sessions s JOIN queue q ON q.mesh = s.mesh AND q.sid = s.sid
-      GROUP BY s.mesh, s.sid HAVING MIN(q.cur) <= s.acked`);
+      GROUP BY s.mesh, s.sid HAVING MIN(q.cur) <= ${first ? "MAX(s.acked, s.delivered)" : "s.acked"}`);
     for (const m of missed) {
       const at = [m["mesh"]!, m["sid"]!] as const;
       run("UPDATE queue SET cur = cur + ? WHERE mesh = ? AND sid = ?", m["up"]!, ...at);
