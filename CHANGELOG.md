@@ -62,6 +62,8 @@ body line with a bracket.
 
 ### Fixed
 
+- **A signed approval is not used up while its held message cannot be read.** It waits up to 10 minutes. Mail that
+  waits for a new roster also keeps its place while its folder cannot be read.
 - **Two `wim signer encrypt` or `decrypt` at the same time no longer lose keys.** The second waits for the first and
   then says what it found. A signer that is starting meanwhile does not go on with the old key file.
 - **`wim bot`, `wim a2a`, `wim ci` and `wim alerts` end with an error once the relay refuses them for good,** for a

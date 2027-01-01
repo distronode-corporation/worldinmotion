@@ -11,7 +11,8 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decryptDevice, encryptDevice } from "../src/agentcli.ts";
-import type { MeshSession } from "../src/client.ts";
+import type { MeshSession, SessionOptions } from "../src/client.ts";
+import { heldDigest, type Decision } from "../src/decisions.ts";
 import { fsOps } from "../src/fsx.ts";
 import { HeldBox } from "../src/held.ts";
 import { resumeEverywhere } from "../src/offline.ts";
@@ -23,6 +24,7 @@ const realRead = fsOps.readFile;
 const open: MeshSession[] = [];
 afterEach(async () => {
   fsOps.readFile = realRead;
+  vi.restoreAllMocks();
   for (const s of open.splice(0)) await s.stop().catch(() => undefined);
 });
 
@@ -42,8 +44,8 @@ function unreadable(end: string): () => void {
 async function pair(trust = true) {
   const relay = new RelayHarness();
   const { mesh, devices } = await makeMesh(relay, ["one", "two"], { trust });
-  const session = async (i: number, name: string): Promise<MeshSession> => {
-    const s = await openSession(devices[i]!, mesh, relay, { name, sessionKey: `key:${name}` });
+  const session = async (i: number, name: string, more: Partial<SessionOptions> = {}): Promise<MeshSession> => {
+    const s = await openSession(devices[i]!, mesh, relay, { name, sessionKey: `key:${name}`, ...more });
     open.push(s);
     return s;
   };
@@ -107,6 +109,43 @@ describe("a file that cannot be read for now", () => {
     readable();
     await until(async () => (await b.spool.unread()).some((i) => i.id === id));
   });
+
+  it("with a held message: a signed decision on it waits, and after 10 minutes is given up with a line", async () => {
+    const logs: string[] = [];
+    const { a, session, b: first } = await pair(false);
+    await first.stop();
+    const b = await session(1, "b", { log: (l) => void logs.push(l) });
+    const ids = [(await a.send("b@two", "one")).id, (await a.send("b@two", "two")).id];
+    await until(async () => (await b.held.count()) === 2);
+    const items = (await b.held.list()).map((i) => ({ id: i.id, digest: heldDigest(i) }));
+    const decision = { n: ulid(), at: Date.now(), verdict: "approve", items } as unknown as Decision;
+    const inner = b as unknown as { checked(raw: unknown): unknown; applyDecision(raw: unknown): Promise<void> };
+    vi.spyOn(inner, "checked").mockImplementation((raw) => raw);
+    const real = performance.now.bind(performance);
+    let ahead = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => real() + ahead);
+    const delivered = async (): Promise<string[]> => (await b.spool.unread()).filter((i) => i.kind !== "notice").map((i) => i.id);
+    let readable = unreadable(`${ids[0]!}.json`);
+    await b.held.leaveDecision(decision);
+    await until(async () => (await b.tick(), failed > 3));
+    expect(await delivered()).toEqual([]);
+    readable();
+    await until(async () => (await b.tick(), (await delivered()).length === 2));
+    // One that stays so: the rest of the decision is carried out without it.
+    const more = [(await a.send("b@two", "three")).id, (await a.send("b@two", "four")).id];
+    await until(async () => (await b.held.count()) === 2);
+    const next = { ...decision, n: ulid(), items: (await b.held.list()).map((i) => ({ id: i.id, digest: heldDigest(i) })) } as unknown as Decision;
+    readable = unreadable(`${more[0]!}.json`);
+    for (let m = 0; m <= 21; m++) {
+      if (m > 0) ahead += 30_000;
+      if (m === 19) expect(await delivered()).toHaveLength(2);
+      await inner.applyDecision(next);
+    }
+    expect(await delivered()).toEqual([...ids, more[1]!]);
+    expect(logs.filter((l) => l.includes("gave up"))).toEqual([expect.stringContaining(more[0]!)]);
+    readable();
+    expect((await b.held.list()).map((i) => i.id)).toEqual([more[0]!]);
+  }, 20_000);
 
   it("with a signed decision: it is not used up", async () => {
     const box = new HeldBox(await scratch("decision"), FS);
