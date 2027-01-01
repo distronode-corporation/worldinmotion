@@ -167,6 +167,7 @@ Read the update notes at the end before you update a relay you host, or only som
 
 #### Claude Code, Codex and VS Code
 
+- **In the Claude Desktop app, `/wim` before the first message says that the session has not started yet.** Before, it blamed Node.js. The session links by itself with its first message.
 - **In Claude Code, "Give to Claude" keeps the message in the pane when Claude did not take it,** after a Stop for
   one. Before, it was then marked as dealt with. And `inbox` does not hand out a message a second time after the
   plugin could not write how far it had got.

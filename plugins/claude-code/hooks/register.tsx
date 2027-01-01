@@ -631,6 +631,11 @@ async function linkHandshake($: EngineInterface): Promise<boolean> {
   if (!server.isConnected && /\bCONNECT_TIMEOUT\b/.test(server.message)) {
     server = await $.mcp.connect(SERVER)
   }
+  // The desktop app starts a new session's servers with its first message; turn.start links it then.
+  if (!server.isConnected && /\bparked until\b/.test(server.message)) {
+    await unlinked($, 'this session has not started yet. Send a first message, and it links by itself.')
+    return false
+  }
   if (!server.isConnected) {
     await unlinked($, `the plugin's client (its MCP server) is not running: ${sentence(server.message)} Node.js 22.18 or newer must be on the PATH; /mcp shows the server.`)
     return false

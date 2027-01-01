@@ -320,6 +320,19 @@ test('retries a startup MCP connect timeout without waiting for another turn', a
   expect(w.statuses).toEqual(['builder@desk, 0 held'])
 })
 
+test('a session the desktop app has not started yet says so, and links with its first turn', async ($, on) => {
+  mock.clock(on)
+  let parked = true
+  const w = world(on, { connectError: () => (parked ? 'this session is parked until a host claims it' : undefined) })
+  await $.session.start(START)
+  expect(w.statuses).toEqual(['this session has not started yet. Send a first message, and it links by itself.'])
+  expect(w.calls).toHaveLength(0)
+
+  parked = false
+  await $.turn.start({ text: 'hello', turnId: 't1' })
+  expect(w.statuses.at(-1)).toBe('builder@desk, 0 held')
+})
+
 test('a repeated startup MCP connect timeout still leaves the tab unlinked', async ($, on) => {
   mock.clock(on)
   let attempts = 0
