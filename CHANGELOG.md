@@ -124,6 +124,8 @@ body line with a bracket.
   systemd ended a job that had waited for another one though it was within its own limits, and the example
   `repo-digest` failed on a large commit. Install `wim-agent-job`, `wim-agent-job@.service` and
   `repo-digest/collect` from the new kit (`wim agent init --kit`) to get this.
+- **A worker's damaged job ledger counts as the day's limit reached, whatever is damaged.** One with a day
+  that is no date started the count at zero.
 
 ### Security
 
