@@ -623,6 +623,9 @@ describe("wim board with other devices", () => {
     const session = (await s.start())!;
     const op = async (name: string, args: object, token?: string) => (await s.call("_internal", { op: name, args, ...(token === undefined ? {} : { token }) }, undefined, async () => undefined)).structuredContent as Record<string, unknown>;
     const { token } = (await op("hello", { claudeSessionId: "c1" })) as { token: string };
+    // Its own card first: without this device's key from it, the card of `web` has no copy for this one, and the next comes a minute later.
+    await session.ready(3000);
+    await cardsSent(session);
     await w.trust(w.two, w.one, "hold");
     await w.open(w.one, "web", { cwd: w.one.root });
     type Seen = { rows: Array<Record<string, unknown>>; devices: Array<Record<string, unknown>>; scope: string };
