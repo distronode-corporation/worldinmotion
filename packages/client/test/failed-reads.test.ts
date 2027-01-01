@@ -147,6 +147,50 @@ describe("a file that cannot be read for now", () => {
     expect((await b.held.list()).map((i) => i.id)).toEqual([more[0]!]);
   }, 20_000);
 
+  /** `b` with what `a` sent held, and a decision on it that counts as the signer's. */
+  async function decided(texts: string[], verdict: "approve" | "resume") {
+    const { a, b } = await pair(false);
+    for (const t of texts) await a.send("b@two", t);
+    await until(async () => (await b.held.count()) === texts.length);
+    if (verdict === "resume") for (const i of await b.held.list()) await b.held.add({ ...i, reason: "breaker" });
+    const ids = (await b.held.list()).map((i) => i.id);
+    const d = { n: ulid(), at: Date.now(), verdict, ...(verdict === "resume" ? { peer: "a@one" } : {}), items: (await b.held.list()).map((i) => ({ id: i.id, digest: heldDigest(i) })) } as unknown as Decision;
+    const inner = b as unknown as { checked(raw: unknown): unknown; firstUse(d: Decision): Promise<boolean>; applyDecision(raw: unknown): Promise<void>; signed: boolean };
+    vi.spyOn(inner, "checked").mockReturnValue(d);
+    const delivered = async (): Promise<string[]> => (await b.spool.unread()).filter((i) => i.kind !== "notice").map((i) => i.id);
+    return { b, ids, d, inner, delivered };
+  }
+
+  it("with two held messages: the 10 minutes of a signed decision on them run together", async () => {
+    const { b, ids, d, inner, delivered } = await decided(["one", "two", "three"], "approve");
+    vi.spyOn(b.held, "leaveDecision").mockResolvedValue(undefined);
+    let at = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => at);
+    fsOps.readFile = (p) => (ids.slice(0, 2).some((id) => p.endsWith(`${id}.json`)) ? Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" })) : realRead(p));
+    for (; at < 600_000; at += 30_000) await inner.applyDecision(d);
+    expect(await delivered()).toEqual([]);
+    await inner.applyDecision(d);
+    expect(await delivered()).toEqual([ids[2]!]);
+    expect(await b.held.count()).toBe(2);
+  }, 20_000);
+
+  it.each(["left in a file", "given to the session"])("with a held message, once a signed resume of it is used up (%s): it was read before", async (how) => {
+    const { b, ids, d, inner, delivered } = await decided(["one"], "resume");
+    const use = inner.firstUse.bind(b);
+    vi.spyOn(inner, "firstUse").mockImplementation(async (x) => {
+      const first = await use(x);
+      unreadable(`${ids[0]!}.json`);
+      return first;
+    });
+    if (how === "left in a file") await inner.applyDecision(d);
+    else {
+      Object.defineProperty(b, "signed", { value: true });
+      expect(await b.resumePeer("a@one", d)).toBe(1);
+    }
+    expect(await delivered()).toEqual(ids);
+    expect(await b.held.count()).toBe(0);
+  });
+
   it("with a signed decision: it is not used up", async () => {
     const box = new HeldBox(await scratch("decision"), FS);
     const name = `${ulid()}.decision`;

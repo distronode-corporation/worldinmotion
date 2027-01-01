@@ -2345,7 +2345,6 @@ export class MeshSession extends EventEmitter {
     this.parkedSeen = undefined;
     this.parkedStuck = undefined;
     let names: string[] = [];
-    let stuck: unknown;
     try {
       names = (await listDir(dir)).sort();
       this.parkedFailedReads.worked(dir);
@@ -2383,8 +2382,8 @@ export class MeshSession extends EventEmitter {
         await tryRemove(path, this.o.env).catch((e: unknown) => this.log(`wim: parked message ${name} is done with and could not be removed: ${(e as Error).message}`));
       }
     }
-    this.parkedSeen = seq;
     this.parkedSaid = "";
+    this.parkedSeen = seq;
   }
 
   /** A parked message that could not be checked now: logged, and left parked ("behind") for the next retry. */
@@ -3605,16 +3604,19 @@ export class MeshSession extends EventEmitter {
     // pass, and after 10 minutes it is carried out without that one.
     const mine = new Map<string, HeldItem>();
     const without: string[] = [];
+    let waits = false;
+    // Each in every pass, so that the 10 minutes of several run together.
     for (const { id } of d.items) {
       try {
         const item = await this.held.get(id);
         this.heldFailedReads.worked(id);
         if (item !== undefined && covers(d, item)) mine.set(id, item);
       } catch (error) {
-        if (this.heldFailedReads.failed(id) === "waits") return this.held.leaveDecision(d);
-        without.push(`wim: gave up on held message ${id}: it could not be read for 10 minutes (${(error as Error).message}), so the decision on it is not carried out and it stays held: decide it again once it can be read`);
+        if (this.heldFailedReads.failed(id) === "waits") waits = true;
+        else without.push(`wim: gave up on held message ${id}: it could not be read for 10 minutes (${(error as Error).message}), so the decision on it is not carried out and it stays held: decide it again once it can be read`);
       }
     }
+    if (waits) return this.held.leaveDecision(d);
     const first = await this.firstUse(d).catch((error: unknown) => (error as Error).message);
     if (first !== true) {
       this.log(`wim: a decision file for held messages: ${first === false ? `decision ${d.n} was acted on already (a copy)` : first}; nothing changed`);
@@ -3622,7 +3624,7 @@ export class MeshSession extends EventEmitter {
     }
     for (const line of without) this.log(line);
     // A resume releases only breaker holds (the signer signs no other for one).
-    if (d.verdict === "resume") await this.resumeNow(d.peer!, "person", new Set(mine.keys()), d.at);
+    if (d.verdict === "resume") await this.resumeNow(d.peer!, "person", [...mine.values()], d.at);
     else for (const item of mine.values()) await this.decideEach(item, d.verdict, "person");
   }
 
@@ -3739,19 +3741,20 @@ export class MeshSession extends EventEmitter {
       if (!this.signed) return this.resumeNow(peer, "person");
       const d = this.checked(decision);
       if (typeof d === "string" || d.verdict !== "resume" || d.peer !== peer) throw new ClientError(`${NEEDS_SIGNER}: ${typeof d === "string" ? d : `it does not resume ${peer}`}`, "needs_signer");
-      if (!(await this.firstUse(d))) throw new ClientError(`${NEEDS_SIGNER}: decision ${d.n} was acted on already`, "needs_signer");
+      // Before the decision is used up, as in applyDecision. One that cannot be read stays held.
       const mine = (await this.held.list()).filter((item) => covers(d, item));
-      return this.resumeNow(peer, "person", new Set(mine.map((i) => i.id)), d.at);
+      if (!(await this.firstUse(d))) throw new ClientError(`${NEEDS_SIGNER}: decision ${d.n} was acted on already`, "needs_signer");
+      return this.resumeNow(peer, "person", mine, d.at);
     });
   }
 
   /**
-   * The resume itself; `only`: release just these of what the pause held (a signed decision's).
+   * The resume itself; `only`: release just these of what the pause held (a signed decision's, as read for it).
    * `before`: a signed decision's time; it lifts only a pause that started by then, so a copy of
    * it played later lifts no pause that came after. Each item released on its own: one that fails
    * is logged and stays held, and the rest go.
    */
-  private async resumeNow(peer: string, by: DecidedBy, only?: ReadonlySet<string>, before?: number): Promise<number> {
+  private async resumeNow(peer: string, by: DecidedBy, only?: readonly HeldItem[], before?: number): Promise<number> {
     const device = this.roster.devices.find((d) => d.name === peer.slice(peer.indexOf("@") + 1));
     if (device === undefined) return 0;
     const pause = this.breaker.kept().find((p) => p.peer === device.id);
@@ -3764,9 +3767,9 @@ export class MeshSession extends EventEmitter {
       this.emit("breaker", { peer, state: "resumed" });
     }
     let n = 0;
-    for (const item of await this.held.list()) {
-      if (item.device !== device.id || item.reason !== "breaker" || (only !== undefined && !only.has(item.id))) continue;
-      if (await this.decideEach(item.id, "approve", by)) n++;
+    for (const item of only ?? (await this.held.list())) {
+      if (item.device !== device.id || item.reason !== "breaker") continue;
+      if (await this.decideEach(item, "approve", by)) n++;
     }
     return n;
   }
