@@ -14,7 +14,8 @@ import type { MeshSession } from "../src/client.ts";
 import { fsOps } from "../src/fsx.ts";
 import { HeldBox } from "../src/held.ts";
 import { MeshFiles, type BreakerLimits } from "../src/mesh.ts";
-import { decideHeld } from "../src/offline.ts";
+import { decideHeld, resumeEverywhere } from "../src/offline.ts";
+import { readBreakerFile } from "../src/pauses.ts";
 import { SessionFiles } from "../src/session.ts";
 import type { SpoolItem } from "../src/spool.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, until, type TestDevice } from "./helpers.ts";
@@ -191,6 +192,40 @@ describe("a stop between the spool and held/", () => {
     await s.tick();
     await (s as unknown as { onQueue(fn: () => Promise<void>): Promise<void> }).onQueue(() => Promise.resolve());
   };
+
+  it("`wim held resume` while nothing runs the session, with the spool unreadable just then: the pause stays as it was, and its end releases the item", async () => {
+    const { relay, mesh, devices, b, id, holder, move } = await heldTwo(1);
+    await b.stop();
+    const before = await readBreakerFile(b.files.breakerPath);
+    expect(before.pauses.map((p) => p.auto)).toEqual([true]);
+    const readable = unreadable((path) => path.startsWith(b.files.spoolDir) && path.endsWith(".json"));
+    await expect(resumeEverywhere(b.mesh, "a@one", FS, Date.now)).rejects.toThrow(`${id} stays held`);
+    readable();
+    expect(await readBreakerFile(b.files.breakerPath)).toEqual(before);
+    expect((await b.held.list()).map((h) => h.id)).toEqual([id]);
+    move(61_000);
+    const next = await session(devices[1]!, mesh, relay, holder);
+    await until(async () => (await next.held.count()) === 0);
+    expect(await msgs(next)).toEqual(["1", "2"]);
+  }, 30_000);
+
+  it.each(["the same command again", "the next process, as the pause ends"] as const)("`wim held resume` stopped once it released the item and before it lifted the pause: %s releases nothing twice", async (by) => {
+    const { relay, mesh, devices, b, id, holder, move } = await heldTwo(1);
+    await b.stop();
+    const rename = fsOps.rename;
+    const stop = vi.spyOn(fsOps, "rename").mockImplementation((from, to) => (to === b.files.breakerPath ? Promise.reject(crash()) : rename(from, to)));
+    await expect(resumeEverywhere(b.mesh, "a@one", FS, Date.now)).rejects.toThrow(/stopped here/);
+    stop.mockRestore();
+    expect(await b.held.list()).toEqual([]);
+    expect((await readBreakerFile(b.files.breakerPath)).pauses).toHaveLength(1);
+    if (by === "the same command again") expect(await resumeEverywhere(b.mesh, "a@one", FS, Date.now)).toBe(0);
+    else move(61_000);
+    const next = await session(devices[1]!, mesh, relay, holder);
+    await until(async () => (await readBreakerFile(b.files.breakerPath)).pauses.length === 0, 5000, "the pause over");
+    await pass(next);
+    expect((await unread(next)).filter((i) => i.id === id)).toHaveLength(1);
+    expect(await msgs(next)).toEqual(["1", "2"]);
+  }, 30_000);
 
   it("with its copy in held/ unreadable as the next process starts: the spool proves it was delivered, and it is taken out and not taken again", async () => {
     const { b, id, again } = await halfApproved();

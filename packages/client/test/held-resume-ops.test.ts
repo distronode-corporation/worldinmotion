@@ -117,10 +117,23 @@ describe("wim held resume of a session that runs", () => {
     const b = await openSession(devices[1]!, mesh, relay, holder);
     const out = await resume(devices[1]!, relay);
     expect(out.code).toBe(0);
-    expect(out.said).toContain(`Resumed a@one; released 0 held by the breaker. ${n === 1 ? "1 more is released in a moment by the running session that holds it." : "2 more are released in a moment by the running session that holds them."}`);
+    expect(out.said).toContain(`Resumed a@one; released 0 held by the breaker. ${n} more queued for the running sessions to review. Tasks may still require approval.`);
     await until(async () => (await box.count()) === 0);
     expect((await spooled(b)).length).toBeGreaterThanOrEqual(n);
     await b.stop();
+  }, 30_000);
+
+  it("does not promise the release of a task that the person has to approve there", async () => {
+    const { relay, mesh, devices, box, holder } = await heldBy(1);
+    const item = (await box.list())[0]!;
+    await box.add({ ...item, kind: "task", entry: { ...item.entry, kind: "task" } });
+    const b = await openSession(devices[1]!, mesh, relay, { ...holder, asks: () => false });
+    open.push(b);
+    const out = await resume(devices[1]!, relay);
+    expect(out.code).toBe(0);
+    expect(out.said).toContain("1 more queued for the running sessions to review. Tasks may still require approval.");
+    await until(async () => (await box.get(item.id))?.reason === "assignment");
+    expect((await b.spool.unread()).some((i) => i.id === item.id)).toBe(false);
   }, 30_000);
 });
 

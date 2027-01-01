@@ -285,6 +285,15 @@ async function resumeOffline(mesh: MeshFiles, files: SessionFiles, device: strin
   // A signed resume lifts only the pauses that started by its time: a copy played later lifts none that came after.
   const resumed = file.pauses.filter((p) => p.from.split("@")[1] === device && (decision === undefined || p.at <= decision.at));
   const ids = new Set([...resumed.map((p) => p.peer), ...(decision === undefined ? items.map((i) => i.device) : [])]);
+  // Released first: when that fails, the pause stays as it was, and so does its end, which releases by itself.
+  // After a stop in between, nothing is released twice: what was has left held/, or is found delivered.
+  await new OfflineSession(mesh, files, config, env, now).run(items, async (offline) => {
+    for (const item of items) {
+      if (item.fileInfo !== undefined && decision !== undefined) await box.leaveDecision(decision);
+      else if (item.fileInfo !== undefined || leftToSession(config, item, decision)) await box.mark(item.id, "approve");
+      else await offline.apply(item, "approve");
+    }
+  });
   await savePauses(
     files.breakerPath,
     {
@@ -296,13 +305,6 @@ async function resumeOffline(mesh: MeshFiles, files: SessionFiles, device: strin
     },
     env,
   );
-  await new OfflineSession(mesh, files, config, env, now).run(items, async (offline) => {
-    for (const item of items) {
-      if (item.fileInfo !== undefined && decision !== undefined) await box.leaveDecision(decision);
-      else if (item.fileInfo !== undefined || leftToSession(config, item, decision)) await box.mark(item.id, "approve");
-      else await offline.apply(item, "approve");
-    }
-  });
   return items.length;
 }
 
