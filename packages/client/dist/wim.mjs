@@ -152600,10 +152600,10 @@ function alertLevel(text2) {
   const words2 = metric !== null ? [metric[1]] : head.startsWith("[TRIGGERED] Sentry issue alert, ") ? [/^ {2}level (\S+?)(?:,|$)/.exec(lines[1] ?? "")?.[1]] : lines.filter((l4) => l4.startsWith("- FIRING ")).map((l4) => / \(([^()]+)\)$/.exec(l4.split(LABELS, 1)[0])?.[1]);
   return SEVERITIES[Math.max(-1, ...words2.map((w) => SEVERITIES.indexOf(severityOf(w))))];
 }
-var CI_OUTCOME = / (?:finished(?:: ([\w-]+))?|(passed|failed))\. https?:\/\/\S+\s*$/;
+var CI_OUTCOME = /^(\S+): (?:.* run [\d?]+(?: \(attempt \d+\))? on .+ finished(?:: ([\w-]+))?\. https?:\/\/\S+\/\1\/actions\/runs\/\d*|pipeline \d+ on .+ (passed|failed)\. https?:\/\/\S+\/\1\/(?:-\/)?pipelines\/\d+)\s*$/;
 function ciFailed(text2) {
   const own2 = CI_OUTCOME.exec(text2);
-  return /\bfail(ed|ure)\b/i.test(own2 === null ? text2 : own2[1] ?? own2[2] ?? "");
+  return /\bfail(ed|ure)\b/i.test(own2 === null ? text2 : own2[2] ?? own2[3] ?? "");
 }
 function arrivalOf(i6) {
   const text2 = textOf2(i6.rendered);

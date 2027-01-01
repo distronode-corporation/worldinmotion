@@ -38,16 +38,17 @@ function alertLevel(text: string): Severity | undefined {
 }
 
 /**
- * Where the texts that the GitHub action and the GitLab component send say how the run went: the last
- * words before the URL that ends them (packaging/github-action/notify.mjs, packaging/gitlab-component).
- * The names of a branch, a workflow or a project come before that, whatever they hold.
+ * The texts that the GitHub action and the GitLab component send (packaging/github-action/notify.mjs,
+ * packaging/gitlab-component), which say how the run went in the last words before the URL. The names
+ * of a branch, a workflow or a project come before that, whatever they hold. Such a text begins with
+ * the project, and its URL is a run's of that same project, so a text a person wrote is not taken for one.
  */
-const CI_OUTCOME = / (?:finished(?:: ([\w-]+))?|(passed|failed))\. https?:\/\/\S+\s*$/;
+const CI_OUTCOME = /^(\S+): (?:.* run [\d?]+(?: \(attempt \d+\))? on .+ finished(?:: ([\w-]+))?\. https?:\/\/\S+\/\1\/actions\/runs\/\d*|pipeline \d+ on .+ (passed|failed)\. https?:\/\/\S+\/\1\/(?:-\/)?pipelines\/\d+)\s*$/;
 
 /** Whether a CI notice says that the run failed; a text of another form is searched for the word. */
 function ciFailed(text: string): boolean {
   const own = CI_OUTCOME.exec(text);
-  return /\bfail(ed|ure)\b/i.test(own === null ? text : (own[1] ?? own[2] ?? ""));
+  return /\bfail(ed|ure)\b/i.test(own === null ? text : (own[2] ?? own[3] ?? ""));
 }
 
 /** What one relayed item is. A CI notice that says it failed counts as critical; only an alert has another severity. */

@@ -109,6 +109,10 @@ describe("how a CI run went, by the texts the GitHub action and the GitLab compo
   it("reads it past a project's name too, and searches only a text of another form", () => {
     expect([ci(github("success", "main", "CI", "acme/failed")), ci(gitlab("success", "main", "acme/failed-jobs"))]).toEqual([undefined, undefined]);
     expect([ci(github("failure", "main", "CI", "acme/passed")), ci(gitlab("failure", "main", "acme/passed"))]).toEqual(["critical", "critical"]);
+    // A person's own text that ends like one of them is no default text, whatever its last words are.
+    for (const own of ["Nightly failed: 38 of 40 tests passed.", "Deploy failed after the build finished.", "acme/app: deploy failed, 3 checks on main passed.", "acme/app: pipeline 12 failed, its retry on main passed."]) {
+      expect(ci(`${own} https://ci.example/7`), own).toBe("critical");
+    }
     expect([ci("the deploy failed"), ci("passed. Then the deploy failed"), ci("the deploy passed")]).toEqual(["critical", "critical", undefined]);
   });
 });
@@ -145,13 +149,14 @@ describe("what waits in a session", () => {
     // They are still there, so what was told of them is not forgotten.
     expect(await look()).toMatchObject({ items: [{ group: "ci" }], ids: [expect.any(String), expect.any(String), expect.any(String)], whole: true });
     await setDevicePolicy(s.mesh, devices[1]!.device.id, "deliver-relayed");
-    await fs.writeFile(s.files.breakerPath, JSON.stringify({ pauses: [{ from: "alerts@two", peer: devices[1]!.device.id, rule: "peer", count: 1, limit: 1, minutes: 1, at: Date.now(), until: Date.now() + 60_000, auto: true, told: [] }], released: {}, lifts: [], counts: {}, wakes: {} }));
-    expect((await look())!.items.map((i) => i.group)).toEqual(["ci"]);
     // A session that stopped gets none; one another process runs does.
     await s.stop();
     expect(await look()).toBeUndefined();
     await fs.writeFile(s.files.liveLock, String(LIVE_PID));
-    expect(await look()).toMatchObject({ session: s.sid });
+    expect(await look()).toMatchObject({ session: s.sid, items: [{ group: "alert" }, { group: "alert" }, { group: "ci" }] });
+    // Only now: while it runs here, the session writes this file itself, and its next write would undo this one.
+    await fs.writeFile(s.files.breakerPath, JSON.stringify({ pauses: [{ from: "alerts@two", peer: devices[1]!.device.id, rule: "peer", count: 1, limit: 1, minutes: 1, at: Date.now(), until: Date.now() + 60_000, auto: true, told: [] }], released: {}, lifts: [], counts: {}, wakes: {} }));
+    expect((await look())!.items.map((i) => i.group)).toEqual(["ci"]);
     await fs.rm(s.files.liveLock);
   }, 20_000);
 
