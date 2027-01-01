@@ -707,6 +707,10 @@ export class MeshSession extends EventEmitter {
   /** The pending drop that brings held frames again, and the backoff before the next one (retryLater). */
   private retryTimer: NodeJS.Timeout | undefined;
   private retryDelay = RETRY_FIRST_MS;
+  /** How many reads in a row found the spool's list cut short by a busy file (deliverNow); 0 once it is whole again. */
+  private cutShort = 0;
+  /** The check-in in the spool whose push has yet to go out (takeWatchDrops): housekeeping sees to it (pushKept). */
+  private unpushed: string | undefined;
   /** Peer cards, opened one at a time in the order they came. */
   private cardsOpened: Promise<void> = Promise.resolve();
   /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
@@ -2649,10 +2653,62 @@ export class MeshSession extends EventEmitter {
     // A relayed item must not start a turn, so it waits in the inbox instead of being pushed; a
     // notice for the person is not the model's either, and a quiet one never starts a turn.
     if (this.push !== undefined && mayStartTurn(written)) {
-      await this.push(written);
-      await this.take(written.cursor);
+      // Taking this item takes every one before it: one whose own push never came goes first.
+      let unread: SpoolItem[] = [];
+      let whole = false;
+      // A file that another program holds (Windows) ends that list early, so one before this item may be
+      // missing. Each read waits for it for about a second. Once it stayed busy through three, nothing waits
+      // for it here any more: housekeeping pushes it when it can be read (pushKept).
+      while (!whole && this.cutShort < FRAME_ATTEMPTS) {
+        unread = await this.spool.unread();
+        whole = await this.reaches(unread, written.cursor);
+        this.cutShort = whole ? 0 : this.cutShort + 1;
+        if (this.cutShort === FRAME_ATTEMPTS) this.log("wim: an item in the spool cannot be read for now: what comes after it is pushed, and nothing is marked read until it can be");
+      }
+      for (const earlier of unread) {
+        if (earlier.cursor >= written.cursor) break;
+        if (mayStartTurn(earlier)) await this.pushItem(this.push, earlier);
+      }
+      await this.pushItem(this.push, written);
+      if (whole) await this.take(written.cursor);
     }
     return written;
+  }
+
+  /** Pushed once is enough: what fails after that, marking it read for one, starts no second turn for a check-in. */
+  private async pushItem(push: (item: SpoolItem) => Promise<void>, item: SpoolItem): Promise<void> {
+    await push(item);
+    if (this.unpushed === item.id) this.unpushed = undefined;
+  }
+
+  /** Whether a list of unread items goes as far as the item `cursor`, or that one was taken meanwhile. */
+  private async reaches(unread: readonly SpoolItem[], cursor: number): Promise<boolean> {
+    return unread.some((i) => i.cursor >= cursor) || (await this.spool.cursor()) >= cursor;
+  }
+
+  /**
+   * Pushes what a busy spool file kept back (deliverNow), once it can be read, and a check-in whose
+   * delivery failed after it was saved, in each pass until it is pushed: no other message has to
+   * come. In line with the deliveries, but it waits for the file before it joins them.
+   */
+  private async pushKept(): Promise<void> {
+    const push = this.push;
+    if (push === undefined || (this.cutShort === 0 && this.unpushed === undefined) || !(await this.spool.unreadNow()).whole) return;
+    const run = this.delivering.then(async () => {
+      const { items: unread, whole } = await this.spool.unreadNow();
+      if (!whole) return;
+      // One whose push fails is left to the next message, as any other, but for a check-in that was never pushed.
+      this.cutShort = 0;
+      for (const item of unread) {
+        if (!mayStartTurn(item)) continue;
+        await this.pushItem(push, item);
+        await this.take(item.cursor);
+      }
+      // The agent may have read it meanwhile.
+      this.unpushed = undefined;
+    });
+    this.delivering = run.catch(ignore);
+    await run;
   }
 
   /**
@@ -2994,6 +3050,7 @@ export class MeshSession extends EventEmitter {
       await this.retryCiParked();
       this.flushCiDrops();
       await this.takeWatchDrops();
+      await this.pushKept();
     } catch (error) {
       this.log(`wim: housekeeping: ${(error as Error).message}`);
     } finally {
@@ -3010,7 +3067,19 @@ export class MeshSession extends EventEmitter {
     const name = this.address.slice(0, this.address.indexOf("@"));
     const spool = async (t: Taken): Promise<void> => {
       // A watch item is no work assignment (SPEC section 6a), so reading it starts the derived window.
-      await this.deliver({ kind: "watch", from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true, ...(t.quiet ? { quiet: true as const } : {}) }, undefined);
+      let written = false;
+      const item = { kind: "watch" as const, from: "night-watch", device: "", id: ulid(this.now()), at: this.now(), rendered: t.rendered, informs: true as const, ...(t.quiet ? { quiet: true as const } : {}) };
+      const inSpool = async (): Promise<void> => {
+        written = true;
+        // Its turn is counted and its receipt says so, so its push must go out.
+        if (t.checkin === true && !t.quiet && this.push !== undefined) this.unpushed = item.id;
+      };
+      await this.deliver(item, undefined, inSpool).catch((error: unknown) => {
+        // A check-in in the spool is delivered: sent again, it could start a second turn. An alert is
+        // not, until its turn was asked for: night watch then phones the person.
+        if (!written || t.checkin !== true) throw error;
+        this.log(`wim: night watch: a check-in is in the inbox, but what follows failed: ${(error as Error).message}`);
+      });
     };
     const dir = watchDir(this.o.mesh.dir, name);
     // A grant directory another user could write vouches for nothing: its drops are left, and the
@@ -3024,7 +3093,7 @@ export class MeshSession extends EventEmitter {
       return;
     }
     this.watchRefused = undefined;
-    for (const line of await takeDrops(dir, name, this.now(), spool)) this.log(line);
+    for (const line of await takeDrops(dir, name, this.now(), spool, undefined, undefined, undefined, this.state.sid)) this.log(line);
   }
 
   /**

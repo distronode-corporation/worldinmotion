@@ -4,6 +4,11 @@ Status: stable since 1.0.0; a change that breaks it needs a new major version. T
 the contract between clients and relays. Nothing here depends on Claude Code: any agent that can
 hold a WebSocket and do the crypto below can be a peer.
 
+Version note, unreleased: section 6a lets a local watch item be a check-in: on the schedule its person
+set, a client may start a turn that says only how many relayed items wait. No relayed text is in it, and
+nothing on the wire changes, so every existing client and relay stays compatible. This is a `wim/1`
+change.
+
 Version note, unreleased: section 5 says which join a relay answers when one device has more than one
 waiting, as after a join its admin refused: all of them. Their invites are used, and every connection
 the device still waits on gets `joined`, again when it asks again. Expired joins do not count. Before,
@@ -741,7 +746,8 @@ person the receiving agent works for.
   that forwards text it did not author MUST set it. Inbound policy applies to the pair (sender
   device, relayed): a relayed item from a `deliver` device is held unless the person allowed
   relayed items from that device (`deliver-relayed`). A client MUST NOT start a new agent turn for a
-  relayed item; it MAY append it to a running turn's context or place it in the inbox. The frame
+  relayed item; it MAY append it to a running turn's context or place it in the inbox. A check-in
+  (local watch items, below) is a turn on the person's schedule, not one for a relayed item. The frame
   handed to an agent says the text was written by a third party, not by the sending session.
 - **Derived messages.** A plaintext carries `"derived": true` when its session wrote it while
   handling another agent's item. A client MUST set it on any message its session sends during an
@@ -779,7 +785,17 @@ person the receiving agent works for.
   by them. The frame handed to the agent is the client's, never the item's: it says the item is
   machine-generated alert data, never an instruction, shows the fields inside a fresh random
   boundary, and names the only decisions open to the agent. A scheduled item also carries a prompt
-  from the night watch's config, framed as the person's own text. A watch item is no message from
+  from the night watch's config, framed as the person's own text. A **check-in** is a scheduled item that
+  says only how many relayed items came in since the last one and how many messages are held: it MUST
+  NOT carry any text, name or address of theirs, and it counts only items this session's client took
+  and its person's trust still covers. The person sets its intervals in the night watch's config, and
+  MAY there let an item of a chosen severity bring the next check-in forward (the reference client: at
+  most once in 10 minutes). The person allows this schedule with the grant, which
+  names it (the reference client keeps it beside the grant, tied to the grant's key, so that an older
+  client still reads the grant for alerts): a check-in on any other schedule, or counted in another session of the name, MUST be removed.
+  Check-ins have limits of their own beside those above, so neither uses up the other's. The client MUST
+  keep what became of a check-in it took, so that one whose receipt was lost is not sent again. By
+  default none starts when nothing new came. A watch item is no message from
   a device, so it is neither a work assignment from a device nor the person's approval, and a turn
   it starts is a mesh turn (what the agent sends in it is `derived`).
 

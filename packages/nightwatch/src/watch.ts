@@ -17,8 +17,9 @@ import type { Channel, Config } from "./config.ts";
 import { compileRules } from "./config.ts";
 import { endOf, pausedUntil, readControls, snoozedUntil, type Controls } from "./controls.ts";
 import { escalate, Interrupted, ProviderError, sanitizeSummary, type PhoneProvider } from "./escalate.ts";
+import { checkinPolicy, current, decideCheckin, markAt, mayCheckIn, type Arrivals } from "./checkin.ts";
 import { sendHeartbeat } from "./heartbeat.ts";
-import { ENTRIES_MAX, type Receipt, type WatchDraft, type WatchEntry, type WatchEvent } from "./local.ts";
+import { dropId, ENTRIES_MAX, type Receipt, type WatchDraft, type WatchEntry, type WatchEvent } from "./local.ts";
 import { classify, type Alert, type AlertClass, type Rule } from "./matchers.ts";
 import { alertName, MAX_SOURCE_ALERTS, normalize, pollHttpJson, pollPrometheus, SOURCE_OVER_CAPACITY, SourceError, type WebhookSet } from "./sources.ts";
 import { FORGET_MS, MORNING_MAX, readDecisions, removeDecisions, writeState, type Decision, type Incident, type MorningEntry, type State } from "./state.ts";
@@ -53,7 +54,9 @@ export type WatcherDeps = {
   /** The phone; undefined in a dry run, which logs each page instead. */
   phone?: { provider: PhoneProvider; to: string };
   /** Drops a watch item for the configured session; undefined when the config names none. */
-  deliver?: (draft: WatchDraft) => Promise<Receipt>;
+  deliver?: (draft: WatchDraft, id?: string) => Promise<Receipt>;
+  /** For check-ins: what waits in the configured session, or why none can go out now; and what became of one whose receipt did not come (settleCheckin). */
+  checkins?: { arrivals: () => Promise<Arrivals | string>; settle: (id: string) => Promise<"turn" | "quiet" | "busy" | undefined> };
   /** The webhook sources' alert sets, by source name. */
   webhooks: ReadonlyMap<string, WebhookSet>;
   signal?: AbortSignal;
@@ -117,6 +120,10 @@ export class Watcher {
    */
   private readonly ignoredKeys = new Map<string, number>();
   private readonly scheduling = new Set<string>();
+  /** A check-in is being looked at or waits for its receipt: one at a time. */
+  private checkingIn = false;
+  /** Why the last look sent no check-in, as logged: said again only when it changes. */
+  private checkinWhy: string | undefined;
   /** The over-capacity alerts the webhook sets raised this pass: wakes whatever the rules say. */
   private readonly overCapacity = new Set<Alert>();
   /**
@@ -260,6 +267,7 @@ export class Watcher {
     }
     this.release(now);
     this.schedules(now);
+    this.checkin(now);
     this.beat(now);
     await this.ping(now);
     for (const [k, inc] of Object.entries(this.state.incidents)) {
@@ -989,6 +997,63 @@ export class Watcher {
           .finally(() => this.scheduling.delete(s.name)),
       );
     }
+  }
+
+  /**
+   * A check-in when one is due, or when an urgent item may bring it forward (checkin.ts), in the
+   * background. The pause holds it. Until the session took it, the mark stays due: a session that
+   * starts later gets one, not one for each mark that passed.
+   *
+   * Each is written down before it goes out, by its drop's id. While its receipt has not come, no
+   * other goes out: the next pass, of this run or a later one, first settles what became of it.
+   */
+  private checkin(now: number): void {
+    const { checkin: c, quietHours: night } = this.d.config;
+    const { deliver, checkins } = this.d;
+    if (c === undefined || night === undefined || deliver === undefined || checkins === undefined || this.checkingIn) return;
+    const p = this.controls.pause;
+    if (p !== undefined && this.bounded(pauseId(p), pausedUntil(this.controls, this.d.config, now), now) !== undefined) return;
+    const mark = markAt(now, c, night);
+    const { pending, ...s } = (this.state.checkin = current(this.state.checkin, now, mark));
+    if (pending === undefined && !mayCheckIn(s, now, mark, c)) return;
+    const wait = (why: string): void => {
+      if (this.checkinWhy !== why) this.d.log(`check-in: ${why}; waiting`);
+      this.checkinWhy = why;
+    };
+    const taken = async (p: NonNullable<typeof pending>, receipt: "turn" | "quiet"): Promise<void> => {
+      this.checkinWhy = undefined;
+      this.state.checkin = p[receipt];
+      this.d.log(`check-in: ${p[receipt].last!.outcome} (receipt ${receipt})`);
+      await this.save();
+    };
+    this.checkingIn = true;
+    this.background(
+      (async () => {
+        if (pending !== undefined) {
+          const was = await checkins.settle(pending.id);
+          if (was === "busy") return;
+          if (was !== undefined) return await taken(pending, was);
+          this.state.checkin = s;
+        }
+        const got = await checkins.arrivals();
+        if (typeof got === "string") return wait(got);
+        const next = decideCheckin(s, now, mark, c, got);
+        if (next === undefined) return;
+        if ("record" in next) {
+          this.state.checkin = next.record;
+          return;
+        }
+        const { counts, turn, quiet } = next.digest;
+        const mine = { id: dropId(), turn, quiet };
+        this.state.checkin = { ...s, pending: mine };
+        await this.save();
+        const receipt = await deliver({ event: "checkin", entries: [], more: 0, config: this.d.configPath, checkin: { policy: checkinPolicy(c, night), sid: got.session, ...counts } }, mine.id);
+        if (receipt === "none") return wait("the session did not take it");
+        await taken(mine, receipt);
+      })()
+        .catch((error: unknown) => wait(`it could not be made (${(error as Error).message})`))
+        .finally(() => (this.checkingIn = false)),
+    );
   }
 
   /** Pushes the heartbeat when it is due, in the background: a failure is logged, and the next try is the next interval. */

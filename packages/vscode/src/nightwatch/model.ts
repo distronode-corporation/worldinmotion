@@ -55,7 +55,7 @@ export type NwState = {
  * What the view reads from the config. `required` is each source's required alert by source name,
  * and the two maxima are the config's `pauseMaxHours` and `snoozeMaxHours`; each only when set.
  */
-export type NwConfig = { tickSeconds: number; sources: string[]; secretSources: string[]; session?: string; required?: Record<string, string>; pauseMaxHours?: number; snoozeMaxHours?: number };
+export type NwConfig = { tickSeconds: number; sources: string[]; secretSources: string[]; session?: string; checkins?: true; required?: Record<string, string>; pauseMaxHours?: number; snoozeMaxHours?: number };
 
 /** The watcher's default pass interval (config `tickSeconds`). */
 export const DEFAULT_TICK_SECONDS = 5;
@@ -141,6 +141,7 @@ export function parseConfig(text: string): NwConfig | undefined {
     sources,
     secretSources,
     ...(session === undefined ? {} : { session }),
+    ...(v["checkin"] === undefined ? {} : { checkins: true as const }),
     ...(required.length === 0 ? {} : { required: Object.fromEntries(required) }),
     ...(num(v["pauseMaxHours"]) ? { pauseMaxHours: v["pauseMaxHours"] } : {}),
     ...(num(v["snoozeMaxHours"]) ? { snoozeMaxHours: v["snoozeMaxHours"] } : {}),

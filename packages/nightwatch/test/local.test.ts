@@ -18,6 +18,7 @@ import {
   RECEIPT_KEEP_MS,
   SEEN_KEEP_MS,
   renderWatch,
+  settleCheckin,
   takeDrops,
   TURNS_PER_DAY,
   TURNS_PER_HOUR,
@@ -60,6 +61,37 @@ describe("canonical", () => {
 });
 
 describe("enable, disable, readCapability", () => {
+  it("leaves the grant as a client from before check-ins reads it, and ties the check-ins to that grant", async () => {
+    const dir = watchDir(scratch(), "oncall");
+    const allowed = { policy: "p", perHour: 2, perDay: 3 };
+    const cap = await enable(dir, "oncall", 1, undefined, allowed);
+    expect(cap.checkin).toEqual(allowed);
+    const grant = join(dir, "capability.json");
+    const more = join(dir, "checkin-grant.json");
+    // The keys of the released strict schema: one more, and that client refuses the grant, alerts and all.
+    const { checkin: _c, ...base } = cap;
+    expect(JSON.parse(readFileSync(grant, "utf8"))).toEqual(base);
+    expect(Object.keys(base).sort()).toEqual(["created", "key", "perDay", "perHour", "session", "v"]);
+    expect(await readCapability(dir)).toEqual(cap);
+    // Limits changed by hand are not what the person allowed, and a damaged file allows nothing; alerts go on.
+    const text = readFileSync(more, "utf8");
+    for (const bad of [text.replace('"perHour":2', '"perHour":9'), "{", "{}"]) {
+      writeFileSync(more, bad);
+      expect(await readCapability(dir)).toEqual(base);
+    }
+    // An older client renews the grant, and knows nothing of the other file.
+    writeFileSync(more, text);
+    const renewed = { ...base, key: KEY_BYTES(32).toString("base64") };
+    writeFileSync(grant, JSON.stringify(renewed));
+    expect(await readCapability(dir)).toEqual(renewed);
+    await enable(dir, "oncall", 2, undefined, allowed);
+    await enable(dir, "oncall", 3);
+    expect(readdirSync(dir).sort()).toEqual(["capability.json", "in"]);
+    await enable(dir, "oncall", 4, undefined, allowed);
+    await disable(dir);
+    expect(readdirSync(dir)).toEqual(["in"]);
+  });
+
   it("writes a private grant with a fresh key, and withdraws it", async () => {
     const dir = watchDir(scratch(), "oncall");
     expect(await readCapability(dir)).toBeUndefined();
@@ -83,6 +115,20 @@ describe("enable, disable, readCapability", () => {
 });
 
 describe("deliverDrop", () => {
+  it.each([["back", -3_600_000], ["forward", 3_600_000]])("waits for a receipt as long as it says when the wall clock is set %s", async (_way, by) => {
+    const dir = scratch();
+    await enable(dir, "oncall", 0);
+    const clock = new Clock();
+    clock.onSleep = (c) => {
+      if (c.sleeps === 1) c.t += by;
+      // A wait that does not end would hang the test.
+      if (c.sleeps > 10) throw new Error("still waiting");
+    };
+    expect(await deliverDrop(dir, draft(), 3000, clock)).toBe("none");
+    expect(clock.sleeps).toBe(3);
+    expect(readdirSync(join(dir, "in"))).toEqual([]);
+  });
+
   it("drops nothing without a grant", async () => {
     const dir = scratch();
     const clock = new Clock();
@@ -129,7 +175,7 @@ describe("deliverDrop", () => {
     await enable(dir, "oncall", 0);
     const clock = new Clock();
     const stop = new Error("interrupted");
-    await expect(deliverDrop(dir, draft(), 3000, { now: clock.now, sleep: () => Promise.reject(stop), random: (n) => Buffer.alloc(n, 1) })).rejects.toBe(stop);
+    await expect(deliverDrop(dir, draft(), 3000, { now: clock.now, steady: clock.steady, sleep: () => Promise.reject(stop), random: (n) => Buffer.alloc(n, 1) })).rejects.toBe(stop);
     expect(readdirSync(join(dir, "in"))).toEqual([]);
   });
 
@@ -140,6 +186,7 @@ describe("deliverDrop", () => {
     let got: { taken: Taken[]; logs: string[] } | undefined;
     const delivering = deliverDrop(dir, draft(), 60_000, {
       now: clock.now,
+      steady: clock.steady,
       sleep: async (ms) => {
         got ??= await take(dir, "oncall", clock.t);
         return clock.sleep(ms);
@@ -227,6 +274,118 @@ describe("takeDrops", () => {
     await dropOne(dir, 1000, { event: "schedule", prompt: "Morning.", session: "other" });
     const { taken } = await take(dir, "oncall", 1000);
     expect(taken[0]!.rendered.split("\n").at(-1)).toBe('(Held quiet: it is for "other". It waits here; nobody is phoned for a scheduled prompt.)');
+  });
+
+  describe("a check-in", () => {
+    const POLICY = "[every 15]";
+    const checkin = (over: object = {}) => ({ event: "checkin" as const, entries: [], checkin: { policy: POLICY, sid: "s1", ci: 1, failed: 0, alerts: 0, other: 0, held: 0, ...over } });
+    const allowed = async (perHour = 2, perDay = 3): Promise<string> => {
+      const dir = watchDir(scratch(), "oncall");
+      await enable(dir, "oncall", 0, undefined, { policy: POLICY, perHour, perDay });
+      return dir;
+    };
+    const takeAs = async (dir: string, now: number, sid = "s1", spool: (t: Taken) => Promise<void> = () => Promise.resolve()) => {
+      const taken: Taken[] = [];
+      const logs = await takeDrops(dir, "oncall", now, async (t) => (await spool(t), void taken.push(t)), KEY_BYTES, undefined, undefined, sid);
+      return { taken, logs };
+    };
+
+    it("is shown as its counts, and a quiet one only waits", async () => {
+      const dir = await allowed();
+      await dropOne(dir, 1000, checkin());
+      const said = "New since the last one: 1 CI notice.";
+      expect((await takeAs(dir, 1000)).taken).toMatchObject([{ quiet: false, rendered: expect.stringContaining(said) }]);
+      await dropOne(dir, 1000, { ...checkin(), session: "other" });
+      const quiet = (await takeAs(dir, 1000)).taken[0]!.rendered;
+      expect(quiet).toContain(said);
+      expect(quiet.split("\n").at(-1)).toBe('(Held quiet: it is for "other". It waits here; nobody is phoned for a check-in.)');
+    });
+
+    it("is taken only under a grant for its own schedule, checked when it is dropped and when it is taken", async () => {
+      const dir = await allowed();
+      const clock = new Clock();
+      const drop = (over: object) => deliverDrop(dir, { ...draft(), ...checkin(over) }, 2000, clock);
+      expect(await drop({ policy: "[every 5]" })).toBe("none");
+      expect(existsSync(join(dir, "in")) ? readdirSync(join(dir, "in")) : []).toEqual([]);
+      const refused = "the grant does not allow these check-ins";
+      const n = await dropOne(dir, 1000, checkin({ policy: "[every 5]" }));
+      expect(await takeAs(dir, 1000)).toEqual({ taken: [], logs: [`wim: night watch: removed ${n}.json: ${refused}`] });
+      const bare = await dropOne(dir, 1000, { event: "checkin", entries: [] });
+      expect((await takeAs(dir, 1000)).logs).toEqual([`wim: night watch: removed ${bare}.json: ${refused}`]);
+      // An ordinary grant put in its place, between the look and the drop, signs none.
+      await enable(dir, "oncall", 0);
+      expect(await drop({})).toBe("none");
+      // Refused at once: neither was written for a session to find.
+      expect(clock.sleeps).toBe(0);
+      const m = await dropOne(dir, 1000, checkin());
+      expect((await takeAs(dir, 1000)).logs).toEqual([`wim: night watch: removed ${m}.json: ${refused}`]);
+    });
+
+    it("is not taken by another session of the name, whose mail was not counted", async () => {
+      const dir = await allowed();
+      const n = await dropOne(dir, 1000, checkin());
+      expect(await takeAs(dir, 1000, "s2")).toEqual({ taken: [], logs: [`wim: night watch: removed ${n}.json: it was counted in another session of this name`] });
+      expect(readdirSync(join(dir, "in"))).toEqual([]);
+      expect(await settleCheckin(dir, n)).toBeUndefined();
+    });
+
+    it("has turns of its own: neither it nor an alert uses up the other's", async () => {
+      const dir = await allowed();
+      const quiet = async (over: Partial<WatchBody>, now: number) => (await dropOne(dir, now, over), (await takeAs(dir, now)).taken[0]!.why);
+      const H = 3_600_000;
+      for (let i = 0; i < 2; i++) expect(await quiet(checkin(), 1000 + i)).toBeUndefined();
+      expect(await quiet(checkin(), 1002)).toBe("the limit of 2 check-ins an hour is reached");
+      for (let i = 0; i < TURNS_PER_HOUR; i++) expect(await quiet({}, 1010 + i)).toBeUndefined();
+      expect(await quiet({}, 1020)).toBe(`the limit of ${TURNS_PER_HOUR} watch turns an hour is reached`);
+      expect(await quiet(checkin(), H + 2000)).toBeUndefined();
+      expect(await quiet(checkin(), 2 * H + 3000)).toBe("the limit of 3 check-ins a day is reached");
+    });
+
+    it("keeps its outcome when the receipt is lost, and is settled from it", async () => {
+      const dir = await allowed();
+      const id = await dropOne(dir, 1000, checkin());
+      expect((await takeAs(dir, 1000)).taken).toHaveLength(1);
+      rmSync(join(dir, "in", `${id}.taken`));
+      expect(await settleCheckin(dir, id)).toBe("turn");
+      const quiet = await dropOne(dir, 1000, { ...checkin(), session: "other" });
+      await takeAs(dir, 1000);
+      expect(await settleCheckin(dir, quiet)).toBe("quiet");
+      // Not taken: it goes, so it never is. (A watcher that crashed left it there.)
+      const left = await dropOne(dir, 1000, checkin());
+      expect(await settleCheckin(dir, left)).toBeUndefined();
+      expect((await takeAs(dir, 1000)).taken).toEqual([]);
+      writeFileSync(join(dir, "checkin.json"), "{");
+      expect(await settleCheckin(dir, quiet)).toBeUndefined();
+      // Not while a session may be taking it.
+      writeFileSync(join(dir, "run.lock"), "777\n");
+      expect(await settleCheckin(dir, left, 4242, (pid) => pid === 777)).toBe("busy");
+    });
+
+    it.each(["seen.json", "checkin-turns.json", "checkin.json"])("is not said to be taken when %s could not be written, and starts one turn when it is sent again", async (file) => {
+      const dir = await allowed();
+      const id = await dropOne(dir, 1000, checkin());
+      // Nothing can be renamed over a directory.
+      mkdirSync(join(dir, file));
+      const spooled: string[] = [];
+      const spool = async (t: Taken): Promise<void> => void spooled.push(t.id);
+      await expect(takeAs(dir, 1000, "s1", spool)).rejects.toThrow();
+      rmSync(join(dir, file), { recursive: true });
+      expect(await settleCheckin(dir, id)).toBeUndefined();
+      await takeAs(dir, 1000, "s1", spool);
+      expect(spooled).toEqual([]);
+      const again = await dropOne(dir, 1000, checkin());
+      await takeAs(dir, 1000, "s1", spool);
+      await takeAs(dir, 1000, "s1", spool);
+      expect(spooled).toEqual([again]);
+      expect(await settleCheckin(dir, again)).toBe("turn");
+    });
+
+    it("may be sent again when it could not be put in the spool", async () => {
+      const dir = await allowed();
+      const id = await dropOne(dir, 1000, checkin());
+      await expect(takeAs(dir, 1000, "s1", () => Promise.reject(new Error("spool full")))).rejects.toThrow("spool full");
+      expect(await settleCheckin(dir, id)).toBeUndefined();
+    });
   });
 
   it("takes a drop once: a copy of one already taken is removed, with no item and no receipt", async () => {

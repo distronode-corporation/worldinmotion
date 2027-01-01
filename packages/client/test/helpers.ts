@@ -165,9 +165,11 @@ export class RelayHarness {
     const shut = (code: number, reason: string): void => {
       if (!open) return;
       open = false;
-      mesh.conns.delete(id);
+      // Off the relay's list in the same step as the relay is told, as on relay-node: gone before that,
+      // its session would still name a connection that is nowhere, and a reconnect in between reads it.
       setImmediate(() => {
         mesh.relay.onClose(conn);
+        mesh.conns.delete(id);
         onClose(code, reason);
       });
     };

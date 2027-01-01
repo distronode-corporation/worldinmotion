@@ -968,7 +968,8 @@ carries each agent's ACP command (`gemini --acp`, `agy acp`, `agent acp`, `copil
   turn. See [docs/night-watch.md](night-watch.md) and SECURITY-MODEL.md section 7.10.
   Its state directory holds `state.json`, the incidents by alert (a `held` one carries
   `heldUntil`, and a `paging` one still waiting behind another page is marked `queued`, so a
-  restart exempts from a pause or snooze only a page that had started), and `pause.json` and
+  restart exempts from a pause or snooze only a page that had started), `checkin-state.json`, the
+  check-ins' record, apart so that an older watcher still reads `state.json`, and `pause.json` and
   `snoozes.json`, which only `wim night-watch pause` and `snooze` (and `resume`, `unsnooze`) write
   and the watcher only reads.
   `wim night-watch service install <config>` makes it a service of the person's own user, never
