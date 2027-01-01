@@ -62,6 +62,9 @@ body line with a bracket.
 
 ### Fixed
 
+- **`wim signer encrypt` and `decrypt` convert every mesh or change nothing.** A file that could not be read was
+  skipped, and after `decrypt` the messages it was needed for could never be read. A run that was cut short is
+  finished by running it again, and `decrypt` asks before it gives up a key that does not open.
 - **More files that cannot be read for a moment are no longer taken as empty.** wim could then forget other tasks
   to answer, leases' names, running pauses or how to take a session back, or use up your approval of a held
   message. `wim signer decrypt` stops instead of losing the keys of messages on their way.

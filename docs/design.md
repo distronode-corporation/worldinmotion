@@ -301,12 +301,17 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   `require_signer`. A session already running keeps the plaintext keys it read; once it reads a
   sealed prekey it cannot open, it acknowledges nothing more on that connection and says once that
   it needs a restart, and the relay delivers those messages again to the restarted session. The
-  key file is replaced by one atomic rename, so the identity survives an interruption; a prekey
-  left in the clear is sealed by the signer on the next schedule. A session that read sealed
+  prekey files are all read first, so one that cannot be read changes nothing. Then the key file is
+  replaced by one atomic rename, before any prekey is sealed: it holds the key they are sealed with, so
+  none is ever sealed with a key that is not on disk. After an interruption a second encrypt with the
+  same passphrase finishes it; until then a prekey left in the clear still works, and the signer seals
+  it on the next schedule. A session that read sealed
   prekeys before a `decrypt` and a new `encrypt` (a new data key) reads the file again when a box
   does not open, and opens it then.
-  `wim signer decrypt` (signer stopped) writes the same keys back in the clear, opens the sealed
-  prekeys and clears `require_signer`.
+  `wim signer decrypt` (signer stopped) reads every prekey file and opens every sealed prekey before it
+  writes one, and writes the key file last, so a second decrypt finishes one that was interrupted. A
+  secret that does not open, of a prekey still in its time, is dropped only after a yes: the command
+  says how many, and without an answer it changes nothing. It also clears `require_signer`.
 - `wim signer start` asks for the passphrase and starts `wim signer serve` detached from the
   terminal; the child reads the passphrase on stdin and prints `ready <pid> <endpoint>` or
   `error <why>`. Detached, it keeps running after the terminal or VS Code closes, and ends at log
