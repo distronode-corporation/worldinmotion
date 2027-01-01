@@ -10,8 +10,8 @@ import { MeshRelay, SqlStore, type SqlDb } from "@worldinmotion/relay-core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Attachment } from "../src/index.ts";
 import { HEARTBEAT_MS } from "../src/mesh.ts";
-import { MeshRegistry } from "../src/registry.ts";
-import { createMesh, dev, meshId, meshStub, ORIGIN, registered, Session, Socket } from "./helpers.ts";
+import { MeshRegistry, REGISTRY_NAME, UNPLACED } from "../src/registry.ts";
+import { bindings, createMesh, dev, meshId, meshStub, ORIGIN, registered, Session, Socket } from "./helpers.ts";
 
 /** An event throws in the middle: right after the store's `nth` call of `method` wrote its rows. */
 function stopAfter(method: "enqueue" | "addHistory" | "insertRoster" | "trimExpiries", nth = 1): void {
@@ -381,10 +381,32 @@ describe("a mesh that goes", () => {
     }
   }
 
+  it("takes no newer mesh's place out of the count when it was never counted itself, and gives its own back when it was", async () => {
+    // A registry of this test's own, as each case needs to know every place in it.
+    const registry = bindings.REGISTRY.get(bindings.REGISTRY.idFromName(crypto.randomUUID()));
+    const count = () => runInDurableObject(registry, (_o, state) => Number(state.storage.sql.exec("SELECT n FROM meshes").one()["n"]));
+    const old = () => `${UNPLACED}${crypto.randomUUID()}`;
+    const newer = crypto.randomUUID();
+    expect(await registry.reserve(1, newer)).toBe(true);
+    await registry.release(old());
+    expect(await count()).toBe(1);
+    expect(await registry.reserve(1, crypto.randomUUID())).toBe(false);
+    // One from before places had ids was counted, by the number alone.
+    await runInDurableObject(registry, (_o, state) => void state.storage.sql.exec("UPDATE meshes SET n = n + 1"));
+    const counted = old();
+    await registry.release(counted);
+    await registry.release(counted);
+    expect(await count()).toBe(1);
+    await registry.release(newer);
+    expect(await count()).toBe(0);
+  });
+
   it("gives its place back once when its cleanup is through only after months (a mesh from before places had an id)", async () => {
     const w = await two();
     const before = await registered();
-    await w.rows("DELETE FROM cf_host WHERE k = 'place'");
+    // Counted, and with no id on either side.
+    const [place] = await w.rows("DELETE FROM cf_host WHERE k = 'place' RETURNING v");
+    await runInDurableObject(bindings.REGISTRY.get(bindings.REGISTRY.idFromName(REGISTRY_NAME)), (_o, state) => void state.storage.sql.exec("DELETE FROM places WHERE id = ?", String(place!["v"])));
     // Until the object is evicted, no try gets through.
     await runInDurableObject(meshStub(w.mesh), (_o, state) => void vi.spyOn(state.storage, "deleteAll").mockRejectedValue(new Error("stopped here")));
     await ways["an admin deletes"](w);

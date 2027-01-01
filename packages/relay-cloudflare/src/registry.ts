@@ -16,7 +16,8 @@ export const UNPLACED = "old:";
  * How many meshes the relay holds, for the `WIM_MAX_MESHES` cap. A mesh object calls it only on
  * a `create` (`reserve` first, `release` if that create then fails) and when it deletes an
  * expired mesh (`release`), never per message. It counts meshes created since it was added; a
- * mesh created by an earlier version is not counted, and the count never goes below zero.
+ * mesh created by an earlier version is not counted, and its deletion never takes the count below the
+ * places that have an id.
  *
  * It also keeps the relay's secret for source keys (`sourceSecret`), which each Worker isolate
  * reads once.
@@ -72,7 +73,10 @@ export class MeshRegistry extends DurableObject<Env> {
       const gone = id.startsWith(UNPLACED)
         ? this.ids("released").exec("INSERT INTO released (id) VALUES (?) ON CONFLICT (id) DO NOTHING RETURNING id", id)
         : this.ids("places").exec("DELETE FROM places WHERE id = ? RETURNING id", id);
-      if (gone.toArray().length > 0) this.set(Math.max(0, this.count() - 1));
+      if (gone.toArray().length === 0) return;
+      // Whether a mesh without a place was ever counted is not known: the places held are, and stay.
+      const held = this.ids("places").exec<{ n: number }>("SELECT COUNT(*) AS n FROM places").one().n;
+      this.set(Math.max(held, this.count() - 1));
     });
   }
 }
