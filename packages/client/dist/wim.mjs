@@ -115728,6 +115728,7 @@ var MeshSession = class _MeshSession extends EventEmitter {
           throw error64;
         });
       }
+      await overWithin(this.carding, this.answerMs);
       const answer = await this.askInTurn(link3, { t: "rename", name }, (f7) => f7.t === "peer" && f7.peer.sid === this.sid && f7.peer.address === want);
       if (answer.t === "error") {
         if (isNew) await undo();
