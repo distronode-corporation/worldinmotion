@@ -255,6 +255,8 @@ export class Link {
   private readonly waiters = new Set<Waiter>();
   private readonly listeners: Array<(f: RelayFrame) => void> = [];
   private isClosed = false;
+  /** Whether this side gave it up, as an answer that did not come could still come (retire). */
+  retired = false;
   /** Resolves with the close code and reason once the socket is gone. */
   readonly closed: Promise<{ code: number; reason: string }>;
 
@@ -262,19 +264,35 @@ export class Link {
 
   private constructor(socket: WireSocket) {
     this.socket = socket;
-    let done!: (v: { code: number; reason: string }) => void;
-    this.closed = new Promise((resolve) => (done = resolve));
+    this.closed = new Promise((resolve) => (this.done = resolve));
     socket.onClose((code, reason) => {
-      this.isClosed = true;
-      for (const w of this.waiters) {
-        clearTimeout(w.timer);
-        const what = `the relay closed the connection (${code})`;
-        const quote = reason === "" ? undefined : { what, said: relayText(reason) };
-        w.reject(new WireError(quote === undefined ? what : `the relay closed the connection (${code} ${quote.said})`, "closed", quote));
-      }
-      this.waiters.clear();
-      done({ code, reason });
+      const what = `the relay closed the connection (${code})`;
+      const quote = reason === "" ? undefined : { what, said: relayText(reason) };
+      this.end({ code, reason }, new WireError(quote === undefined ? what : `the relay closed the connection (${code} ${quote.said})`, "closed", quote));
     });
+  }
+
+  private done!: (v: { code: number; reason: string }) => void;
+
+  private end(how: { code: number; reason: string }, error: WireError): void {
+    if (this.isClosed) return;
+    this.isClosed = true;
+    for (const w of this.waiters) {
+      clearTimeout(w.timer);
+      w.reject(error);
+    }
+    this.waiters.clear();
+    this.done(how);
+  }
+
+  /**
+   * Gives the connection up at once, without waiting for the socket to close: nothing more is sent, heard
+   * or waited for on it. For a request whose late answer would be taken for the answer to another.
+   */
+  retire(reason: string): void {
+    this.retired = true;
+    this.close(CLOSE.bye, reason);
+    this.end({ code: CLOSE.bye, reason }, new WireError(`this connection was given up: ${reason}`, "closed"));
   }
 
   /** Dials and waits for the relay's `hello`. */
@@ -298,6 +316,7 @@ export class Link {
   }
 
   private receive(text: string): void {
+    if (this.isClosed) return;
     const parsed = parseRelayFrame(text);
     // Frames that do not parse are ignored: the relay is not trusted to send good ones.
     if (!parsed.ok) return;
@@ -530,6 +549,7 @@ export class Connection {
         if (this.byeOnStop !== undefined) link.send({ t: "bye", ended: this.byeOnStop.ended });
         return link.close(CLOSE.bye, "stopped");
       }
+      const before = this.attempt;
       this.attempt = 0;
       this.link = link;
       this.armHeartbeat(link);
@@ -539,6 +559,8 @@ export class Connection {
       this.o.onState?.("open");
       for (const w of this.readyWaiters.splice(0)) w.resolve(link);
       const closed = await link.closed;
+      // A relay that greets and then leaves a request unanswered is dialled again as one that cannot be reached.
+      if (link.retired) this.attempt = before;
       this.link = undefined;
       const detail = `connection closed (code ${closed.code}${closed.reason === "" ? "" : `, ${relayText(closed.reason)}`})`;
       this.o.log(`wim: ${detail}`);

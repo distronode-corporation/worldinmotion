@@ -272,7 +272,7 @@ What each field of session.json is after a loss, and after a stop between the tw
 | Field | session.json lost | Stop between the copy and session.json |
 |---|---|---|
 | `v`, `sid`, `resume` | the copy's, always the same | the same in both |
-| `name`, `asked`, `origin`, `address`, `formerly` | the copy's; the relay gives `name` and `address` again at `ready` | the older ones, as after a stop before both writes; `ready` corrects `name` and `address` |
+| `name`, `asked`, `origin`, `address`, `formerly` | the copy's; the relay gives `name` and `address` again at `ready` | the older ones, as after a stop before both writes; `ready` corrects `name` and `address`. A rename is written as asked for first, in `formerly` |
 | `kind`, `cwd` | the copy's; the opener's own where it gives one | set again at the next open |
 | `rooms` | the copy's | the older list. A join is written before the relay is asked and a leave after its answer, so the list has every room the relay has this session in |
 | `leases`, `leaseUntil` | the copy's | the older ones, checked with the relay at `ready` |
@@ -497,7 +497,12 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
   queued, on its way or waiting here to be checked. So the session keeps the addresses it had
   (`formerly` in `session.json`, at most 16, each for as long as a message can still be fresh) and takes a
   message, or a CI notice, that names one and was sent before the address was given up. The same holds
-  when a `ready` gives it another name. An address it only asked for is never one of them.
+  when a `ready` gives it another name. An address it asked for in a rename is one of them from before the
+  relay is asked until that refuses it: with no answer, the relay may have done it. The next `ready` says
+  which name the session has. A 2.x relay then gives the old one back; mail it took for the other still arrives.
+- **A join, a leave, a rename or a question for the session's own row that is not answered in time** ends the
+  connection at once. The relay's answers do not say which request they are for, so a late one would be taken
+  for the next one's. The next connection comes at once, and after that later each time, as for a relay that cannot be reached.
 - **A file whose reads fail** (or the folder of the parked messages) is never taken as an empty one. In the spool, the list of unread items ends
   before it, so nothing is taken past it, and it is neither deleted nor receipted; a parked one ends the
   retry. Housekeeping looks again at each pass. After 10 minutes in which every read failed it is given

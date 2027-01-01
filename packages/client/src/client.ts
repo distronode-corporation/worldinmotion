@@ -104,6 +104,8 @@ const FRAME_ATTEMPTS = 3;
 
 /** How many of its former addresses a session remembers, the newest. */
 const FORMERLY_MAX = 16;
+/** `until` of an address this session asked for while it is not known whether it has it (rename). */
+const ASKED_FOR = Number.MAX_SAFE_INTEGER;
 
 /** The backoff before a held frame is brought again (inboundFailed): first, and at most. */
 const RETRY_FIRST_MS = 1000;
@@ -420,6 +422,11 @@ export function heldForAgentLine(to: string, id: string): string {
 /** The notice for a session the relay gave another name than the one it had or asked for. */
 export function renamedLine(was: string, now: string): string {
   return `this session's address is ${now}, not ${was}: another session on this device holds that name. Give peers ${now}; messages sent to ${was} do not reach this session.`;
+}
+
+/** The notice for a session whose rename was done at the relay, and the answer never came. */
+export function lateRenameLine(was: string, now: string): string {
+  return `this session's address is ${now}, no longer ${was}: the relay did the rename that it had not answered. Give peers ${now}.`;
 }
 
 /** The notice for a session that got back the name it asked for, after the relay had given it `name-N`. */
@@ -1364,15 +1371,18 @@ export class MeshSession extends EventEmitter {
 
   /**
    * What to save along with the address `next`: the one it takes the place of, if this session had one,
-   * beside those before it. Each is kept for as long as a message sent to it can still be fresh.
+   * beside those before it, one that was only asked for among them. Each is kept for as long as a message
+   * sent to it can still be fresh.
    */
   private giveUp(next: string): { formerly?: FormerAddress[] } {
-    const old = this.state.address;
-    if (old === undefined || old === next) return {};
+    const { address: old, formerly } = this.state;
+    const asked = formerly?.some((f) => f.until === ASKED_FOR) === true;
+    if (!asked && (old === undefined || old === next)) return {};
     const now = this.now() + this.relayOffset;
-    const before = (this.state.formerly ?? []).filter((f) => f.address !== old && f.address !== next && f.until > now - LIMITS.messageMaxAgeMs);
     // A sender's clock may be ahead of the relay's by this much.
-    return { formerly: [...before, { address: old, until: now + LIMITS.authSkewMs }].slice(-FORMERLY_MAX) };
+    const until = now + LIMITS.authSkewMs;
+    const before = (formerly ?? []).filter((f) => f.address !== old && f.address !== next && f.until > now - LIMITS.messageMaxAgeMs).map((f) => ({ ...f, until: Math.min(f.until, until) }));
+    return { formerly: [...before, ...(old === undefined || old === next ? [] : [{ address: old, until }])].slice(-FORMERLY_MAX) };
   }
 
   get roster(): Roster {
@@ -1642,14 +1652,16 @@ export class MeshSession extends EventEmitter {
     // With `ownName`, from the first name it is given on. One an earlier version named otherwise stays as it is.
     const own = this.o.ownName === true && (this.state.address === undefined || asked === this.state.name);
     const { restored } = this.state;
-    await this.save({ name: ready.name, asked: own ? ready.name : asked, address, ...this.giveUp(address), cursor: Math.max(this.state.cursor, ready.cursor), restored: undefined });
+    const renamed = this.state.formerly?.some((f) => f.address === address && f.until === ASKED_FOR) === true;
+    await this.save({ name: ready.name, asked: own ? ready.name : asked, address, ...(renamed ? this.renamedTo(ready.name) : {}), ...this.giveUp(address), cursor: Math.max(this.state.cursor, ready.cursor), restored: undefined });
     // The relay gave another name (another session on this device holds the one asked for): the
     // agent must learn its own address, or it gives peers one that does not reach it (issue #36).
     // The stranded sessions first: that notice names this session's address too.
     await this.lookForRenamed(ready.peers);
     if (this.stranded.length > 0) this.strandedNotice();
     if (restored !== undefined || this.missed !== undefined) this.sayLost(restored, ready.peers);
-    if (address !== was) this.noticeLater(this.address, ready.name === asked ? reclaimedLine(was, address) : renamedLine(was, address));
+    if (renamed) this.noticeLater(this.address, lateRenameLine(was, address));
+    else if (address !== was) this.noticeLater(this.address, ready.name === asked ? reclaimedLine(was, address) : renamedLine(was, address));
     if ((this.takenOver || this.resumedFrom !== undefined) && !this.claimTold) this.claimNotice(link);
     this.checkLeases(link);
     this.peers.clear();
@@ -2200,7 +2212,7 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
-   * Drops the connection after the current backoff (1 s, doubling to 5 min, back to 1 s once a
+   * Drops the connection a frame is held on after the current backoff (1 s, doubling to 5 min, back to 1 s once a
    * frame is acked), so a held frame is delivered again without waiting for a reconnect.
    */
   private retryLater(): void {
@@ -2209,7 +2221,7 @@ export class MeshSession extends EventEmitter {
     this.retryDelay = Math.min(RETRY_MAX_MS, delay * 2);
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
-      this.link?.close(CLOSE.bye, "trying a message that could not be handled again");
+      this.heldLink?.close(CLOSE.bye, "trying a message that could not be handled again");
     }, delay);
     this.retryTimer.unref();
   }
@@ -4916,13 +4928,25 @@ export class MeshSession extends EventEmitter {
       const link = await this.ready();
       const me = this.roster.devices.find((d) => d.id === this.device.id)!;
       const want = `${name}@${me.name}`;
-      const answer = (await link.request({ t: "rename", name }, (f) => (f.t === "peer" && f.peer.address === want) || errorFor("rename")(f), this.answerMs)) as RelayFrame;
-      if (answer.t === "error") throw relayRefusal("rename refused", answer);
-      // The first name is kept across renames, so a restart that asks for it again finds this session
-      // (renamedHere). `asked` is saved at every ready, which this waited for.
-      await this.save({ name, asked: name, address: want, ...this.giveUp(want), origin: this.state.origin ?? this.state.asked! });
+      // Written first, as a room is: without an answer, mail that the relay took for the new name is this session's too.
+      const formerly = this.state.formerly ?? [];
+      await this.save({ formerly: [...formerly.filter((f) => f.address !== want), { address: want, until: ASKED_FOR }].slice(-FORMERLY_MAX) });
+      const answer = await this.askInTurn(link, { t: "rename", name }, (f) => f.t === "peer" && f.peer.sid === this.sid && f.peer.address === want);
+      if (answer.t === "error") {
+        await this.save({ formerly });
+        throw relayRefusal("rename refused", answer);
+      }
+      await this.save({ name, address: want, ...this.renamedTo(name), ...this.giveUp(want) });
       return want;
     });
+  }
+
+  /**
+   * What a rename to `name` saves beside it. The first name is kept across renames, so a restart that asks for
+   * it again finds this session (renamedHere). `asked` is saved at every ready, which a rename waits for.
+   */
+  private renamedTo(name: string): { asked: string; origin: string } {
+    return { asked: name, origin: this.state.origin ?? this.state.asked! };
   }
 
   /**
@@ -4980,7 +5004,7 @@ export class MeshSession extends EventEmitter {
           throw error;
         });
       }
-      const answer = (await link.request({ t: "room.join", room }, (f) => (f.t === "room.joined" && f.room === room) || errorFor("room.join")(f), this.answerMs)) as RelayFrame;
+      const answer = await this.askInTurn(link, { t: "room.join", room }, (f) => f.t === "room.joined" && f.room === room);
       if (answer.t === "error") {
         // `room_limit` is said of a room it is not in. Another refusal leaves one listed before as it was.
         if (!listed || answer.code === "room_limit") await this.save({ rooms: this.state.rooms.filter((r) => r !== room) });
@@ -4994,7 +5018,7 @@ export class MeshSession extends EventEmitter {
   leaveRoom(room: string): Promise<void> {
     return this.inRooms(room, async () => {
       const link = await this.ready();
-      const answer = (await link.request({ t: "room.leave", room }, (f) => (f.t === "peer" && f.peer.sid === this.sid && !f.peer.rooms.includes(room)) || errorFor("room.leave")(f), this.answerMs)) as RelayFrame;
+      const answer = await this.askInTurn(link, { t: "room.leave", room }, (f) => f.t === "peer" && f.peer.sid === this.sid && !f.peer.rooms.includes(room));
       if (answer.t === "error") throw relayRefusal(`could not leave ${room}`, answer);
       await this.save({ rooms: this.state.rooms.filter((r) => r !== room) });
     });
@@ -5009,6 +5033,19 @@ export class MeshSession extends EventEmitter {
     const run = this.rooming.then(change);
     this.rooming = run.catch(ignore);
     return run;
+  }
+
+  /**
+   * The one way to ask in `roomTurn`: `frame`'s answer, or the relay's refusal of it. Neither names the request
+   * it is for. So when none comes in time the connection ends, or a late one would be taken for the next one's.
+   */
+  private async askInTurn(link: Link, frame: { t: string; [field: string]: unknown }, match: (f: RelayFrame) => boolean): Promise<RelayFrame> {
+    try {
+      return await link.request(frame, (f) => match(f) || errorFor(frame.t)(f), this.answerMs);
+    } catch (error) {
+      if ((error as WireError).code === "timeout") link.retire(`${frame.t} was not answered in time`);
+      throw error;
+    }
   }
 
   /** The rooms that the relay said on this connection this session is not in: asked once for each. */
@@ -5033,7 +5070,7 @@ export class MeshSession extends EventEmitter {
       if (link === undefined) throw unsure("not connected");
       if (this.notIn.link !== link) this.notIn = { link, rooms: new Set() };
       if (rooms.every((r) => this.notIn.rooms.has(r))) return false;
-      const answer = await link.request({ t: "rename", name: this.state.name }, (f) => (f.t === "peer" && f.peer.sid === this.sid) || errorFor("rename")(f), this.answerMs).catch((e: unknown) => Promise.reject(unsure((e as Error).message)));
+      const answer = await this.askInTurn(link, { t: "rename", name: this.state.name }, (f) => f.t === "peer" && f.peer.sid === this.sid).catch((e: unknown) => Promise.reject(unsure((e as Error).message)));
       if (answer.t !== "peer") throw unsure(relayText((answer as ErrorFrame).message));
       await this.save({ rooms: answer.peer.rooms });
       if (listed()) return true;

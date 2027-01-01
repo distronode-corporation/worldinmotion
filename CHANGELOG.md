@@ -175,6 +175,9 @@ body line with a bracket.
 - **Mail for a room is not lost when a session stops just as it joins.** The session writes the room down before it asks the
   relay, and leaves it on its list until the relay confirms a leave. Before, the relay could have it in a room that it did not
   list, and it dropped what came there. For mail to a room that it does not list, it now asks the relay before it drops anything.
+- **A rename or a room join that the relay answers too late no longer confuses the next one.** The late answer was taken for that
+  of the next request, and mail to a new name that the relay had already given was dropped. Now the session connects again, gets the
+  mail for both names, and says so when it has the new name after all.
 - **A held message approved in two terminals at once is delivered once.** That is for a session that no program runs. The second
   terminal waits for the first and then says that the message is not held. Before, both delivered it. An
   approval given again after one that stopped half way also no longer delivers twice when a stored message

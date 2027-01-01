@@ -6,7 +6,7 @@
 // that had the session a moment before can have sent one more message, or ended it, since any earlier
 // read: a message number used twice makes the receiver drop the second message.
 
-import { ulid } from "@worldinmotion/protocol";
+import { LIMITS, ulid } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -325,31 +325,151 @@ describe("a session whose key is known", () => {
   };
   const waiting = (w: Awaited<ReturnType<typeof world>>): number => (w.relay.relay(w.mesh) as unknown as { store: { queueCount(sid: string): number } }).store.queueCount(w.old.sid);
 
-  it("gets the mail of a room that a late refusal of another one took off its list", async () => {
-    const w = await world("key");
-    const o = { ...sessionOpts(w.one, w.mesh, w.relay, { name: "one-key" }), sessionKey: "k", answerMs: 300 };
-    const s = await MeshSession.open(o);
+  /** `s` again, which waits no longer than `answerMs` for an answer. */
+  const hasty = async (w: Awaited<ReturnType<typeof world>>, o: Partial<SessionOptions> = {}) => {
+    const s = await MeshSession.open({ ...sessionOpts(w.one, w.mesh, w.relay, { name: "one-key" }), sessionKey: "k", answerMs: 300, ...o });
     cleanup.push(() => s.stop());
-    await ready(s);
+    return ready(s);
+  };
+  /** Keeps back the relay's frames that `which` picks; the function given lets them come, late, on the connections they were for. */
+  const keepBack = (w: Awaited<ReturnType<typeof world>>, which: (frame: string) => boolean) => {
+    const late: Array<() => void> = [];
+    w.relay.toClient = (frame, conn) => (which(frame) ? void late.push(() => w.relay.relays.get(w.mesh)!.conns.get(conn)?.socket.deliver(frame)) : frame);
+    return () => {
+      w.relay.toClient = undefined;
+      for (const comes of late.splice(0)) comes();
+    };
+  };
+
+  it("takes no late refusal for the answer to its next join", async () => {
+    const w = await world("key");
+    const s = await hasty(w);
     await s.joinRoom("#ops");
     const { limits } = w.relay.relay(w.mesh) as unknown as { limits: { roomsPerSession: number } };
     const most = limits.roomsPerSession;
     limits.roomsPerSession = 1;
-    let late: string | undefined;
-    w.relay.toClient = (frame) => (frame.includes('"room_limit"') ? void (late = frame) : frame);
+    const first = await s.ready();
+    const waits = first.wait(() => false, 20_000).catch((e: unknown) => e);
+    const late = keepBack(w, (frame) => frame.includes('"room_limit"'));
     await expect(s.joinRoom("#extra")).rejects.toThrow("in time");
-    w.relay.toClient = undefined;
-    w.relay.toRelay = (frame) => {
-      if (frame.startsWith('{"t":"room.join"')) w.relay.inject(w.mesh, late!);
-      return frame;
-    };
-    await expect(s.joinRoom("#ops")).rejects.toThrow("could not join #ops");
-    w.relay.toRelay = undefined;
+    // Over at once, for who waits on it too.
+    expect([first.isOpen, ((await waits) as Error).message]).toEqual([false, "this connection was given up: room.join was not answered in time"]);
+    w.relay.toRelay = (frame) => (frame.startsWith('{"t":"room.join"') && late(), frame);
+    expect(await s.joinRoom("#ops")).toContain(s.address);
+    expect(await s.ready()).not.toBe(first);
+    await expect(s.joinRoom("#extra")).rejects.toThrow("could not join #extra");
     limits.roomsPerSession = most;
-    expect([s.state.rooms.includes("#ops"), inRoom(w)]).toEqual([false, ["#ops"]]);
-    await w.peer.send("#ops", "AFTER THE LATE REFUSAL");
-    await comes(s, "AFTER THE LATE REFUSAL");
-    expect((await s.files.load())!.rooms).toEqual(["#ops"]);
+    expect([(await s.files.load())!.rooms, inRoom(w)]).toEqual([["#ops"], ["#ops"]]);
+  }, 30_000);
+
+  it("takes no late answer to a leave for the answer to its question, after a second request without one", async () => {
+    const w = await world("key");
+    const s = await hasty(w);
+    for (const room of ["#ops", "#quiet"]) await s.joinRoom(room);
+    s.state = { ...s.state, rooms: ["#ops"] };
+    const late = keepBack(w, (frame) => frame.startsWith('{"t":"room.joined"') || (frame.startsWith('{"t":"peer"') && frame.includes(s.sid)));
+    await expect(s.leaveRoom("#ops")).rejects.toThrow("in time");
+    await expect(s.joinRoom("#ops")).rejects.toThrow("in time");
+    w.relay.toRelay = (frame) => (frame.startsWith('{"t":"rename"') && late(), frame);
+    await w.peer.send("#quiet", "AFTER TWO WITHOUT AN ANSWER");
+    await comes(s, "AFTER TWO WITHOUT AN ANSWER");
+    expect([[...s.state.rooms].sort(), inRoom(w).sort()]).toEqual([["#ops", "#quiet"], ["#ops", "#quiet"]]);
+  }, 30_000);
+
+  // A 2.x relay does not look at what waits: it gives the name that the client comes back with.
+  describe.each(["this relay", "a 2.x relay"] as const)("whose rename was done at %s, without an answer", (which) => {
+    it.each(["queued", "on its way", "taken", "none"] as const)("gets all mail, and has one true address (mail to the new name: %s)", async (mail) => {
+      const w = await world("key");
+      const s = await hasty(w);
+      if (which === "a 2.x relay") (w.relay.relay(w.mesh) as unknown as { mailToName: () => boolean }).mailToName = () => false;
+      const late = keepBack(w, (frame) => (frame.startsWith('{"t":"peer"') && frame.includes(s.sid)) || frame.includes('"t":"deliver"') && mail !== "taken");
+      w.relay.toRelay = (frame) => (frame.startsWith('{"t":"ack"') && mail === "on its way" ? undefined : frame);
+      await w.peer.send("one-key@one", "TO THE OLD NAME");
+      const renamed = s.rename("writer").catch((e: unknown) => e);
+      const row = () => (w.relay.relay(w.mesh) as unknown as { store: { getSession(sid: string): { name: string } } }).store.getSession(s.sid).name;
+      await until(() => row() === "writer");
+      await w.peer.listPeers();
+      if (mail === "queued") {
+        w.relay.down = true;
+        w.relay.toClient = undefined;
+        expect(((await renamed) as Error).message).toContain("in time");
+        await until(() => s.link === undefined);
+        await until(async () => (await w.peer.listPeers()).some((p) => p.address === "writer@one" && p.status === "offline"));
+      }
+      if (mail !== "none") await w.peer.send("writer@one", "TO THE NEW NAME");
+      expect(((await renamed) as Error).message).toContain("in time");
+      w.relay.toRelay = undefined;
+      late();
+      w.relay.down = false;
+      await s.ready(10_000);
+      await comes(s, "TO THE OLD NAME");
+      if (mail !== "none") await comes(s, "TO THE NEW NAME");
+      const kept = which === "this relay" && (mail === "queued" || mail === "on its way");
+      const is = kept ? "writer" : "one-key";
+      expect([s.address, row(), s.state.asked, s.state.origin]).toEqual([`${is}@one`, is, is, kept ? "one-key" : undefined]);
+      await until(async () => (await notices(s)).length === (kept ? 1 : 0));
+      if (kept) expect((await notices(s))[0]).toContain("this session's address is writer@one, no longer one-key@one: the relay did the rename that it had not answered. Give peers writer@one.");
+      await w.peer.listPeers();
+      await w.peer.send(s.address, "TO THE ONE IT HAS");
+      await comes(s, "TO THE ONE IT HAS");
+      expect(await s.rename("author")).toBe("author@one");
+      await w.peer.listPeers();
+      await w.peer.send("author@one", "AFTER THE NEXT RENAME");
+      await comes(s, "AFTER THE NEXT RENAME");
+      // None is kept for longer than its mail can come.
+      expect(s.state.formerly!.every((f) => f.until <= Date.now() + 2 * LIMITS.authSkewMs)).toBe(true);
+    }, 30_000);
+  });
+
+  it("is not renamed back by the question for its rooms", async () => {
+    const w = await world("key");
+    const s = await hasty(w);
+    await s.joinRoom("#ops");
+    s.state = { ...s.state, rooms: [] };
+    const late = keepBack(w, (frame) => frame.startsWith('{"t":"peer"') && frame.includes(s.sid));
+    const renamed = s.rename("writer").catch((e: unknown) => e);
+    await w.peer.send("#ops", "IN THE ROOM");
+    await until(async () => (await w.peer.listPeers()).some((p) => p.address === "writer@one"));
+    await w.peer.send("writer@one", "TO THE NEW NAME");
+    expect(((await renamed) as Error).message).toContain("in time");
+    late();
+    for (const text of ["IN THE ROOM", "TO THE NEW NAME"]) await comes(s, text);
+    expect([s.address, s.state.rooms]).toEqual(["writer@one", ["#ops"]]);
+  }, 30_000);
+
+  it("keeps its name and its former ones when a rename is refused", async () => {
+    const w = await world("key");
+    const s = await hasty(w);
+    const other = await openSession(w.one, w.mesh, w.relay, { name: "taken", sessionKey: "other" });
+    cleanup.push(() => other.stop());
+    await s.rename("writer");
+    const { formerly } = s.state;
+    await expect(s.rename("taken")).rejects.toThrow("rename refused");
+    expect([s.address, s.state.formerly]).toEqual(["writer@one", formerly]);
+  }, 30_000);
+
+  it("dials a relay that greets it and never answers its question ever more slowly, and is back at once when it does", async () => {
+    const w = await world("key");
+    const log: string[] = [];
+    const waits = () => log.flatMap((l) => /reconnecting in (\d+) ms/.exec(l)?.[1] ?? []).map(Number);
+    const s = await hasty(w, { answerMs: 50, reconnectMs: 200, random: () => 1, log: (l: string) => void log.push(l) });
+    await s.joinRoom("#ops");
+    s.state = { ...s.state, rooms: [] };
+    w.relay.toRelay = (frame) => (frame.startsWith('{"t":"rename"') ? undefined : frame);
+    const from = performance.now();
+    await w.peer.send("#ops", "ASKED FOR IN VAIN");
+    await until(() => waits().length === 4, 10_000);
+    expect(waits()).toEqual([0, 200, 400, 800]);
+    expect(performance.now() - from).toBeGreaterThan(600 + 4 * 50);
+    w.relay.toRelay = undefined;
+    await comes(s, "ASKED FOR IN VAIN");
+    // Held on a connection that is gone: that closes no later one.
+    const link = await s.ready();
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    expect([link.isOpen, s.link === link]).toEqual([true, true]);
+    w.relay.dropAll();
+    await until(() => waits().length === 5);
+    expect(waits().at(-1)).toBe(0);
   }, 30_000);
 
   it("gets the mail of a room joined by an earlier version, which writes no copy, when session.json is lost", async () => {

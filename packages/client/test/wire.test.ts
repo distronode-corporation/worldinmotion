@@ -150,6 +150,24 @@ describe("Link", () => {
     expect(seen).toEqual(["pong"]);
   });
 
+  it("is over at once when it is given up, whatever the socket still does", async () => {
+    const { dialer, socks } = fake(() => undefined);
+    const { link } = await Link.open(dialer, "ws://x");
+    // As a socket whose other side is gone: no close event comes for a long time.
+    socks[0]!.close = () => undefined;
+    const seen: string[] = [];
+    link.on((f) => seen.push(f.t));
+    const pending = expect(link.wait((f) => f.t === "pong", 5000)).rejects.toMatchObject({ code: "closed", message: "this connection was given up: too late" });
+    link.retire("too late");
+    expect([link.isOpen, await link.closed]).toEqual([false, { code: 1000, reason: "too late" }]);
+    await pending;
+    socks[0]!.push(JSON.stringify({ t: "pong" }));
+    await new Promise((r) => setTimeout(r, 5));
+    (socks[0] as unknown as { shut(code: number, reason: string): void }).shut(1006, "");
+    expect([seen, await link.closed]).toEqual([[], { code: 1000, reason: "too late" }]);
+    expect(() => link.send({ t: "ping" })).toThrow(/not connected/);
+  });
+
   it("has caught up only once the relay answered what this very call asked", async () => {
     const asked: { key: string }[] = [];
     const { dialer, socks } = fake((sent) => void asked.push(JSON.parse(sent) as { key: string }));
