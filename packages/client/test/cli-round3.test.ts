@@ -150,6 +150,33 @@ describe("one-off sends", () => {
     }
   });
 
+  it("waits no longer for a receipt, or for the watch, when the clock is set back meanwhile", async () => {
+    const relay = new RelayHarness();
+    const { devices, mesh } = await makeMesh(relay, ["one", "two"]);
+    await (await openSession(devices[1]!, mesh, relay, { name: "peer" })).stop();
+    const back = (): void => {
+      const now = Date.now;
+      vi.spyOn(Date, "now").mockImplementation(() => now() - 3_600_000);
+    };
+    const t = term(devices[0]!.root, relay);
+    const waited = run(t, "send", "peer@two", "hi", "--wait", "300ms", "--as", "other");
+    await until(() => t.out.some((l) => l.startsWith("Waiting up to ")), 3000);
+    back();
+    const stop = setTimeout(() => t.stop.abort(), 3000);
+    const began = performance.now();
+    expect(await waited).toBe(0);
+    expect(performance.now() - began).toBeLessThan(2500);
+    clearTimeout(stop);
+    vi.restoreAllMocks();
+    const w = await watcher(devices[0]!, mesh, relay, "cli", false);
+    const h = term(devices[0]!.root, relay, { handoverMs: 400 });
+    const handed = run(h, "send", "peer@two", "hi");
+    await until(async () => (await fs.readdir(w.files.controlDir).catch(() => [])).some((n) => n.startsWith("send-")), 3000);
+    back();
+    expect(await handed).toBe(1);
+    expect(said(h)).toMatch(/did not take the send/);
+  });
+
   it("says the outcome is unknown when the request it would withdraw is busy, as when the watch is taking it", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);

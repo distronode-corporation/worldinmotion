@@ -83,6 +83,8 @@ body line with a bracket.
 - **`wim send` no longer says that a running `wim watch` did not take a message that it sent.** When the watch
   took it at the very end of the wait, both sides thought that they had removed the request, and trying again
   sent the message twice. The command now says that the outcome is unknown.
+- **`wim send --wait`, `--wait-idle` and `wim wait-idle` end at their timeout when the clock is set back.** So does the
+  wait for a running `wim watch` to take a send. `wim wait-idle` also ends when its watch lapsed.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.

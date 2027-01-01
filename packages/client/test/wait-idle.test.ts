@@ -8,11 +8,12 @@
 // not know), 2 on the timeout.
 
 import { LIMITS } from "@worldinmotion/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { commandUsage, WAIT_IDLE_EXIT } from "../src/cli.ts";
 import { MeshSession } from "../src/client.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import type { SpoolItem } from "../src/spool.ts";
+import type { Watches } from "../src/watches.ts";
 import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, run, said, sessionOpts, term, until, type Term } from "./helpers.ts";
 
 const open: MeshSession[] = [];
@@ -108,6 +109,45 @@ describe("wim wait-idle", () => {
     clock.offset += 3_600_000;
     expect(await waited).toBe(WAIT_IDLE_EXIT.timeout);
     expect(t.out.at(-1)).toBe("no finished notice within 1h for worker@two");
+  });
+
+  it("exits 2 at the timeout also when the clock is set back", async () => {
+    const { t, clock } = await mesh();
+    const waited = run(t, "wait-idle", "worker@two", "--timeout", "300ms");
+    await waiting(t);
+    clock.offset -= 3_600_000;
+    const stop = setTimeout(() => t.stop.abort(), 3000);
+    expect(await waited).toBe(WAIT_IDLE_EXIT.timeout);
+    clearTimeout(stop);
+  });
+
+  it("exits 2 once its last watch lapsed, as no notice comes then, and passes over the lapse of an older wait's", async () => {
+    for (const any of [false, true]) {
+      const { t } = await mesh(["a", "b"]);
+      let s: MeshSession | undefined;
+      const arm = MeshSession.prototype.notifyWhenIdle;
+      const spy = vi.spyOn(MeshSession.prototype, "notifyWhenIdle").mockImplementation(async function (this: MeshSession, to) {
+        s = this;
+        return arm.call(this, to);
+      });
+      const waited = run(t, "wait-idle", "a@two,b@two", "--json", ...(any ? ["--any"] : []));
+      await until(() => s !== undefined, 5000);
+      let watches: Array<{ of: string; until: number }> = [];
+      await until(async () => (watches = await (s as unknown as { watches: Watches }).watches.open()).length === 2, 5000);
+      spy.mockRestore();
+      const lapse = (of: string, off = 0): boolean => s!.emit("watch", { of, end: "lapsed", until: watches.find((w) => w.of === of)!.until + off, quiet: true });
+      lapse("a@two", -1000);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(t.out).toEqual([]);
+      lapse("a@two");
+      if (any) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(t.out).toEqual([]);
+        lapse("b@two");
+      }
+      expect(await waited).toBe(WAIT_IDLE_EXIT.timeout);
+      expect(JSON.parse(t.out.at(-1)!)).toEqual({ end: "timeout", waiting: any ? ["b@two"] : ["a@two", "b@two"] });
+    }
   });
 
   it("--json says the timeout too", async () => {

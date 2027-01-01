@@ -644,8 +644,8 @@ export function armRefusedWhy(code: string): string {
  * What ended a watch, emitted as `watch` once its notice is in the spool (`wim wait-idle` reads
  * it): the watched session's idle notice came (`why` when the relay said a reason this version
  * knows), the relay refused the arm (`code`; `of` is unset when which arm is not known), or the
- * watch lapsed. `until` is when the watch the idle notice closed would have lapsed, so a wait can
- * tell its own arm from an older one of the session. `quiet`: the notice may not start a turn.
+ * watch lapsed. `until` is when the watch the idle notice closed would have lapsed, or the one that
+ * did lapsed, so a wait can tell its own arm from an older one of the session. `quiet`: the notice may not start a turn.
  * `item` is the spooled notice.
  */
 export type WatchEnd = { of?: string; end: "idle" | "refused" | "lapsed"; quiet: boolean; why?: IdleWhy; code?: string; until?: number; item: SpoolItem };
@@ -2901,7 +2901,7 @@ export class MeshSession extends EventEmitter {
     for (const w of await this.watches.lapse()) {
       this.armsInFlight.delete(w.of);
       this.unsentArms.delete(w.of);
-      await this.watchNotice(w.of, `no idle notice came for ${w.of} within 12 hours of the arm, so the watch lapsed and no notice will come for it. Arm it again if this session still needs to know.`, undefined, true, { of: w.of, end: "lapsed" });
+      await this.watchNotice(w.of, `no idle notice came for ${w.of} within 12 hours of the arm, so the watch lapsed and no notice will come for it. Arm it again if this session still needs to know.`, undefined, true, { of: w.of, end: "lapsed", until: w.until });
     }
   }
 

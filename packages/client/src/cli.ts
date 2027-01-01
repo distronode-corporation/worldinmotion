@@ -2018,16 +2018,17 @@ async function waitForReceipts(
   pause: (to: string) => Promise<HeldBreaker | undefined>,
   onHeld: (to: string, b: HeldBreaker | undefined) => void,
 ): Promise<Map<string, string>> {
-  const until = Date.now() + ms;
+  // By a clock that setting the time does not move, as every wait here.
+  const until = performance.now() + ms;
   const told = new Set<string>();
   const heldAt = new Map<string, number>();
   for (;;) {
     const got = lastReceipts(await read());
     for (const to of wanted.filter((a) => got.get(a) === "held" && !told.has(a))) {
-      if (!heldAt.has(to)) heldAt.set(to, Date.now());
+      if (!heldAt.has(to)) heldAt.set(to, performance.now());
       const b = await pause(to);
       // Said once the pause is known, or once it has had time to come.
-      if (b === undefined && Date.now() - heldAt.get(to)! < PAUSE_GRACE_MS) continue;
+      if (b === undefined && performance.now() - heldAt.get(to)! < PAUSE_GRACE_MS) continue;
       told.add(to);
       onHeld(to, b);
     }
@@ -2037,7 +2038,7 @@ async function waitForReceipts(
 }
 
 function waitedEnough(got: ReadonlyMap<string, string>, wanted: readonly string[], until: number, signal: AbortSignal): boolean {
-  return wanted.every((to) => isFinal(got.get(to))) || Date.now() > until || signal.aborted;
+  return wanted.every((to) => isFinal(got.get(to))) || performance.now() > until || signal.aborted;
 }
 
 async function send(ctx: Ctx): Promise<number> {
@@ -2260,17 +2261,25 @@ class IdleWait {
     const { ctx, o } = this;
     const all = o.any ? "any of" : "each of";
     if (!o.json) ctx.io.out(`Waiting up to ${o.timeoutText} for ${all} ${[...this.pending].join(", ")} to finish (Ctrl-C stops waiting). A finished notice is the relay's word that a turn ended, not proof the work is done.`);
+    // By both clocks, whichever gets there first: the time may be set back, and the steady one may
+    // stand still while the machine sleeps.
     const deadline = ctx.io.now() + o.timeoutMs;
+    const until = performance.now() + o.timeoutMs;
     let unnamed = 0;
     for (;;) {
       for (const e of this.ends.splice(0)) {
-        // An address of an older wait of this session, which the client armed again at `ready`,
-        // or a lapse: a watch of this wait lapses no sooner than its deadline (the timeout is at
-        // most a watch's 12 hours), so the deadline below ends the wait first or in this pass.
+        // An address of an older wait of this session, which the client armed again at `ready`.
         // An idle notice that closed a watch this wait did not arm (an older wait's, kept by the
-        // relay while this session was offline) says nothing about the turn this wait is for.
-        if (e.end === "lapsed" || (e.of !== undefined && !this.pending.has(e.of))) continue;
-        if (e.end === "idle" && e.until !== this.until.get(e.of!)) continue;
+        // relay while this session was offline) says nothing about the turn this wait is for, nor does a
+        // lapse of one.
+        if (e.of !== undefined && !this.pending.has(e.of)) continue;
+        if (e.end !== "refused" && e.until !== this.until.get(e.of!)) continue;
+        if (e.end === "lapsed") {
+          // No notice comes for it any more: the clock was set on, or the machine slept.
+          if (!o.any || this.pending.size === 1) return this.timedOut();
+          this.pending.delete(e.of!);
+          continue;
+        }
         if (e.end === "idle") {
           const why = e.why === undefined ? "it is idle or has ended" : IDLE_WHY[e.why]!;
           const quiet = e.quiet ? " (a quiet notice: it would not start an agent turn, as that device is not trusted, is paused, or is past the loop breaker's limits)" : "";
@@ -2291,12 +2300,14 @@ class IdleWait {
         if (!o.any || unnamed >= this.pending.size) return WAIT_IDLE_EXIT.refused;
       }
       if (ctx.io.signal.aborted) return STOPPED;
-      if (ctx.io.now() >= deadline) {
-        this.line(`no finished notice within ${o.timeoutText} for ${[...this.pending].join(", ")}`, { end: "timeout", waiting: [...this.pending] });
-        return WAIT_IDLE_EXIT.timeout;
-      }
+      if (ctx.io.now() >= deadline || performance.now() >= until) return this.timedOut();
       await new Promise((r) => setTimeout(r, 100));
     }
+  }
+
+  private timedOut(): number {
+    this.line(`no finished notice within ${this.o.timeoutText} for ${[...this.pending].join(", ")}`, { end: "timeout", waiting: [...this.pending] });
+    return WAIT_IDLE_EXIT.timeout;
   }
 }
 
@@ -2364,7 +2375,7 @@ async function handOver(
   const id = ulid(ctx.io.now());
   await writeAtomic(pathJoin(watcher.controlDir, `send-${id}.json`), JSON.stringify(request), ctx.fsEnv);
   const answerPath = pathJoin(watcher.controlDir, `send-${id}.done.json`);
-  const until = Date.now() + (ctx.io.handoverMs ?? 15_000);
+  const until = performance.now() + (ctx.io.handoverMs ?? 15_000);
   for (;;) {
     const answer = (await whileBusy(() => readJson(answerPath), ctx.fsEnv.platform)) as
       | (SendAnswer & { ok: boolean; error?: string })
@@ -2376,7 +2387,7 @@ async function handOver(
       // A watch from before `claude` existed names no live tabs.
       return { id: answer.id, results: answer.results, live: answer.live, claude: answer.claude, unprotected: answer.unprotected, no_prekey: answer.no_prekey, standby: answer.standby };
     }
-    if (Date.now() > until) {
+    if (performance.now() > until) {
       const requestPath = pathJoin(watcher.controlDir, `send-${id}.json`);
       // The watch removes the request as it takes it, so a request still there was never taken.
       // Withdrawn by removing it; one that cannot be removed was taken, or is being taken just now.
