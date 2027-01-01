@@ -84,6 +84,7 @@ Read the update notes at the end before you update a relay you host, or only som
   wait-idle` end at their timeout, a dead connection is noticed within 90 seconds, and a night watch alert that
   no session takes is phoned on time, with the right time to ring and to wait for a key. `wim
   wait-idle` also ends when its 12 hours are over.
+- **A message that names a device list nobody has no longer makes the client ask the relay for it without end.**
 - **`wim history` shows a receipt that came very fast also with a small `--limit`.**
 - **An emoji with a skin tone that is joined to another one is shown whole to agents on Node 26.** Before, it came apart with
   `<U+200D>` in the middle.
