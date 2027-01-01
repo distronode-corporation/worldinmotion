@@ -97,7 +97,8 @@ body line with a bracket.
   to answer, leases' names, running pauses or how to take a session back. Nor does it forget
   how to take a session back that another process is using just then.
 - **Your signed approval is not used up while the held message cannot be read.** It waits up to 10 minutes. After
-  that the message stays held, and the log says to decide it again.
+  that the message stays held, and the log says to decide it again. It also waits while it is not known whether the
+  message was delivered already, as do approvals and resumes without a signature and the release after a pause.
 - **A very long branch or folder name with an emoji no longer hides the whole session card** from other devices.
 - **`wim test` passes in a temporary directory with a space in its name.**
 - **Ctrl-C ends `wim run` also when the agent ignores it.** Before, it could wait for ever.

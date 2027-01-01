@@ -148,8 +148,11 @@ describe("a file that cannot be read for now", () => {
   }, 20_000);
 
   /** `b` with what `a` sent held, and a decision on it that counts as the signer's. */
-  async function decided(texts: string[], verdict: "approve" | "resume") {
-    const { a, b } = await pair(false);
+  async function decided(texts: string[], verdict: "approve" | "resume", more: Partial<SessionOptions> = {}) {
+    const { a, b: first, session } = await pair(false);
+    await first.stop();
+    // Passes run when a test asks for one.
+    const b = await session(1, "b", { tickMs: 3_600_000, ...more });
     for (const t of texts) await a.send("b@two", t);
     await until(async () => (await b.held.count()) === texts.length);
     if (verdict === "resume") for (const i of await b.held.list()) await b.held.add({ ...i, reason: "breaker" });
@@ -214,6 +217,109 @@ describe("a file that cannot be read for now", () => {
     }
     expect(await delivered()).toEqual(ids);
     expect(await b.held.count()).toBe(0);
+  });
+
+  /** `b` with something in its spool that cannot be read, so whether the held ones were delivered is not known. */
+  async function unsure(w: Awaited<ReturnType<typeof decided>>) {
+    const { b, inner } = w;
+    await b.spool.write({ kind: "notice", from: "x", device: "", id: ulid(), at: Date.now(), rendered: "earlier" });
+    const readable = unreadable("/spool/000000000001.json");
+    const look = b as unknown as { settleDelivered(): Promise<void>; onQueue(fn: () => Promise<void>): Promise<void> };
+    await look.onQueue(() => look.settleDelivered());
+    const pass = async (): Promise<void> => {
+      await b.tick();
+      await look.onQueue(() => Promise.resolve());
+    };
+    return { readable, pass, used: vi.spyOn(inner, "firstUse") };
+  }
+
+  it.each(["approve", "resume"] as const)("in the spool: a signed %s is not used up while it is not known what was delivered, and is carried out then", async (verdict) => {
+    const w = await decided(["one"], verdict);
+    const { b, ids, d, inner } = w;
+    const { readable, pass, used } = await unsure(w);
+    await inner.applyDecision(d);
+    await pass();
+    expect(used).not.toHaveBeenCalled();
+    expect(await b.held.count()).toBe(1);
+    readable();
+    await pass();
+    expect(used).toHaveBeenCalledTimes(1);
+    expect(await b.held.count()).toBe(0);
+    expect(await w.delivered()).toEqual(ids);
+  });
+
+  it("in the spool: a signed refusal needs no such look", async () => {
+    const w = await decided(["one"], "approve");
+    const { used } = await unsure(w);
+    vi.spyOn(w.inner, "checked").mockReturnValue({ ...w.d, verdict: "refuse" });
+    await w.inner.applyDecision(w.d);
+    expect(used).toHaveBeenCalledTimes(1);
+    expect(await w.b.held.count()).toBe(0);
+  });
+
+  it("in the spool: a signed resume given to the session says why it waits", async () => {
+    const logs: string[] = [];
+    const w = await decided(["one"], "resume", { log: (l) => void logs.push(l) });
+    Object.defineProperty(w.b, "signed", { value: true });
+    const { used } = await unsure(w);
+    expect(await w.b.resumePeer("a@one", w.d)).toBe(0);
+    expect(used).not.toHaveBeenCalled();
+    expect(logs.filter((l) => l.includes("its resume waits"))).toEqual([expect.stringMatching(/^wim: whether the held messages from a@one were delivered already is not known, as .*000000000001\.json cannot be read now: its resume waits for that$/)]);
+  });
+
+  it.each(["approve", "resume"] as const)("in the spool: the mark %s that the person left waits too", async (mark) => {
+    const w = await decided(["one"], "resume");
+    const { readable, pass } = await unsure(w);
+    await w.b.held.mark(w.ids[0]!, mark);
+    await pass();
+    expect(await fs.readdir(w.b.files.heldDir)).toContain(`${w.ids[0]!}.${mark}`);
+    readable();
+    await pass();
+    expect(await w.delivered()).toEqual(w.ids);
+    expect(await fs.readdir(w.b.files.heldDir)).toEqual([]);
+  });
+
+  it("in the spool: a resume that another command left waits too, and the pause stands", async () => {
+    const w = await decided(["one"], "resume");
+    const { readable, pass } = await unsure(w);
+    await fs.mkdir(w.b.files.controlDir, { recursive: true });
+    await fs.writeFile(join(w.b.files.controlDir, "resume-a@one"), "");
+    await pass();
+    expect(await fs.readdir(w.b.files.controlDir)).toEqual(["resume-a@one"]);
+    readable();
+    await pass();
+    expect(await w.delivered()).toEqual(w.ids);
+    expect(await fs.readdir(w.b.files.controlDir)).toEqual([]);
+  });
+
+  it("in the spool: a cool-down that ended releases what it held once it is known what was delivered", async () => {
+    const w = await decided(["one"], "resume");
+    const { b, ids } = w;
+    const pause = { ...pauseOf((await b.held.get(ids[0]!))!.device, "a@one"), auto: true, until: Date.now() - 1 };
+    const inner = b as unknown as { breaker: { restore(p: PauseRow): void; kept(): unknown[] }; pauseFrom: Map<string, unknown> };
+    await b.mesh.updateConfig((c) => ({ ...c, policy: { ...c.policy, [pause.peer]: "deliver" } }));
+    await b.held.add({ ...(await b.held.get(ids[0]!))!, pause });
+    const { readable, pass } = await unsure(w);
+    inner.breaker.restore(pause);
+    inner.pauseFrom.set(pause.peer, { from: "a@one", told: new Set(), announced: true });
+    await pass();
+    expect(inner.breaker.kept()).toHaveLength(1);
+    readable();
+    await pass();
+    expect(inner.breaker.kept()).toEqual([]);
+    expect(await w.delivered()).toEqual(ids);
+  });
+
+  it("with the record of the decisions used: a signed one is kept for a later pass", async () => {
+    const w = await decided(["one"], "approve");
+    await fs.writeFile(join(w.b.mesh.dir, "decisions.used"), "{}");
+    const readable = unreadable("decisions.used");
+    await w.inner.applyDecision(w.d);
+    expect(failed).toBe(1);
+    expect(await w.b.held.count()).toBe(1);
+    readable();
+    await until(async () => (await w.b.tick(), (await w.b.held.count()) === 0));
+    expect(await w.delivered()).toEqual(w.ids);
   });
 
   it("with a signed decision: it is not used up", async () => {

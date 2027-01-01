@@ -128,7 +128,8 @@ type ParkedRow = { name: string; path: string; msg: SendFrame | undefined };
  */
 function inSentOrder(rows: readonly ParkedRow[]): ParkedRow[] {
   const sender = ({ msg }: ParkedRow): string => JSON.stringify([msg?.from?.device, msg?.from?.sid]);
-  const left = [...rows].sort((a, b) => (a.msg?.seq ?? 0) - (b.msg?.seq ?? 0));
+  const place = ({ msg }: ParkedRow): number => msg?.seq ?? 0;
+  const left = [...rows].sort((a, b) => place(a) - place(b));
   return rows.map((row) => left.splice(left.findIndex((l) => sender(l) === sender(row)), 1)[0]!);
 }
 
@@ -3789,7 +3790,7 @@ export class MeshSession extends EventEmitter {
     try {
       return await useDecision(join(this.o.mesh.dir, "decisions.used"), `${this.sid} ${d.n}`, d.at + DECISION_TTL_MS + DECISION_SKEW_MS, this.now(), this.o.env);
     } catch (error) {
-      throw new ClientError(`${NEEDS_SIGNER}: the record of decisions acted on cannot be read (${(error as Error).message}), so decision ${d.n} is not taken`, "needs_signer");
+      throw Object.assign(new ClientError(`${NEEDS_SIGNER}: the record of decisions acted on cannot be read (${(error as Error).message}), so decision ${d.n} is not taken`, "needs_signer"), { cause: error });
     }
   }
 
@@ -3813,9 +3814,11 @@ export class MeshSession extends EventEmitter {
     }
     const covered = await this.coveredBy(d);
     if (covered === undefined) return;
-    const first = await this.firstUse(d).catch((error: unknown) => (error as Error).message);
+    const first = await this.firstUse(d).catch((error: unknown) => error as Error);
+    // Not read or written for now (a damaged record is no such fault): the decision is not used up, and waits.
+    if (first instanceof Error && localFault(first.cause)) return this.held.leaveDecision(d);
     if (first !== true) {
-      this.log(`wim: a decision file for held messages: ${first === false ? `decision ${d.n} was acted on already (a copy)` : first}; nothing changed`);
+      this.log(`wim: a decision file for held messages: ${first === false ? `decision ${d.n} was acted on already (a copy)` : first.message}; nothing changed`);
       return;
     }
     for (const line of covered.without) this.log(line);
@@ -3827,12 +3830,13 @@ export class MeshSession extends EventEmitter {
   /**
    * The held items that the signed decision `d` covers, read before it is used up. While one cannot be
    * read, undefined: the decision is left as a file for the next pass (applyDecision). After 10 minutes
-   * it is carried out without that one, with a line for the log in `without`.
+   * it is carried out without that one, with a line for the log in `without`. It is left the same way for as
+   * long as it is not known which held items were delivered (uncertain): none would be released.
    */
   private async coveredBy(d: Decision): Promise<{ items: HeldItem[]; without: string[] } | undefined> {
     const mine = new Map<string, HeldItem>();
     const without: string[] = [];
-    let waits = false;
+    let waits = d.verdict !== "refuse" && (await this.uncertain()) !== undefined;
     // Each in every pass, so that the 10 minutes of several run together.
     for (const { id } of d.items) {
       try {
@@ -3926,6 +3930,7 @@ export class MeshSession extends EventEmitter {
   private settleDelivered(): Promise<void> {
     const run = this.sweeping.then(async () => {
       const { ids, unreadable } = await this.held.deliveredIn(this.spool);
+      if (unreadable !== undefined && unreadable !== this.unsettled) this.log(`wim: what is held stays held: whether it was delivered already is not known, as ${unreadable} cannot be read now; tried again in each pass`);
       this.unsettled = unreadable;
       const names = new Set(await listDir(this.files.heldDir));
       for (const id of new Set([...ids, ...this.spooled])) {
@@ -4005,7 +4010,8 @@ export class MeshSession extends EventEmitter {
       const covered = await this.coveredBy(d);
       // As for a session in another process: it is carried out at a later pass, and counts nothing now.
       if (covered === undefined) {
-        this.log(`wim: a held message from ${sanitizeForDisplay(peer)} cannot be read now: its resume waits for it, for 10 minutes at most`);
+        const from = sanitizeForDisplay(peer);
+        this.log(this.unsettled === undefined ? `wim: a held message from ${from} cannot be read now: its resume waits for it, for 10 minutes at most` : `wim: whether the held messages from ${from} were delivered already is not known, as ${this.unsettled} cannot be read now: its resume waits for that`);
         return 0;
       }
       if (!(await this.firstUse(d))) throw new ClientError(`${NEEDS_SIGNER}: decision ${d.n} was acted on already`, "needs_signer");
@@ -4023,6 +4029,11 @@ export class MeshSession extends EventEmitter {
   private async resumeNow(peer: string, by: DecidedBy, only?: readonly HeldItem[], before?: number): Promise<number> {
     const device = this.roster.devices.find((d) => d.name === peer.slice(peer.indexOf("@") + 1));
     if (device === undefined) return 0;
+    // A resume another command left (or a mark) would lift the pause and release nothing: left again for the next pass.
+    if (by === "file" && (await this.uncertain()) !== undefined) {
+      await writeAtomic(join(this.files.controlDir, `resume-${peer}`), "", this.o.env);
+      return 0;
+    }
     const pause = this.breaker.kept().find((p) => p.peer === device.id);
     if (before === undefined || (pause !== undefined && pause.at <= before)) {
       this.breaker.resume(device.id);
@@ -4046,6 +4057,8 @@ export class MeshSession extends EventEmitter {
    * there, in this session and in the device's other sessions, as `wim held resume` does.
    */
   private async applyMark(id: string, mark: Mark): Promise<void> {
+    // Nothing is released meanwhile, so the mark is left again, as below.
+    if (mark !== "refuse" && (await this.uncertain()) !== undefined) return this.held.mark(id, mark);
     const read = await this.held.get(id).then((item) => ({ item }), () => undefined);
     // Not read now: the mark was taken, so it is left again for the next pass.
     if (read === undefined) return this.held.mark(id, mark);
@@ -4126,7 +4139,8 @@ export class MeshSession extends EventEmitter {
    */
   private async releaseDue(): Promise<Set<string>> {
     const delivered = new Set<string>();
-    for (;;) {
+    // A cool-down's release is used up once it is taken: it waits until held items can be released.
+    while (this.unsettled === undefined) {
       const due = this.breaker.takeDue();
       if (due.length === 0) return delivered;
       const taken = due.map((p) => ({ p, record: this.pauseFrom.get(p.peer)! }));
@@ -4134,6 +4148,7 @@ export class MeshSession extends EventEmitter {
       await this.savePauses();
       for (const { p, record } of taken) await this.autoRelease(p, record, delivered);
     }
+    return delivered;
   }
 
   /** Puts a release on the inbound queue from the housekeeping pass, unless one already waits there. */

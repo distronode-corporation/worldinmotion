@@ -466,6 +466,10 @@ that needs a secret key. What it does and does not protect is SECURITY-MODEL sec
     on" and names the file. Nothing else tells the person.
   - A signed decision waits in the same way while a held message it covers cannot be read. Given up, it is
     carried out for the others; that message stays held, to be decided again.
+  - While a spool file cannot be read, it may be a held item that was delivered just before a stop. So nothing
+    held is released, the log says so once, and a signed approval or resume, a mark, a resume another command left
+    and the release after a cool-down all wait for it unused. An item that the spool, the relayed box or its mark
+    shows as delivered is taken out of `held/`, by its name, also when its own file cannot be read.
   - An unread item is moved to the relayed box. `inbox` returns it from there if it can be read later; it
     starts no turn, and its sender gets no `delivered`.
   - A parked message stays where it is. Once a later message of the same sender is taken, it is refused if
