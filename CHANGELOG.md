@@ -126,6 +126,9 @@ body line with a bracket.
   `repo-digest/collect` from the new kit (`wim agent init --kit`) to get this.
 - **A worker's damaged job ledger counts as the day's limit reached, whatever is damaged.** One with a day
   that is no date started the count at zero.
+- **On the hosted relay, a device that vanished is shown offline within about 6 minutes again.** Each time the
+  relay paused and woke, the silent time was counted from the start, so a frozen client could look connected
+  for hours and senders saw `routed`.
 
 ### Security
 

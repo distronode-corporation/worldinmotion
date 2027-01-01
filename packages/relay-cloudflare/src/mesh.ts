@@ -38,10 +38,11 @@ const DAY = 86_400_000;
 
 /**
  * What a socket carries through hibernation: the relay connection id (stable for the socket's
- * life), the mesh id it dialled, and relay-core's `ConnState`. All are small JSON, well under the
- * 2 KiB attachment limit.
+ * life), the mesh id it dialled, relay-core's `ConnState`, and when it last sent a frame the object
+ * saw (absent on one from before it was kept here). All are small JSON, well under the 2 KiB
+ * attachment limit.
  */
-export type Attachment = { id: string; mesh: string; state: ConnState };
+export type Attachment = { id: string; mesh: string; state: ConnState; seen?: number };
 
 type SocketConn = Conn & { ws: WebSocket };
 
@@ -72,9 +73,6 @@ export class MeshDurableObject extends DurableObject<Env> {
   /** The mesh id held in SQLite, once found (a mesh, once it exists, never stops existing). */
   private saved: string | undefined;
   private readonly conns = new WeakMap<WebSocket, SocketConn>();
-  /** When each socket last sent a frame the object saw, since this instance woke. */
-  private readonly seen = new WeakMap<WebSocket, number>();
-  private readonly woke = Date.now();
   /** The configuration the relay was built with. */
   private settings!: CfRelayConfig;
   /** Since when no session has been online (idle expiry only): undefined until read, null for in use. */
@@ -117,9 +115,8 @@ export class MeshDurableObject extends DurableObject<Env> {
     }
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
-    this.seen.set(server, Date.now());
     // Synchronous from accept to onOpen, so no other event ever sees the socket without its state.
-    server.serializeAttachment({ id: crypto.randomUUID(), mesh, state: null });
+    server.serializeAttachment({ id: crypto.randomUUID(), mesh, state: null, seen: Date.now() });
     relay.onOpen(this.conn(server), { source });
     await this.serial(() => this.settle());
     return new Response(null, { status: 101, webSocket: client });
@@ -134,7 +131,7 @@ export class MeshDurableObject extends DurableObject<Env> {
         ws.close(CLOSE.textOnly, "text frames only");
         this.relay().onClose(conn);
       } else {
-        this.seen.set(ws, Date.now());
+        ws.serializeAttachment({ ...attachment(ws), seen: Date.now() } satisfies Attachment);
         const relay = this.relay();
         const reserved = await this.precheck(ws, message);
         relay.onMessage(conn, message);
@@ -231,8 +228,7 @@ export class MeshDurableObject extends DurableObject<Env> {
           getState: (c) => attachment((c as SocketConn).ws).state,
           setState: (c, state) => {
             const ws = (c as SocketConn).ws;
-            const { id, mesh } = attachment(ws);
-            ws.serializeAttachment({ id, mesh, state } satisfies Attachment);
+            ws.serializeAttachment({ ...attachment(ws), state } satisfies Attachment);
           },
           log: (event, fields) => console.log(JSON.stringify({ event, mesh: meshId, ...fields })),
           allowSource: () => this.allowed,
@@ -365,15 +361,16 @@ export class MeshDurableObject extends DurableObject<Env> {
   }
 
   /**
-   * Closes authenticated sockets that sent nothing for `STALE_MS`: no frame the object saw (or
-   * since it woke, after a hibernation), and no ping the runtime answered for it.
+   * Closes authenticated sockets that sent nothing for `STALE_MS`: no frame the object saw,
+   * before its last wake or since, and no ping the runtime answered for it.
    */
   private sweepStale(relay: MeshRelay, now: number): void {
     for (const ws of this.ctx.getWebSockets()) {
-      const phase = attachment(ws).state.phase;
-      if (phase === "pre" || phase === "closed") continue;
+      const at = attachment(ws);
+      if (at.state.phase === "pre" || at.state.phase === "closed") continue;
+      if (at.seen === undefined) ws.serializeAttachment({ ...at, seen: now } satisfies Attachment);
       const pinged = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
-      if (now - Math.max(this.seen.get(ws) ?? this.woke, pinged) <= STALE_MS) continue;
+      if (now - Math.max(at.seen ?? now, pinged) <= STALE_MS) continue;
       ws.close(CLOSE.goingAway, "no keepalive");
       relay.onClose(this.conn(ws));
     }
