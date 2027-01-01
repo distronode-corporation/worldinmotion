@@ -152,7 +152,13 @@ export class HeldBox {
     for (const name of (await listFiles(this.dir)).sort()) {
       if (!/^[0-9A-Z]{26}\.decision$/.test(name)) continue;
       const path = join(this.dir, name);
-      const raw = await readJson(path).catch(() => undefined);
+      let raw: unknown;
+      try {
+        raw = await readJson(path);
+      } catch (error) {
+        // One that cannot be read now waits for the next pass too. A damaged one goes, and is refused.
+        if ((error as NodeJS.ErrnoException).code !== undefined) continue;
+      }
       if (await tryRemove(path, this.env)) out.push(raw);
     }
     return out;
