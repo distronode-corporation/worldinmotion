@@ -89,6 +89,9 @@ body line with a bracket.
   computer can open. It names the first entry that is wrong and changes nothing. The default directory,
   in your user profile, is used as before. If yours was open to someone you do not trust, revoke the
   device and set it up again ([docs/configuration.md](docs/configuration.md#the-state-directory)).
+- **The client carries no `ws` older than 8.23.4.** It had a second copy, 8.23.1, from the library
+  `wim bot` uses for Gemini, with four published denial-of-service advisories. wim does not open a
+  WebSocket with that copy; its own connections already used 8.23.4.
 
 ## [2.3.0] - 2026-12-26
 
