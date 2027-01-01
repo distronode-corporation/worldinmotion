@@ -171,6 +171,8 @@ body line with a bracket.
   cannot be read: the message stays held, and the command says which file it could not read.
 - **A second result for one `ask` is in the inbox.** When two results came before the sending was over, the second was
   confirmed to its sender and shown to nobody.
+- **An emoji with a skin tone that is joined to another one is shown whole to agents on Node 26.** Before, it came apart
+  with `<U+200D>` in the middle, because of a fault in the regular expressions of Node 26.15.1.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.
