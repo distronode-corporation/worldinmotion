@@ -458,9 +458,9 @@ export class SqlStore implements MeshStore {
   }
 
   putJoin(row: JoinRow): void {
+    // REPLACE, not an upsert: the row gets a new rowid, which is the order `joins` reads.
     this.run(
-      `INSERT INTO joins (mesh, invite, device, body, exp) VALUES (?, ?, ?, ?, ?) ON CONFLICT (mesh, invite) DO UPDATE SET
-       device = excluded.device, body = excluded.body, exp = excluded.exp`,
+      "INSERT OR REPLACE INTO joins (mesh, invite, device, body, exp) VALUES (?, ?, ?, ?, ?)",
       row.invite,
       row.device,
       row.body,
@@ -473,7 +473,7 @@ export class SqlStore implements MeshStore {
   }
 
   joins(): JoinRow[] {
-    return this.all("SELECT invite, device, body, exp FROM joins WHERE mesh = ? ORDER BY exp").map(toJoin);
+    return this.all("SELECT invite, device, body, exp FROM joins WHERE mesh = ? ORDER BY rowid").map(toJoin);
   }
 
   getSession(sid: string): SessionRow | undefined {

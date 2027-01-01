@@ -76,10 +76,16 @@ $WIM_HOME/
     mesh.json            0600  relay URL, pinned roster {seq, hash}, my device id, policy
     rosters/<seq>.json         every verified roster
     invites/<inviteId>.json 0600  issued invites: secret, exp, auto-accept flag, `own` (the person
-                               said the new device is theirs: its admit sets `deliver`; never with
+                               said the new device is theirs: its admit sets `deliver`, unless
+                               the device also asked with an invite that is not; never with
                                auto-accept, never in the code), used
     codex-desktop-wake-<name>.lock  the process id of the `wim codex desktop-wake` that runs for the session
                                <name>: only one does, and a lock whose process is gone is taken over
+    joins.lock                 held while a session saves a join request, so only one tells the person of it
+    joins-dropped.json   0600  notes of requests dropped for newer ones (at most 16 are kept) while their
+                               invite was open: invite, device id, name, expiry; at most 64. An admission
+                               counts them; when they cannot be read, or were too many, it gives no
+                               own-device trust. A note goes once its invite is over
     codex-headless-<name>.json  the Codex home whose `wim codex panel-wake --mode headless` answers for the
                                session <name>, written by the first check and compared at each one; the
                                person deletes it to move the session

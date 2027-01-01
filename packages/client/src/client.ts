@@ -91,7 +91,7 @@ import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles,
 import { checkIn, endHeard, openPoll, pollFile, pollNow, type CheckIn, type PollFile } from "./standby.ts";
 import { NeedsSigner } from "./keyring.ts";
 import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
-import { Invites, PendingJoins, screenJoin } from "./joins.ts";
+import { Invites, ownInvite, PendingJoins, screenJoin, type PendingRow } from "./joins.ts";
 import { SignerError } from "./signer.ts";
 import { keptInBox, mayStartTurn, Spool, type SpoolItem } from "./spool.ts";
 import { Watches, type Armed } from "./watches.ts";
@@ -519,6 +519,8 @@ const CAUGHT_UP_MS = 2000;
 const caughtUp = (link: Link): Promise<boolean> => link.caughtUp(CAUGHT_UP_MS);
 /** How long a stop that asks whether the session may end waits for a housekeeping pass: less than `wim mcp` gets to close. */
 const PASS_WAIT_MS = 2000;
+/** How long a stop waits for the person's notifications: a little more than their command may run. */
+const NOTIFY_WAIT_MS = 16_000;
 /** Whether `work`, which never fails, is over within `ms`. */
 const overWithin = (work: Promise<void>, ms: number): Promise<boolean> => {
   let timer: NodeJS.Timeout | undefined;
@@ -685,6 +687,17 @@ export class MeshSession extends EventEmitter {
   private readonly answerMs: number;
   private conn!: Connection;
   private inbound: Promise<void> = Promise.resolve();
+  /** The join requests received so far, being kept: beside the inbound queue, whose file downloads can take minutes. */
+  private joins: Promise<void> = Promise.resolve();
+  /**
+   * Those with no clear answer yet (takeJoin). `unread`: the last look could not examine it. `last`: the
+   * frames that came before it are handled, so a refusal is for good.
+   */
+  private readonly openJoins = new Map<JoinBody, { unread: boolean; last: boolean }>();
+  /** Those that passed but could not be saved, by invite and device: an admission counts them as if they were (decideJoin). */
+  readonly unsavedJoins = new Map<string, PendingRow & { body: JoinBody }>();
+  /** The person's notifications about them. */
+  private announcing: Promise<void> = Promise.resolve();
   /** The connection on which a delivered frame waits (for the signer, say); nothing more is taken or acked on it. */
   private heldLink: Link | undefined;
   /** Whether this session said it must be restarted to use the signer (notOpened). */
@@ -1321,6 +1334,11 @@ export class MeshSession extends EventEmitter {
     return this.inbound;
   }
 
+  /** Resolves once every join request received so far is kept (`wim devices pending`), without waiting for the frames before it. */
+  joinsKept(): Promise<void> {
+    return this.joins;
+  }
+
   /** Waits for the session to be connected. */
   ready(timeoutMs = 15_000): Promise<Link> {
     return this.conn.ready(timeoutMs);
@@ -1366,6 +1384,7 @@ export class MeshSession extends EventEmitter {
     await this.ticked;
     await this.beaten;
     await this.inbound;
+    if (!(await overWithin(this.announcing, NOTIFY_WAIT_MS))) this.log("wim: stopped waiting for join notifications");
     // The peers' prekeys those frames and the cards page carried, written into the mesh directory.
     await this.learning;
     try {
@@ -1623,9 +1642,9 @@ export class MeshSession extends EventEmitter {
         return;
       case "join.request":
         // `wim invite` decides these as they come; every session of an admin device also keeps
-        // one that passes the checks for `wim devices admit`, after the frames before it.
+        // one that passes the checks for `wim devices admit`.
         this.emit("join", f.join);
-        this.inbound = this.inbound.then(() => this.keepJoin(f.join)).catch((e: unknown) => this.log(`wim: join request not kept: ${(e as Error).message}`));
+        this.takeJoin(f.join);
         return;
       // Cards (SPEC section 17) only annotate peer rows: never spooled, never a wake.
       case "cards": {
@@ -1654,22 +1673,101 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
-   * Keeps a join request for the person (SPEC section 5): only one for an invite this device
-   * issued that passes every check a person is not needed for. Its comparison code is not kept:
-   * the person types it from the new device's screen.
+   * Keeps a join request at once, beside the frames that came before it. One that is refused is checked
+   * again after them: a roster among them can have freed its name. `settled` and `stop` wait for both.
+   * An admission meanwhile checks it too (recheckJoins). One that could not be examined stays open.
    */
-  private keepJoin(body: JoinBody): Promise<void> {
-    // Chained rather than awaited, so each decision sits in a plain function (see publishCard).
-    return screenJoin(new Invites(this.o.mesh, this.o.env, this.now), this.roster, body, this.now()).then((screened) => {
-      if (screened.outcome !== "ok") return undefined;
-      return new PendingJoins(this.o.mesh, this.o.env).save(body, screened.record.exp, this.now()).then((fresh) => this.announceJoin(fresh, screened.device.name));
+  private takeJoin(body: JoinBody): void {
+    this.openJoins.set(body, { unread: false, last: false });
+    this.joins = this.joins.then(() => this.forgetUnsaved()).then(() => this.lookAtJoin(body));
+    const early = this.joins;
+    this.inbound = this.inbound.then(() => early).then(() => {
+      const open = this.openJoins.get(body);
+      if (open === undefined) return undefined;
+      open.last = true;
+      return this.recheckJoins();
     });
   }
 
-  /** Tells the person about a join request kept for the first time; one kept before is not news. */
-  private announceJoin(fresh: boolean, name: string): Promise<void> | undefined {
-    if (!fresh) return undefined;
-    return this.o.notifier?.notify(`worldinmotion: a device named ${name} asks to join the mesh (wim devices pending)`);
+  /** One look at an open request: only a clear answer, kept or refused for good, closes it. */
+  private async lookAtJoin(body: JoinBody): Promise<void> {
+    const open = this.openJoins.get(body);
+    if (open === undefined) return;
+    // As it was when the look began: a later one goes by a newer roster.
+    const { last } = open;
+    const kept = await this.keepJoin(body).catch((e: unknown) => {
+      this.log(`wim: join request not kept: ${(e as Error).message}`);
+      return undefined;
+    });
+    open.unread = kept === undefined;
+    if (kept === true || (kept === false && last)) this.openJoins.delete(body);
+  }
+
+  /** Forgets the requests that could not be saved whose invite is expired, used or gone, or whose device is in the mesh or was revoked. */
+  private async forgetUnsaved(): Promise<void> {
+    const invites = new Invites(this.o.mesh, this.o.env, this.now);
+    for (const [key, row] of [...this.unsavedJoins]) {
+      const known = this.roster.devices.some((d) => d.id === row.id) || this.roster.revoked.includes(row.id);
+      if (known || row.exp <= this.now()) {
+        this.unsavedJoins.delete(key);
+        continue;
+      }
+      // An invite that cannot be read may still be open: the request stays.
+      const used = await invites.get(row.invite).then((r) => r === undefined || r.used, () => false);
+      if (used || row.exp <= this.now()) this.unsavedJoins.delete(key);
+    }
+  }
+
+  /**
+   * Looks again at the join requests with no clear answer yet, against the roster this session has by
+   * now, and keeps those that pass. Resolves as joinsKept, which it is part of.
+   */
+  recheckJoins(): Promise<void> {
+    this.joins = this.joins.then(async () => {
+      await this.forgetUnsaved();
+      for (const body of [...this.openJoins.keys()]) await this.lookAtJoin(body);
+    });
+    return this.joins;
+  }
+
+  /** The join requests that could not be examined at the last look: nobody knows yet what their invites say. */
+  unreadJoins(): JoinBody[] {
+    return [...this.openJoins].filter(([, open]) => open.unread).map(([body]) => body);
+  }
+
+  /**
+   * Keeps a join request for the person (SPEC section 5): only one for an invite this device
+   * issued that passes every check a person is not needed for. Its comparison code is not kept:
+   * the person types it from the new device's screen. Resolves once it is saved, or in `unsavedJoins` when it
+   * could not be, or false when it was refused. Rejects when it could not be examined.
+   */
+  private keepJoin(body: JoinBody): Promise<boolean> {
+    // Chained rather than awaited, so each decision sits in a plain function (see publishCard).
+    return screenJoin(new Invites(this.o.mesh, this.o.env, this.now), this.roster, body, this.now()).then((screened) => {
+      if (screened.outcome !== "ok") return false;
+      const { record, device } = screened;
+      const key = `${record.id}.${device.id}`;
+      return new PendingJoins(this.o.mesh, this.o.env).save(body, record.exp, this.now()).then(
+        (fresh) => {
+          this.unsavedJoins.delete(key);
+          this.announceJoin(fresh, device.name);
+          return true;
+        },
+        (e: unknown) => {
+          this.unsavedJoins.set(key, { name: device.name, id: device.id, invite: record.id, at: this.now(), exp: record.exp, own: ownInvite(record), body });
+          this.log(`wim: join request not kept: ${(e as Error).message}`);
+          return true;
+        },
+      );
+    });
+  }
+
+  /** Tells the person about a join request kept for the first time; one kept before is not news. Its command can take a while: only `stop` waits for it. */
+  private announceJoin(fresh: boolean, name: string): void {
+    const notifier = this.o.notifier;
+    if (!fresh || notifier === undefined) return;
+    const told = notifier.notify(`worldinmotion: a device named ${name} asks to join the mesh (wim devices pending)`).catch((e: unknown) => this.log(`wim: join request not announced: ${(e as Error).message}`));
+    this.announcing = Promise.all([this.announcing, told]).then(ignore);
   }
 
   /** Takes a prekey from a card or message header: known at once, written for siblings in the background. */

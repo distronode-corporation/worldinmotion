@@ -6,8 +6,11 @@ import { join } from "node:path";
 import { request } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
+  admitJoin,
   b64u,
   createGenesisRoster,
+  createInvite,
+  createJoin,
   deviceIdFromSignPub,
   generateDeviceKeys,
   makeDeviceRecord,
@@ -107,6 +110,35 @@ describe("relay-node", () => {
     writer.c.send(seal(roster, member, writer, ["root@admin"], 1, admin.id));
     expect((await root.c.nextOf("deliver"))["msg"]["from"]["session"]).toBe("writer");
     expect(r.lines[0]).toBe(`wim-relay listening on ${url}`);
+  });
+
+  it.each([
+    ["before", 1],
+    ["with", 2],
+    ["after", 3],
+  ])("answers a device's second join after a refused one, the first invite expiring %s the second", async (_when, hours) => {
+    const url = (await relay()).relayUrls[0]!;
+    const { admin, roster, root } = await mesh(url);
+    const newbox = device("newbox");
+    const at = Date.now();
+    const joinWith = async (exp: number) => {
+      const inv = createInvite({ relay: url, mesh: roster.mesh, pin: rosterRef(roster), now: at, exp });
+      root.c.send({ t: "invite.create", invite: inv.inviteId, exp });
+      await root.c.nextOf("invite.created");
+      const c = new Dial(`${url}/v1/${roster.mesh}`);
+      const nonce = (await c.next())["nonce"] as string;
+      const join = createJoin({ relay: url, mesh: roster.mesh, secret: inv.secret, pin: rosterRef(roster), exp, inviteId: inv.inviteId }, "newbox", newbox.keys, nonce);
+      c.send(join);
+      await root.c.nextOf("join.request");
+      return { c, join };
+    };
+    const refused = await joinWith(at + hours * 3_600_000);
+    refused.c.ws.close();
+    await refused.c.closed;
+    const second = await joinWith(at + 2 * 3_600_000);
+    const next = nextRoster(roster, { add: [admitJoin(second.join.device, at)] }, admin, at);
+    root.c.send({ t: "roster.publish", roster: next });
+    expect(await second.c.next()).toEqual({ t: "joined", chain: [roster, next], more: false });
   });
 
   it("keeps state across a restart on the same database and resumes the queue", async () => {
