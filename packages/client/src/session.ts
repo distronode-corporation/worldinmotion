@@ -5,7 +5,7 @@
 // One session's files: session.json (name, resume secret, cursor, rooms, seq), its liveness
 // lock, and the map that lets a restarted agent take its session back.
 
-import { b64u, isName, isUlid, randomBytes, sanitizeForDisplay, sha256, ulid, utf8 } from "@worldinmotion/protocol";
+import { b64u, isName, isUlid, parseJson, randomBytes, sanitizeForDisplay, sha256, ulid, utf8 } from "@worldinmotion/protocol";
 import { join } from "node:path";
 import { claimLock, FOREIGN_LOCK_STALE_MS, foreignLock, listDir, lockHeld, lockMine, readJson, readText, readUndamaged, refreshLock, releaseLock, removeFile, whileBusy, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import type { MeshFiles } from "./mesh.ts";
@@ -152,6 +152,12 @@ export function parseSessionState(raw: unknown): SessionState | undefined {
 }
 
 /**
+ * Why there is no state to go on from: no file, one that is not this session's state, or one that a
+ * newer version wrote. Only its version field (`v`, a number above this version's) says the last.
+ */
+export type NoState = "gone" | "damaged" | "newer";
+
+/**
  * A turn mark in the presence file, `idle <n>`, which `wim hook` writes at each turn end that lets
  * the agent stop: idle, and a new turn end whenever `n` changes. The plugin writes plain words.
  */
@@ -242,10 +248,25 @@ export class SessionFiles {
     return join(this.dir, "handover");
   }
 
-  async load(): Promise<SessionState | undefined> {
-    const s = parseSessionState(await readJson(this.statePath));
+  /** The saved state, or why there is none. Rejects when the file cannot be read now: it may be whole. */
+  async look(): Promise<SessionState | NoState> {
+    const text = await readText(this.statePath);
+    if (text === undefined) return "gone";
+    const parsed = parseJson(text);
+    const raw = parsed.ok ? (parsed.value as { v?: unknown } | null) : null;
+    const s = parseSessionState(raw ?? undefined);
     // One put in the wrong directory (a backup restored by hand) is not this session's: its lock is elsewhere.
-    return s?.sid === this.sid ? s : undefined;
+    if (s?.sid === this.sid) return s;
+    return typeof raw?.v === "number" && raw.v > 1 ? "newer" : "damaged";
+  }
+
+  /**
+   * The saved state, undefined when there is none to go on from (NoState): one damaged file stops no
+   * command that looks through every session. Rejects as `look` does.
+   */
+  async load(): Promise<SessionState | undefined> {
+    const s = await this.look();
+    return typeof s === "string" ? undefined : s;
   }
 
   async save(state: SessionState): Promise<void> {

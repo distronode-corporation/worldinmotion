@@ -92,13 +92,13 @@ async function pair(trust = true, more: Partial<Parameters<typeof openSession>[3
 }
 
 describe("session opening", () => {
-  it("rebuilds a keyed session whose state file is gone, and knows its address before ready", async () => {
+  it("makes a new session for a key whose session has no files, and knows its address before ready", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one"]);
     const files = new MeshFiles(devices[0]!.home.meshDir(mesh), FS);
     await new SessionKeys(files, FS, Date.now).remember("key:x", "01J0000000000000000000000Z", b64u.encode(new Uint8Array(32)));
     const s = await MeshSession.open({ ...sessionOpts(devices[0]!, mesh, relay, { name: "x" }), sessionKey: "key:x" });
-    expect(s.sid).toBe("01J0000000000000000000000Z");
+    expect(s.sid).not.toBe("01J0000000000000000000000Z");
     expect(s.address).toBe("x@one");
     await s.stop();
   });

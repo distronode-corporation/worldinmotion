@@ -6,12 +6,14 @@
 // that had the session a moment before can have sent one more message, or ended it, since any earlier
 // read: a message number used twice makes the receiver drop the second message.
 
+import { ulid } from "@worldinmotion/protocol";
 import { promises as fs } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
+import { fsOps } from "../src/fsx.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SessionFiles, SessionKeys } from "../src/session.ts";
-import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, sessionOpts, until } from "./helpers.ts";
+import { FS, LIVE_PID, makeMesh, openSession, RelayHarness, scratch, sessionOpts, until } from "./helpers.ts";
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -80,11 +82,17 @@ describe.each(Object.keys(WAYS))("a session taken back by its %s", (way) => {
     expect(await texts()).toContain("FROM THE OTHER");
   }, 30_000);
 
-  it("is left alone when it ended meanwhile, and an unreadable state opens nothing; neither keeps its lock", async () => {
+  it("is left alone when it ended meanwhile, and a state that cannot be read opens nothing; neither keeps its lock", async () => {
     const w = await world(way);
     const state = (await w.old.files.load())!;
-    w.before(() => fs.writeFile(w.old.files.statePath, "{"));
-    await expect(w.open()).rejects.toThrow("not valid JSON");
+    const read = fsOps.readFile;
+    w.before(async () => {
+      vi.spyOn(fsOps, "readFile").mockImplementation(async (path) => {
+        if (path === w.old.files.statePath) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+        return read(path);
+      });
+    });
+    await expect(w.open()).rejects.toThrow("EIO");
     vi.restoreAllMocks();
     expect(await w.old.files.holds()).toBe(false);
     await w.old.files.save(state);
@@ -97,15 +105,76 @@ describe.each(Object.keys(WAYS))("a session taken back by its %s", (way) => {
 });
 
 describe("a session whose key is known", () => {
-  it("is made again only when its state file is gone, not when that holds something else", async () => {
+  /** What the key `k` names now. */
+  const named = async (w: Awaited<ReturnType<typeof world>>) => (await new SessionKeys(w.old.mesh, FS, Date.now).lookup("k"))!.sid;
+  const went = { gone: (path: string) => fs.rm(path), damaged: (path: string) => fs.writeFile(path, '{"v":1,') };
+
+  it.each(["gone", "damaged"] as const)("starts anew when its state file is %s: the next messages arrive, and so does what waited at the relay", async (why) => {
     const w = await world("key");
-    await fs.writeFile(w.old.files.statePath, '{"v":2}');
-    await expect(w.open()).rejects.toThrow("not a session state this version can read");
-    expect(await w.old.files.holds()).toBe(false);
-    expect(await fs.readFile(w.old.files.statePath, "utf8")).toBe('{"v":2}');
-    await fs.rm(w.old.files.statePath);
-    expect((await w.open()).sid).toBe(w.old.sid);
+    // The peer has FIRST, sent as number 1 of the earlier session.
+    const texts = async (s: MeshSession) => JSON.stringify(await s.spool.unread());
+    await until(async () => (await texts(w.peer)).includes("FIRST"), 5000, "the first message");
+    expect((await w.peer.send("one-key@one", "WAITED")).results[0]!.status).toBe("queued");
+    await went[why](w.old.files.statePath);
+    const left = await fs.readdir(w.old.files.dir);
+    const s = await w.open();
+    s.start();
+    await s.ready(5000);
+    expect((await s.send("peer@two", "SECOND")).results[0]!.status).toBe("routed");
+    await until(async () => (await texts(w.peer)).includes("SECOND"), 5000, "the next message");
+    await until(async () => (await texts(s)).includes("WAITED"), 5000, "what waited");
+    expect(s.address).toBe("one-key@one");
+    expect(s.sid).not.toBe(w.old.sid);
+    expect(await named(w)).toBe(s.sid);
+    expect(await fs.readdir(w.old.files.dir)).toEqual(left);
+    const told = (await s.spool.unread()).filter((i) => i.kind === "notice").map((i) => i.rendered);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain(`the state of the earlier one is ${why}`);
+    expect(told[0]).toContain("Messages that waited for it at the relay come here");
+    expect(told[0]).toContain(w.old.files.dir);
   }, 30_000);
+
+  it("says which address stays with the earlier one when that did not go by the name asked for", async () => {
+    const w = await world("key");
+    const o = { ...sessionOpts(w.one, w.mesh, w.relay, { name: "one-key" }), sessionKey: "k" };
+    const renamed = await MeshSession.open(o);
+    renamed.start();
+    await renamed.ready(5000);
+    await renamed.rename("rev");
+    await renamed.stop();
+    await fs.rm(w.old.files.statePath);
+    const s = await w.open();
+    s.start();
+    await s.ready(5000);
+    expect([s.address, s.sid === w.old.sid]).toEqual(["one-key@one", false]);
+    await until(async () => JSON.stringify(await s.spool.unread()).includes("Messages to rev@one, the address of the earlier one, do not arrive here"), 5000, "the line");
+  }, 30_000);
+
+  it.each(["newer", "unreadable"] as const)("opens nothing when its state file is %s, and the key stays", async (why) => {
+    const w = await world("key");
+    const text = why === "newer" ? '{"v":2}' : await fs.readFile(w.old.files.statePath, "utf8");
+    await fs.writeFile(w.old.files.statePath, text);
+    const read = fsOps.readFile;
+    if (why === "unreadable") {
+      vi.spyOn(fsOps, "readFile").mockImplementation(async (path) => {
+        if (path === w.old.files.statePath) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+        return read(path);
+      });
+    }
+    await expect(w.open()).rejects.toThrow(why === "newer" ? "was written by a newer version of wim" : "EIO");
+    vi.restoreAllMocks();
+    expect(await w.old.files.holds()).toBe(false);
+    expect(await named(w)).toBe(w.old.sid);
+    expect(await fs.readFile(w.old.files.statePath, "utf8")).toBe(text);
+  }, 30_000);
+
+  it.each(['null', '"text"', '{"v":"2"}', '{"v":1}', '{"v":1,"v":2}', ""])("counts a state file with %j as damaged", async (text) => {
+    const files = new SessionFiles(new MeshFiles(await scratch("look"), FS), ulid(), FS);
+    expect(await files.look()).toBe("gone");
+    await fs.mkdir(files.dir, { recursive: true });
+    await fs.writeFile(files.statePath, text);
+    expect([await files.look(), await files.load()]).toEqual(["damaged", undefined]);
+  });
 
   it("is asked for again when it ended just after it was found", async () => {
     const w = await world("key");

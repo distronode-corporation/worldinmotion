@@ -485,6 +485,7 @@ class Ctx {
     if (kept === undefined && opts.keyed !== false && opts.sends !== true && s.isNew) this.ephemeral.add(s);
     return orStop(s, async () => {
       await this.connect(s, heard, opts.connectMs);
+      if (s.lostSaid !== undefined) this.io.err(`wim: ${s.lostSaid}`);
       if (opts.keyed !== false) await checkName(s, kept !== undefined, base.mesh, name, opts.own === true, keys, this.fsEnv);
       return this.saysFatal(s);
     });

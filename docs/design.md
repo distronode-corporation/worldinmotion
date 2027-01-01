@@ -239,8 +239,17 @@ When any of that is in doubt it goes offline as any other session does.
 
 Every way to take a session back (its session key, the two rules above, a claim) goes by the state read once the session's lock is held,
 never by the read that found it: its last holder can have sent one more message since, and a message
-number used twice makes the receiver drop the second message. A state file that cannot be read opens
-nothing; only for a known key does a missing one start the session again.
+number used twice makes the receiver drop the second message. A state file whose read fails opens
+nothing. One that is damaged (not JSON, or not this session's state) counts as none, so it stops no
+command that looks through the sessions.
+
+**When the state of a known key's session is gone or damaged,** its message numbers are lost, so a
+new session with a new id takes its place and the key. It asks for the name with the resume secret
+that the key kept: the relay then hands over the queue, the rooms and the leases of an offline session of that name.
+Mail for another name (the earlier one was `name-N`, or renamed) stays with the earlier id. One line
+says so, and names the earlier session's directory, which is left as it is: what it had received and
+not shown is in the files under `spool/` and `held/`. A state file whose version field (`v`) is above this
+version's was written by a newer version: the open is refused, and the key and the file stay.
 
 **A claim** takes over an offline name from any directory, and only when asked for: `--take` beside
 `--as <name>`, `WIM_TAKE=1` beside `WIM_NAME` (for `wim mcp`, too), or the MCP `rename` tool's

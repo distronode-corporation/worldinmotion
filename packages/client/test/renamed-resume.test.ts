@@ -538,16 +538,16 @@ describe("a reloaded panel takes back the session it renamed", () => {
     const [, b] = await twoRenamed(devices[0]!, mesh, relay, work);
     // Newest first: `b` is claimed, then the read under its lock fails.
     const claim = SessionFiles.prototype.claim;
-    const load = SessionFiles.prototype.load;
+    const look = SessionFiles.prototype.look;
     let claimed = false;
     vi.spyOn(SessionFiles.prototype, "claim").mockImplementation(async function (this: SessionFiles) {
       const got = await claim.call(this);
       if (this.sid === b.sid) claimed = got;
       return got;
     });
-    vi.spyOn(SessionFiles.prototype, "load").mockImplementation(async function (this: SessionFiles) {
+    vi.spyOn(SessionFiles.prototype, "look").mockImplementation(async function (this: SessionFiles) {
       if (this.sid === b.sid && claimed) throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" });
-      return load.call(this);
+      return look.call(this);
     });
     await expect(MeshSession.open(sessionOpts(devices[0]!, mesh, relay, { name: "proj", kind: "codex", cwd: work }))).rejects.toThrow(/EIO/);
     expect(claimed).toBe(true);

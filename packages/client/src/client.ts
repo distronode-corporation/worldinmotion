@@ -75,7 +75,7 @@ import { checkCiNotice, CI_BREAKER, CI_PARKED_MAX, ciBucket, ciFrom, CiKeys, ciL
 import { allRules, honouredRules, isPinned, readCiRulesFile, rulesFrame, type CiPins, type CiRule } from "./cirules.ts";
 import { credentialDirsFrom, homeCredentialDirs, mimeFor, saveReceived, secretsInFile, unsendable, wireFileName } from "./files.ts";
 import { SetupError } from "./errors.ts";
-import { ensureDir, FailedReads, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, readUndamaged, removeFile, tryRemove, tryTake, withLock, writeAtomic, writeId, writeJson, type FsEnv } from "./fsx.ts";
+import { ensureDir, FailedReads, listDir, LOCK_HEARTBEAT_MS, noFollow, openNoFollow, readJson, readText, readUndamaged, removeFile, tryRemove, tryTake, withLock, writeAtomic, writeJson, type FsEnv } from "./fsx.ts";
 import { checkDecision, covers, DECISION_SKEW_MS, DECISION_TTL_MS, heldDigest, NEEDS_SIGNER, unsignedRefusal, type Decision } from "./decisions.ts";
 import { HeldBox, useDecision, preview, takeMarks, type HeldItem, type KeylessFile, type Mark, type Verdict } from "./held.ts";
 import { expiredFeedLines, expiryText, policyNow } from "./feeds.ts";
@@ -90,7 +90,7 @@ import { countExpired, expiredLine } from "./expired.ts";
 import { PeerPrekeys, PrekeyStore } from "./prekeys.ts";
 import { isTrusted, noticeText, policyFor, policyLevel } from "./render.ts";
 import { receiverKey, SeenStore, SeqStore } from "./replay.ts";
-import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type FormerAddress, type SessionState } from "./session.ts";
+import { CLAIM_SHOWN_MS, IDLE_MARK, listSessions, newSessionState, SessionFiles, SessionKeys, type FormerAddress, type SessionState, type NoState } from "./session.ts";
 import { checkIn, endHeard, openPoll, pollFile, pollNow, type CheckIn, type PollFile } from "./standby.ts";
 import { NeedsSigner } from "./keyring.ts";
 import { PongBudget, PROBE, probeRows, type PingRow, type ProbeRow, type ProbeTarget } from "./ping.ts";
@@ -436,6 +436,18 @@ function counted(c: TakenCounts): string {
  */
 export function resumedLine(address: string, from: string, c: TakenCounts): string {
   return `this session's address is ${address}: it asked for ${from} and resumed ${address}, the offline session from this working directory that was renamed from ${from}, with its queue, rooms, history and leases. With it came ${counted(c)}. Give peers ${address}. Held items wait for the person on this device to approve or refuse (/wim, the Held view, or wim held list).`;
+}
+
+/** An earlier session whose state file is no state to go on from: its id, its directory and why. */
+export type LostState = { sid: string; dir: string; why: NoState };
+
+/**
+ * What is said once when a new session took the place of one whose state is lost. `still`: the address
+ * the relay has for that one yet, when it did not go by the name asked for. Nothing sent there comes here.
+ */
+export function lostLine(address: string, lost: LostState, still?: string): string {
+  const mail = still === undefined ? "Messages that waited for it at the relay come here" : `Messages to ${still}, the address of the earlier one, do not arrive here`;
+  return `${address} is a new session: the state of the earlier one is ${lost.why}, so it cannot go on. ${mail}. Its directory is left as it is: what it had received and not shown is in the files under spool and held there. ${lost.dir}`;
 }
 
 /** An offline session the same-project rule left alone (strandedLine): its address and unread messages on this device. */
@@ -919,6 +931,10 @@ export class MeshSession extends EventEmitter {
   private strandedNoticing: Promise<void> = Promise.resolve();
   /** Whether this session was taken over by the same-project rule; its inherited leases are told once (checkLeases). */
   private projectTaken = false;
+  /** The earlier session of this one's key whose state is lost, until the first `ready` said so (lostLine). */
+  private lost: LostState | undefined;
+  /** What a terminal command says about that itself, as no agent reads its session. */
+  lostSaid: string | undefined;
   /** Whether this process made the session, rather than taking an earlier one back. */
   private made = false;
   /** The lease check of the last `ready` (checkLeases), which `stop` waits for. */
@@ -1003,17 +1019,16 @@ export class MeshSession extends EventEmitter {
    * back, when another process runs it or the state is not one that `fits`. Every way to take a
    * session back goes by what this gives, never by an earlier read: a holder that stopped just before
    * wrote its last state after that. Going on from an older one would use a message number twice, and
-   * the receiver drops the second message as one it already has. So a state that cannot be read is an
-   * error, and the lock is given back. `gone` is the state to go on from when there is no state file.
+   * the receiver drops the second message as one it already has. So a state that cannot be read now is
+   * an error, and the lock is given back. `none` is told when there is no state to go on from.
    */
-  private static async hold(files: SessionFiles, fits: (s: SessionState) => boolean, gone?: SessionState): Promise<SessionState | undefined> {
+  private static async hold(files: SessionFiles, fits: (s: SessionState) => boolean, none?: (why: NoState) => void): Promise<SessionState | undefined> {
     if (!(await files.claim())) return undefined;
     let state: SessionState | undefined;
     try {
-      const read = (await files.load()) ?? gone;
-      // One that is there and is no session state this version knows is not gone.
-      if (read === gone && gone !== undefined && (await writeId(files.statePath)) !== undefined) throw new Error(`${files.statePath}: not a session state this version can read`);
-      if (read !== undefined && fits(read)) state = read;
+      const read = await files.look();
+      if (typeof read === "string") none?.(read);
+      else if (fits(read)) state = read;
     } finally {
       if (state === undefined) await files.release();
     }
@@ -1025,22 +1040,31 @@ export class MeshSession extends EventEmitter {
     const now = o.now ?? Date.now;
     const keys = new SessionKeys(o.mesh, o.env, now);
     let state = claimed;
+    let lost: LostState | undefined;
     const known = state !== undefined || o.sessionKey === undefined ? undefined : await keys.lookup(o.sessionKey);
     if (known !== undefined) {
       const kf = new SessionFiles(o.mesh, known.sid, o.env);
       const saved = await kf.load();
       // An ended session is only a tombstone at the relay; and taking the liveness lock is the
       // check that no other live process runs it.
-      const held = saved?.ended === true ? undefined : await MeshSession.hold(kf, (s) => s.ended !== true, { ...newSessionState(o.name, o.kind), sid: known.sid });
+      let none: NoState | undefined;
+      const held = saved?.ended === true ? undefined : await MeshSession.hold(kf, (s) => s.ended !== true, (why) => (none = why));
+      if (none === "newer") throw new SetupError(`${kf.statePath} was written by a newer version of wim than this one, which cannot go on with that session: update wim here`);
       if (held !== undefined) {
         state = { ...held, resume: known.resume, kind: o.kind };
+      } else if (none !== undefined) {
+        // Its message numbers are lost, and the receivers would drop what starts at the first one
+        // again under its id: a new session then. With the secret the key has kept, the relay hands the
+        // queue and the rooms of the session of this name over to the new id.
+        state = { ...newSessionState(o.name, o.kind), resume: known.resume };
+        lost = { sid: known.sid, dir: kf.dir, why: none };
       } else if (o.keyOnly === true && saved?.ended !== true && saved?.name === o.name) {
         throw new ClientError(`another live process runs the session ${o.name}`, "key_live");
       }
     }
     const project = state === undefined ? await MeshSession.sameProject(o) : undefined;
     state ??= project?.state;
-    const made = state === undefined;
+    const made = state === undefined || lost !== undefined;
     state ??= newSessionState(o.name, o.kind);
     // A saved session may have the kept name from before it was kept.
     state = { ...state, name: sessionName(state.name, o.kind), ...(o.cwd === undefined ? {} : { cwd: o.cwd }) };
@@ -1061,6 +1085,7 @@ export class MeshSession extends EventEmitter {
       if (o.sessionKey !== undefined) await keys.remember(o.sessionKey, state.sid, state.resume);
       const session = new MeshSession(o, files, state);
       session.takenOver = claimed !== undefined;
+      session.lost = lost;
       session.checking = await pollFile(files);
       session.oldMark = (await readText(files.presencePath).catch(ignore))?.trim();
       session.turnEnded = ended;
@@ -1607,6 +1632,7 @@ export class MeshSession extends EventEmitter {
     // The stranded sessions first: that notice names this session's address too.
     await this.lookForRenamed(ready.peers);
     if (this.stranded.length > 0) this.strandedNotice();
+    if (this.lost !== undefined) this.sayLost(this.lost, ready.peers);
     if (address !== was) this.noticeLater(this.address, ready.name === asked ? reclaimedLine(was, address) : renamedLine(was, address));
     if ((this.takenOver || this.resumedFrom !== undefined) && !this.claimTold) this.claimNotice(link);
     this.checkLeases(link);
@@ -1633,6 +1659,14 @@ export class MeshSession extends EventEmitter {
     // Never rejects: a damaged file reads as no watches, and sending an arm never throws.
     void this.resendArms(link);
     this.retryParkedLater();
+  }
+
+  /** Says once that this session took the place of one whose state is lost, and where its mail goes. */
+  private sayLost(lost: LostState, peers: readonly Peer[]): void {
+    this.lost = undefined;
+    const line = lostLine(this.address, lost, peers.find((p) => p.sid === lost.sid)?.address);
+    if (this.o.ownName === true && this.o.asks !== undefined) this.lostSaid = line;
+    else this.noticeLater(this.address, line);
   }
 
   /**

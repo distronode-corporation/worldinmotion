@@ -88,6 +88,40 @@ function sameMoment(): { firstIsThere: Promise<void> } {
   return { firstIsThere };
 }
 
+describe("a terminal session whose state file is no state", () => {
+  it("starts anew once when it is damaged, says so and prints what waited at the relay", async () => {
+    const { relay, mesh, one } = await waiting();
+    const files = filesOf(one, mesh);
+    const [old] = await named(files, NAME);
+    const before = (await listSessions(files)).length;
+    await fs.writeFile(old!.files.statePath, "{");
+    const t = term(one.root, relay);
+    expect(await run(t, "inbox", "--as", NAME)).toBe(0);
+    expect(said(t)).toContain("PEER TEXT");
+    expect(t.err.filter((l) => l.startsWith(`wim: ${NAME}@one is a new session: the state of the earlier one is damaged`) && l.endsWith(old!.files.dir))).toHaveLength(1);
+    const again = term(one.root, relay);
+    expect(await run(again, "inbox", "--as", NAME)).toBe(0);
+    expect(said(again)).not.toContain("new session");
+    expect((await listSessions(files)).length).toBe(before + 1);
+    // The ones that look through every session go on too.
+    expect(await run(term(one.root, relay), "held", "list")).toBe(0);
+  }, 30_000);
+
+  it("is left alone when a newer version wrote it: the command says so and makes no session", async () => {
+    const { relay, mesh, one } = await waiting();
+    const files = filesOf(one, mesh);
+    const [old] = await named(files, NAME);
+    const before = (await listSessions(files)).length;
+    await fs.writeFile(old!.files.statePath, '{"v":2}');
+    for (let i = 0; i < 2; i++) {
+      const t = term(one.root, relay);
+      expect(await run(t, "inbox", "--as", NAME)).toBe(1);
+      expect(said(t)).toContain("was written by a newer version of wim");
+    }
+    expect((await listSessions(files)).length).toBe(before);
+  }, 30_000);
+});
+
 describe("wim inbox while another process opens the session", () => {
   it("waits for a check of the Codex waker that starts at the same moment, and prints what waits", async () => {
     const { relay, mesh, one } = await waiting();
@@ -381,10 +415,10 @@ describe("a name that another terminal session of this device has at the relay",
     const o = sessionOpts(w.one, w.mesh, w.relay, { name: "other", kind: "cli" });
     expect(await MeshSession.reopen(o, made.sid)).toBeUndefined();
     await made.stop();
-    // Its file cannot be read, or the session is over: it is not opened, and not kept busy.
+    // Its file is damaged or gone, or the session is over: it is not opened, and not kept busy.
     const state = (await made.files.load())!;
     await fs.writeFile(made.files.statePath, "{");
-    await expect(MeshSession.reopen(o, made.sid)).rejects.toThrow("not valid JSON");
+    expect(await MeshSession.reopen(o, made.sid)).toBeUndefined();
     await fs.rm(made.files.statePath);
     expect(await MeshSession.reopen(o, made.sid)).toBeUndefined();
     await made.files.save({ ...state, ended: true });

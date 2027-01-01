@@ -305,12 +305,16 @@ describe("wim events --json", () => {
     await fs.rm(panel.files.presencePath);
     await fs.mkdir(panel.files.presencePath);
     expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "error" } });
-    // A running session whose state cannot be read is none a UI can name.
+    // A running session whose state is damaged, or cannot be read, is none a UI can name.
     const state = await fs.readFile(panel.files.statePath, "utf8");
     for (const damaged of ["{}", "not json"]) {
       await fs.writeFile(panel.files.statePath, damaged);
       expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     }
+    await fs.rm(panel.files.statePath);
+    await fs.mkdir(panel.files.statePath);
+    expect(await e.request("mesh-turn", { session: "panel2@one" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    await fs.rmdir(panel.files.statePath);
     await fs.writeFile(panel.files.statePath, state);
     // A session no process runs takes no turn.
     await panel.stop();

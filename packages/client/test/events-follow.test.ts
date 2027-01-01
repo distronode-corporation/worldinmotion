@@ -212,11 +212,16 @@ describe("the history follower, edges", () => {
     const broken = await otherSession(devices[0]!, mesh, relay);
     const files = await otherSession(devices[0]!, mesh, relay);
     const e = await start(devices[0]!, mesh, relay);
-    // Its address comes from its state file, which now fails to parse, on any platform.
-    writeFileSync(broken.statePath, "{ not json");
+    // Its address comes from its state file, whose read now fails, on any platform.
+    await fs.rm(broken.statePath);
+    await fs.mkdir(broken.statePath);
     appendFileSync(broken.historyPath, entry("not shown"));
     await followsOn(e, files);
     expect(e.texts()).not.toContain("not shown");
+    // A damaged one has no address to read, now or later: its messages are shown without.
+    await fs.rmdir(broken.statePath);
+    writeFileSync(broken.statePath, "{ not json");
+    await until(() => e.texts().includes("not shown"), 3000, "the message of the session with no address");
   }, 30_000);
 
   it("noFollow is 0 where the platform has no O_NOFOLLOW", () => {
