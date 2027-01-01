@@ -704,7 +704,7 @@ export class MeshSession extends EventEmitter {
   private inbound: Promise<void> = Promise.resolve();
   /** The connection on which a delivered frame waits (for the signer, say); nothing more is taken or acked on it. */
   private heldLink: Link | undefined;
-  /** Whether this session said it must be restarted to use the signer (inboundFailed). */
+  /** Whether this session said it must be restarted to use the signer (notOpened). */
   private toldRestart = false;
   /** Frames that failed for a reason of their own, by id: how many times (inboundFailed). */
   private readonly failures = new Map<string, number>();
@@ -715,9 +715,9 @@ export class MeshSession extends EventEmitter {
   private cardsOpened: Promise<void> = Promise.resolve();
   /** Peers' prekeys being stored (learn): settled once every one asked for so far has landed. */
   private learning: Promise<void> = Promise.resolve();
-  /** Sends from seal to wire, one at a time, so frames leave in seq order (SPEC section 6). */
   /** Changes to the record of sent tasks (changeSentTasks). */
   private sentTasksChanged: Promise<void> = Promise.resolve();
+  /** Sends from seal to wire, one at a time, so frames leave in seq order (SPEC section 6). */
   private sending: Promise<void> = Promise.resolve();
   /** Spool writes, one at a time, so items are numbered and announced in order. */
   private delivering: Promise<void> = Promise.resolve();
@@ -1741,7 +1741,7 @@ export class MeshSession extends EventEmitter {
     this.cardsOpened = this.cardsOpened
       .then(() => this.openFresh(frame, true))
       .then((opened) => this.annotate(opened, frame, link))
-      .catch((e: unknown) => this.log(`wim: peer card not read: ${(e as Error).message}`));
+      .catch((e: unknown) => this.notOpened("peer card not read", e));
   }
 
   private annotate(opened: Result<Plaintext>, frame: SendFrame, link: Link | undefined): void {
@@ -1856,18 +1856,28 @@ export class MeshSession extends EventEmitter {
     return n;
   }
 
+  /**
+   * Logs why something sealed was not opened: `what`, and the cause. That this session must be restarted
+   * to use the signer is one fact, whatever could not be opened, and every card and message
+   * of every connection would say it: it is said once, for all of them, and to the person too.
+   */
+  private notOpened(what: string, error: unknown): void {
+    const why = (error as Error).message;
+    if (!(error instanceof NeedsSigner)) return this.log(`wim: ${what}: ${why}`);
+    if (this.toldRestart) return;
+    this.toldRestart = true;
+    this.log(`wim: ${why}`);
+    // Also where the person looks: the plugin shows it, `wim watch` prints it.
+    this.noticeLater(this.address, why, true);
+  }
+
   /** `via`: the connection the frame came on, which may have dropped meanwhile: what came behind the frame came on it too. */
   private inboundFailed(error: unknown, id?: string, via: Link | undefined = this.link): void {
     // The key file was encrypted under this session: no reconnect helps (this process will never
     // open it), so nothing more is acked on this connection and the person is told once to restart.
     if (error instanceof NeedsSigner) {
       this.heldLink = via;
-      if (!this.toldRestart) {
-        this.log(`wim: ${error.message}`);
-        // Also where the person looks: the plugin shows it, `wim watch` prints it.
-        this.noticeLater(this.address, error.message, true);
-      }
-      this.toldRestart = true;
+      this.notOpened("inbound", error);
       return;
     }
     this.log(`wim: inbound: ${(error as Error).message}`);
@@ -2137,7 +2147,7 @@ export class MeshSession extends EventEmitter {
 
   /** A parked message that could not be checked now: logged, and left parked ("behind") for the next retry. */
   private parkedFailed(name: string, error: unknown): "behind" {
-    this.log(`wim: parked message ${name} kept for the next retry: ${(error as Error).message}`);
+    this.notOpened(`parked message ${name} kept for the next retry`, error);
     return "behind";
   }
 

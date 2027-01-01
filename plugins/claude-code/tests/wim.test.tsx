@@ -3174,6 +3174,62 @@ test('the board file follows the turn: working, a permission prompt, its answer,
   expect(JSON.stringify([...seen, end])).not.toMatch(/secret|hunter2|fix it|Bash/)
 })
 
+test("a permission prompt for one of the plugin's own tools is over with its answer, a yes, a no or a stop", async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on, { tools: { '_permit-done': () => json({ ok: true }) } })
+  const states: unknown[] = []
+  const look = (when: string) => states.push([when, workOf(w)!.state, workOf(w)!.why])
+  let answer: 'yes' | 'no' | 'stop' = 'yes'
+  // The engine's own order: it checks the call, asks, and runs the tool only after a yes. Test kits from
+  // 2.1.321 on do that for a call here. The one of 2.1.302, which CI pins, calls the tool at once and
+  // asks nobody, though Claude Code 2.1.302 itself does ask: there the tool below raises the check
+  // and the prompt, as that release raises them, so the plugin meets the same events on both.
+  on('tool.check', () => ({ decision: 'ask' }))
+  on('ui.render', () => ({ type: 'Text', props: {} }) as never)
+  on('classic.PermissionRequest', () => {
+    look('asked')
+    return { decision: answer === 'no' ? { behavior: 'deny', message: 'not now' } : { behavior: 'allow' } } as never
+  })
+  for (const name of ['send', 'board', 'ask']) {
+    on('tool.call', { tool: `${TOOL}${name}` }, async (_, e) => {
+      const { tool, tool_use_id, agentId: _agent, ...input } = e as { tool: string; tool_use_id: string; agentId?: string }
+      if (states.length === 0) {
+        await $.tool.check({ tool, input, tool_use_id })
+        await $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', tool_name: tool, tool_input: input, cwd: '/work' } as never)
+        if (answer === 'no') return { deny: 'not now' } as never
+      }
+      if (answer === 'stop') throw new Error('interrupted')
+      // Its row is drawn as running while it still runs: an ask can wait for minutes.
+      await $.ui.render({ surface: 'terminal', component: 'ToolUse', requestId: 'r', props: { tool_use_id, tool, input: {}, isRunning: true } } as never)
+      await clock.advance(1)
+      look('runs')
+      return { result: 'ok' } as never
+    })
+  }
+  await $.session.start(START)
+  await $.turn.start(turn(1))
+  const done = () => w.calls.filter(c => c.tool === '_permit-done').map(c => c.args.tool)
+  const asks = ['asked', 'needs_you', 'permission']
+  const over = ['over', 'working', undefined]
+  const names: string[] = []
+  for (const name of ['send', 'board', 'ask']) {
+    for (const said of ['yes', 'no', 'stop'] as const) {
+      for (const extra of [{}, { agentId: 'helper' }]) {
+        answer = said
+        states.length = 0
+        const id = `toolu_${name}_${said}_${Object.keys(extra).length}`
+        await $.tool.call({ tool: `${TOOL}${name}`, text: 'hello', to: 'a@b', task: 'x', action: 'say', tool_use_id: id, ...extra } as never).catch(() => undefined)
+        await clock.advance(1)
+        look('over')
+        expect(states, id).toEqual(said === 'yes' ? [asks, ['runs', 'working', undefined], over] : [asks, over])
+        // The question at their other device, if there is one, is closed too: once.
+        names.push(`${TOOL}${name}`)
+        expect(done(), id).toEqual(names)
+      }
+    }
+  }
+})
+
 test('a plan is put to the person by the call itself, but not by a helper agent', async ($, on) => {
   mock.clock(on)
   const w = world(on)
@@ -3323,6 +3379,39 @@ test('a line counts for 5 minutes, and each long turn has its own one reminder',
   expect(t.remind(undefined, 51 * span)).toContain('board tool with action say')
 })
 
+test('a prompt open while the module reloaded is over with the next sign of work, and a known one is not', () => {
+  const before = new WorkTracker()
+  before.turnStarted(true, 10)
+  before.callStarted('c1', 'Bash', 11)
+  before.promptOpened('c1', 'Bash', 12)
+  const file = before.pending(12, true)!
+  const read = (t: WorkTracker) => JSON.parse(t.pending(100, true)!) as Record<string, unknown>
+  const signs: Record<string, (t: WorkTracker) => boolean> = {
+    'a tool call': t => t.callStarted('c2', 'Read', 30),
+    'a model step': t => t.stepped(30),
+    'a prompt and its answer': t => {
+      t.promptOpened('c3', 'WebFetch', 25)
+      return t.promptClosed('c3', 30)
+    },
+  }
+  for (const [name, sign] of Object.entries(signs)) {
+    const t = new WorkTracker()
+    t.resume(file, true, 20)
+    // Nothing happened yet: the person is still asked.
+    expect(read(t), name).toMatchObject({ state: 'needs_you', why: 'permission', doing: 'command', since: 12 })
+    // True: written at once, not with the next sign of life.
+    expect(sign(t), name).toBe(true)
+    expect(read(t), name).toEqual({ v: 1, state: 'working', doing: name === 'a tool call' ? 'read' : 'think', since: 10, seen: 30, turn: 10, person: 10, beats: true })
+  }
+  // One this module saw opened stays until its own answer.
+  for (const sign of [signs['a tool call']!, signs['a model step']!, (t: WorkTracker) => t.callEnded('c2', 31)]) {
+    expect(sign(before)).toBe(false)
+    expect(read(before)).toMatchObject({ state: 'needs_you', why: 'permission', doing: 'command', since: 12 })
+  }
+  expect(before.promptClosed('c1', 40)).toBe(true)
+  expect(read(before)).toMatchObject({ state: 'working' })
+})
+
 test('the tracker goes on from a file it wrote, and from nothing else', () => {
   const file = { v: 1, state: 'waiting', why: 'job', since: 5, seen: 6, turn: 4, beats: true }
   const after = (text: string | undefined, isBusy: boolean) => {
@@ -3336,6 +3425,12 @@ test('the tracker goes on from a file it wrote, and from nothing else', () => {
   for (const text of [JSON.stringify(file), JSON.stringify({ v: 1, state: 'unknown', since: 1, seen: 1 }), '{', 'null', undefined, JSON.stringify({ ...file, state: 'working', since: 'x' })]) {
     expect(after(text, true)).toEqual({ v: 1, state: 'working', since: 100, seen: 100, turn: 100, beats: true })
   }
+  // The client's file as it takes a session back: when the person last spoke and the last turn began go on.
+  const back = { v: 1, state: 'unknown', since: 50, seen: 50, turn: 30, person: 20 }
+  expect(after(JSON.stringify(back), false)).toEqual({ v: 1, state: 'idle', since: 100, seen: 100, turn: 30, person: 20, beats: true })
+  expect(after(JSON.stringify(back), true)).toEqual({ v: 1, state: 'working', since: 100, seen: 100, turn: 100, person: 20, beats: true })
+  expect(after(JSON.stringify({ ...back, turn: 'x', person: null }), false)).toEqual({ v: 1, state: 'idle', since: 100, seen: 100, beats: true })
+  expect(after(JSON.stringify({ ...back, v: 2 }), false)).toEqual({ v: 1, state: 'idle', since: 100, seen: 100, beats: true })
   // Two prompts at once: answered one by one.
   const t = new WorkTracker()
   expect(t.promptOpened('early', 'Bash', 1)).toBe(false)

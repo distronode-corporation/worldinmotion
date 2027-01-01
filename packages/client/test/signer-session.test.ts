@@ -21,7 +21,7 @@ import { localDeviceKeyring, NeedsSigner } from "../src/keyring.ts";
 import { MeshFiles } from "../src/mesh.ts";
 import { SignerError } from "../src/signer.ts";
 import { openKeyFile, sealKeyFile } from "../src/vault.ts";
-import { framedText, FS, keysOf, makeMesh, newDevice, openSession, prekeysOf, RelayHarness, until as untilEvent, type TestDevice } from "./helpers.ts";
+import { framedText, FS, keysOf, makeMesh, newDevice, openSession, prekeysOf, RelayHarness, run, said, term, until as untilEvent, type TestDevice } from "./helpers.ts";
 
 // Every wait here is for an event (a delivery, a reconnect) polled every 5 ms, never a fixed sleep.
 // These tests run real meshes, signers and key files, so a loaded machine (seen on the iMac) can
@@ -100,6 +100,46 @@ describe("sessions through the signer", () => {
     expect(text).not.toMatch(/signSec|boxSec/);
     expect(log.map((e) => e.op)).toEqual(expect.arrayContaining(["hello", "sign", "seal", "open2", "adopt"]));
     expect(log.every((e) => e.ok || e.code !== undefined)).toBe(true);
+  });
+
+  it("the board is read with the signer locked, stopped or never started, and what needs a key still says why it cannot", async () => {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one"]);
+    const one = devices[0]!;
+    const s = await openSession(one, mesh, relay, { name: "web", kind: "claude-code" });
+    await fs.writeFile(join(s.files.dir, "work.json"), JSON.stringify({ v: 1, state: "idle", since: Date.now(), seen: Date.now(), beats: true }));
+    await s.stop();
+    const { signer, server } = await underSigner(one);
+    // As a session's files hold it when the relay never gave it an address: the device's name makes it one.
+    const state = JSON.parse(await fs.readFile(s.files.statePath, "utf8")) as Record<string, unknown>;
+    delete state["address"];
+    await fs.writeFile(s.files.statePath, JSON.stringify(state));
+    for (const [when, why] of [["locked", /the signer is locked/], ["stopped", /no signer is running/]] as const) {
+      if (when === "locked") signer.lock();
+      else await server.close();
+      const table = term(one.root, relay);
+      expect(await run(table, "board"), when).toBe(0);
+      expect(said(table)).toMatch(/web@one +Offline/);
+      const json = term(one.root, relay);
+      expect(await run(json, "board", "--json", "--mesh", mesh)).toBe(0);
+      expect(JSON.parse(json.out[0]!)).toMatchObject({ sessions: [{ address: "web@one", work: { state: "offline" } }] });
+      for (const argv of [["peers"], ["send", "web@one", "hello"]]) {
+        const t = term(one.root, relay);
+        expect(await run(t, ...argv)).toBe(1);
+        expect(said(t)).toMatch(why);
+      }
+    }
+    // Which device and mesh it is still has to be known.
+    const other = term(one.root, relay);
+    expect(await run(other, "board", "--mesh", "nowhere")).toBe(1);
+    expect(said(other)).toContain("this device is not in mesh nowhere");
+    const none = term((await newDevice("new")).root, relay);
+    expect(await run(none, "board")).toBe(1);
+    expect(said(none)).toContain("this device is in no mesh");
+    await fs.rm(one.home.devicePath);
+    const bare = term(one.root, relay);
+    expect(await run(bare, "board")).toBe(1);
+    expect(said(bare)).toContain("this device is not set up");
   });
 
   it("locked: sends are refused, and every message that arrives meanwhile is delivered once it is unlocked", async () => {
@@ -374,13 +414,24 @@ describe("sessions through the signer", () => {
     await b.send("a@one", "and another");
     await until(() => delivered === 2, undefined, "both delivered to the session");
     await drained();
-    // And again on the next connection.
-    before.link!.close();
+    // And again on the next connection, where the peers' cards come again too, sealed the same way.
+    const cards = before as unknown as { allCardsRead(link: unknown): Promise<void> };
+    const first = before.link;
+    first!.close();
     await until(() => delivered === 4, 10_000, "both delivered again");
+    await until(() => before.link !== undefined && before.link !== first, 10_000, "the next connection");
+    await cards.allCardsRead(before.link);
+    // A message parked behind a roster is tried again at each connection: this one, by hand.
+    const sealed = relay.sentByClients.findLast((t) => t.startsWith('{"t":"send"'))!;
+    await fs.mkdir(before.files.behindDir, { recursive: true });
+    await fs.writeFile(join(before.files.behindDir, "01PARKED.json"), JSON.stringify((JSON.parse(sealed) as { msg?: unknown }).msg ?? JSON.parse(sealed)));
+    await (before as unknown as { retryParked(): Promise<void> }).retryParked();
+    expect(await fs.readdir(before.files.behindDir)).toEqual(["01PARKED.json"]);
+    await fs.rm(join(before.files.behindDir, "01PARKED.json"));
     await drained();
     relay.toClient = undefined;
-    // Refused each time, said once, and neither is acknowledged or dropped.
-    expect(logs.filter((l) => l.includes("while this session was running"))).toHaveLength(1);
+    // Refused each time, said once whatever could not be opened, and neither is acknowledged or dropped.
+    expect(logs.filter((l) => l.includes("while this session was running"))).toEqual([expect.stringMatching(/^wim: this device's keys were encrypted /)]);
     expect(acks()).toBe(acked);
     // The person is told too, once: a notice for them in the spool, beside the one message.
     await until(async () => (await before.spool.unread()).length === 2, undefined, "the restart notice");

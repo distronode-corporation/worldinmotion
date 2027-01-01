@@ -170,7 +170,7 @@ type Args = { positional: string[]; flags: Map<string, string | true> };
 const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe", "watch"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "thread", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd", "codex", "language"]);
+const VALUE_FLAGS = new Set(["as", "thread", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd", "codex", "codex-home", "language"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -205,7 +205,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   // The worker, and the signer's words under their old name for one release (agentRoute).
   agent: ["foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "as", "take", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "once", "config", "worker", "kit", "service", "cli", "senders", "accept-derived-from", "cwd", "dry-run", "wim"],
   run: ["prompt"],
-  codex: ["as", "once", "launchd", "systemd", "codex", "thread"],
+  codex: ["as", "once", "launchd", "systemd", "codex", "thread", "mode", "cwd", "codex-home"],
   mcp: ["kind"],
   "crash-reports": [],
   "legacy-boxes": [],
@@ -236,6 +236,8 @@ export function parseArgs(argv: readonly string[]): Args {
     }
     const eq = a.indexOf("=");
     const name = a.slice(2, eq === -1 ? undefined : eq);
+    // The last one would win, past a rule that allows a command by its first words (docs/peers.md, answering with no panel open).
+    if ((name === "as" || name === "mesh") && flags.has(name)) throw new SetupError(`--${name} is given twice`);
     if (eq !== -1 && BOOLEAN_FLAGS.has(name)) throw new SetupError(`--${name} takes no value`);
     if (eq !== -1) flags.set(name, a.slice(eq + 1));
     else if (!VALUE_FLAGS.has(name)) flags.set(name, true);
@@ -393,7 +395,7 @@ class Ctx {
     const device = await this.home.requireDevice();
     let id: string;
     try {
-      id = meshId ?? (await this.home.pickMesh(flag(this.args, "mesh") ?? this.env["WIM_MESH"]));
+      id = meshId ?? (await this.pickMesh());
     } catch (error) {
       // No mesh to use the device in: let go of its signer connection, which `wim mcp` would
       // otherwise open again on every retry.
@@ -401,6 +403,11 @@ class Ctx {
       throw error;
     }
     return { device, files: new MeshFiles(this.home.meshDir(id), this.fsEnv) };
+  }
+
+  /** The mesh `--mesh` or `WIM_MESH` names, or the only one. */
+  pickMesh(): Promise<string> {
+    return this.home.pickMesh(flag(this.args, "mesh") ?? this.env["WIM_MESH"]);
   }
 
   async notifier(): Promise<Notifier | undefined> {
@@ -703,9 +710,9 @@ export async function main(argv: readonly string[], env: Record<string, string |
           positional: rest,
           flags: args.flags,
           mesh: async () => {
-            const { device, files } = await ctx.mesh();
-            device.keyring.close();
-            return { files, device: device.name, id: device.id };
+            // Only files are read, so no key: the signer may be locked or not running (Home.publicDevice).
+            const { name, id } = await ctx.home.publicDevice();
+            return { files: new MeshFiles(ctx.home.meshDir(await ctx.pickMesh()), ctx.fsEnv), device: name, id };
           },
           devices: async (files) => (await RosterBook.open(files)).current.devices.filter((x) => !isRecoveryName(x.name)),
           others: async () => {
@@ -786,7 +793,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
           version: VERSION,
           positional: rest,
           flags: args.flags,
-          name: () => nameFor(ctx, codexName(rest[0])),
+          name: () => nameFor(ctx, codexName(rest[0], args.flags.get("mode"))),
           mesh: async () => (await ctx.mesh()).files,
           drain: async (name, poll, turnEnded, polled) => {
             const s = await ctx.session(name, { agent: true, ...(poll === undefined ? {} : { poll, turnEnded: turnEnded === true, polled }) });
@@ -794,6 +801,20 @@ export async function main(argv: readonly string[], env: Record<string, string |
               await s.listPeers();
               await s.settled();
               return s.files;
+            } finally {
+              await ctx.finish(s);
+            }
+          },
+          tell: async (name, ids, text) => {
+            const s = await ctx.session(name, { agent: true });
+            try {
+              // One that cannot be answered does not keep the others from being told.
+              const answer = async (id: string): Promise<void> => {
+                const status = (await s.reply(id, "failed", text)).results.map((r) => r.status);
+                if (!status.some(accepted)) throw new Error(`the relay did not take the answer to ${id} (${status.join(", ")})`);
+              };
+              const failed = (await Promise.allSettled(ids.map(answer))).find((r) => r.status === "rejected");
+              if (failed !== undefined) throw failed.reason;
             } finally {
               await ctx.finish(s);
             }

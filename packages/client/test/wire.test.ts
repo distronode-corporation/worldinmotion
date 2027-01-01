@@ -344,6 +344,41 @@ describe("Connection", () => {
     await until(() => slow.socks[0]?.closedWith !== undefined);
   });
 
+  it("stopped while onReady runs: closes the link after it, with the bye that was asked for, or without one", async () => {
+    for (const bye of [{ ended: true }, { ended: false }, undefined]) {
+      // What the relay hears after auth, and whether the link was still open then.
+      const heard: Array<{ frame: unknown; closed: number | undefined }> = [];
+      const { dialer, socks } = fake((sent, sock) => {
+        const frame = JSON.parse(sent) as { t: string };
+        if (frame.t === "auth") sock.push(READY(roster));
+        else heard.push({ frame, closed: sock.closedWith });
+      });
+      let entered!: (link: Link) => void;
+      let letGo!: () => void;
+      const waiting = new Promise<Link>((resolve) => (entered = resolve));
+      const held = new Promise<void>((resolve) => (letGo = resolve));
+      const states: string[] = [];
+      const onReady = (_: unknown, link: Link): Promise<void> => {
+        entered(link);
+        return held;
+      };
+      const conn = new Connection({ dialer, url: "ws://x", auth, onReady, onFrame: () => undefined, onFatal: () => undefined, log: () => undefined, onState: (s) => states.push(s) });
+      conn.start();
+      const link = await waiting;
+      conn.stop(bye);
+      // Nothing yet: what onReady does on this link is let finish.
+      expect(heard).toEqual([]);
+      expect(link.isOpen).toBe(true);
+      letGo();
+      expect(await link.closed).toEqual({ code: CLOSE.bye, reason: "stopped" });
+      expect(heard).toEqual(bye === undefined ? [] : [{ frame: { t: "bye", ended: bye.ended }, closed: undefined }]);
+      expect(socks).toHaveLength(1);
+      // It never counted as connected.
+      expect(conn.current).toBeUndefined();
+      expect(states).toEqual(["connecting"]);
+    }
+  });
+
   it("drops a link whose bye cannot be sent", async () => {
     const { dialer, socks } = fake((sent, sock) => {
       if ((JSON.parse(sent) as { t: string }).t === "auth") sock.push(READY(roster));

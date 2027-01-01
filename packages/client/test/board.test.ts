@@ -169,6 +169,12 @@ describe("wim board", () => {
     expect(said(t)).toContain("  web@desktop  Working");
     expect(said(t)).toContain("This computer only: no other device is in the mesh.");
     expect(said(t)).toContain("wim board on, in your own terminal");
+    // Also at a real terminal: what was on the screen stays.
+    const stdout = new PassThrough();
+    const tty = term(device.root, relay, { isTTY: true, stdout, now: () => NOW });
+    expect(await run(tty, "board")).toBe(0);
+    expect(said(tty)).toContain("  web@desktop  Working");
+    expect(stdout.read()).toBeNull();
     const j = term(device.root, relay, { now: () => NOW });
     expect(await run(j, "board", "--json")).toBe(0);
     expect(JSON.parse(j.out[0]!)).toMatchObject({ v: 1, at: NOW, scope: "computer", sessions: [{ address: "web@desktop", work: { state: "working", needs_person: false } }] });
@@ -368,6 +374,29 @@ describe("a task and its result", () => {
     await b.reply((await b.spool.unread())[0]!.id, "done", "looked");
     expect((await asked).result?.status).toBe("done");
     expect(await state()).toEqual(["idle", undefined]);
+  });
+});
+
+describe("a session that is taken back after its agent closed", () => {
+  it("asks no more for what the person answered, and still for what they did not", async () => {
+    const { device, mesh } = await place();
+    const files = await put(mesh, { name: "web", work: {} });
+    const row = async (now: number) => (await localBoard(mesh, device.device.name, FS, now)).rows[0]!.work;
+    await turnBegan(files, NOW - 9 * MIN, FS, false);
+    await say(files, "Which database?", true, NOW - 8 * MIN, FS);
+    // Nobody answered: it waits for the person also after the resume, with the line and its age.
+    await sessionOpened(files, NOW - 6 * MIN, FS);
+    expect(await row(NOW)).toMatchObject({ state: "needs_you", why: "said", since: NOW - 8 * MIN, said: { text: "Which database?" }, needs_person: true });
+    // The person answers in a turn, and the session is closed and taken back: nothing is asked, and the line is an old one.
+    await turnBegan(files, NOW - 5 * MIN, FS, false);
+    await turnOver(files, NOW - 4 * MIN, FS);
+    for (const at of [NOW - 3 * MIN, NOW - 2 * MIN]) {
+      await sessionOpened(files, at, FS);
+      expect(await row(NOW)).toEqual({ state: "unknown", since: at, seen: at, said: { text: "Which database?", at: NOW - 8 * MIN, earlier: true }, needs_person: false });
+    }
+    // A new question after that asks again.
+    await say(files, "And which port?", true, NOW - MIN, FS);
+    expect(await row(NOW)).toMatchObject({ state: "needs_you", why: "said", needs_person: true });
   });
 });
 

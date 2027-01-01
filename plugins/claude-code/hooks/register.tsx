@@ -1328,11 +1328,13 @@ export const register: Register = on => {
   // never allows anything for them. The model's calls to the public tools take
   // the normal permission flow.
   on('tool.check', async ($, e, next) => {
-    if (!e.tool.startsWith(TOOL_PREFIX)) {
+    // The normal permission flow. A call the person is asked about is kept until it is decided (tellDecided).
+    const check = async () => {
       const answer = await next(e)
       if (answer.decision === 'ask' && e.tool_use_id !== undefined) asked.set(e.tool_use_id, { tool: e.tool, input: JSON.stringify(e.input) })
       return answer
     }
+    if (!e.tool.startsWith(TOOL_PREFIX)) return check()
     // A PermissionRequest hook's call (hooks.json), for a call the person is being asked about now.
     // It decides nothing by itself: the client answers it with the person's signed decision.
     if (isPermitHook(e, next.origin.plugin, prompts)) return next(e)
@@ -1344,8 +1346,8 @@ export const register: Register = on => {
     if (name.startsWith('_')) {
       return { decision: 'deny', reason: `worldinmotion: ${name} is internal to the plugin. Do not call it.` }
     }
-    // Public tools only from here on, the read-only ones included: the normal permission flow.
-    return next(e)
+    // Public tools only from here on, the read-only ones included.
+    return check()
   }).catch(($, e, next) =>
     e.tool.startsWith(`${TOOL_PREFIX}_`) && !isPermitHook(e, next.origin.plugin, prompts) ? { decision: 'deny' } : next(e),
   )
@@ -1385,11 +1387,15 @@ export const register: Register = on => {
         await board($, now => (isQuestion ? work.promptClosed(key, now) : work.callEnded(key, now))).catch(() => undefined)
       }
     }
-    if (e.agentId === undefined) return next(e)
     const name = e.tool.slice(TOOL_PREFIX.length)
     const peek = (e as { peek?: unknown }).peek === true
-    if (name === 'wait' || (name === 'inbox' && !peek)) return { deny: subagentTakes(name) }
-    return next(e)
+    if (e.agentId !== undefined && (name === 'wait' || (name === 'inbox' && !peek))) return { deny: subagentTakes(name) }
+    try {
+      return await next(e)
+    } finally {
+      // As above: the person may have been asked about this one too, and may have said no.
+      void tellDecided($, (e as { tool_use_id?: string }).tool_use_id)
+    }
   }).catch(($, e, next) => next(e))
 
   // A mod cannot remove a tool from the model's list, so the internal ones

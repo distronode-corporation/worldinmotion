@@ -5,8 +5,9 @@
 // The Board group of the Mesh view, its number in the status bar, and its words against the client's.
 
 import { describe, expect, it } from "vitest";
+import { OFFLINE_SHOWN_MS as CLIENT_SHOWN_MS } from "../../client/src/board.ts";
 import { byNeed, stateText as clientState, STATE_LABEL, wordsText as clientWords, WORK_DOINGS, WORK_WHYS, type Shown } from "../../client/src/work.ts";
-import { boardRows, STATE, stateText, wordsText } from "../src/board.ts";
+import { boardRows, needing, OFFLINE_SHOWN_MS, STATE, stateText, wordsText } from "../src/board.ts";
 import { BOARD_STATES, parseLine, sessionRow, type Work } from "../src/protocol.ts";
 import { statusText } from "../src/status.ts";
 import { Store } from "../src/state.ts";
@@ -39,9 +40,9 @@ describe("the words", () => {
   it("lists rows in the client's order", () => {
     const works: Work[] = [work({ state: "offline" }), work({ state: "stopped", why: "interrupted" }), work({ state: "idle" }), work(), work(), work({ state: "needs_you", since: 9, needs_person: true }), work({ state: "stopped", why: "limit", since: 5, needs_person: true }), work({ state: "waiting" }), work({ state: "unknown" })];
     const rows = works.map((w, i) => session(`s${i}@laptop`, { work: w }));
-    expect(boardRows([session("other@laptop"), ...rows]).map((r) => r.address)).toEqual(byNeed(rows as never[]).map((r: { address: string }) => r.address));
+    expect(boardRows([session("other@laptop"), ...rows], NOW).map((r) => r.address)).toEqual(byNeed(rows as never[]).map((r: { address: string }) => r.address));
     const { since: _since, ...none } = work({ needs_person: true });
-    expect(boardRows([session("b@l", { work: none }), session("a@l", { work: none })]).map((r) => r.address)).toEqual(["a@l", "b@l"]);
+    expect(boardRows([session("b@l", { work: none }), session("a@l", { work: none })], NOW).map((r) => r.address)).toEqual(["a@l", "b@l"]);
   });
 });
 
@@ -80,6 +81,32 @@ describe("the Board group", () => {
     // A peer's words draw no icon.
     expect(web!.description).toBe('Working · Agent says "Fixing $ (bug) it" (3 min ago)');
     expect(statusText(store)).toMatchObject({ text: expect.stringContaining("$(bell-dot) 1"), tooltip: expect.stringContaining("Board: 1 needs you") });
+    // Of more than one, in the plural.
+    store.apply({ type: "peer", at: NOW, session: session("docs@laptop", { work: work({ state: "stopped", why: "limit", needs_person: true }) }) });
+    expect(item(v, nodes.board())).toMatchObject({ description: "2 need you", accessibilityInformation: { label: "Board, 2 need you" } });
+    expect(statusText(store)).toMatchObject({ text: expect.stringContaining("$(bell-dot) 2"), tooltip: expect.stringContaining("Board: 2 need you") });
+  });
+
+  it("leaves out a session offline for over a day, as wim board does, also when that comes with nothing but time", () => {
+    expect(OFFLINE_SHOWN_MS).toBe(CLIENT_SHOWN_MS);
+    const store = mesh();
+    const nodes = new Nodes();
+    let now = NOW;
+    const v = new MeshView(store, nodes, () => now);
+    const { since: _since, ...undated } = work({ state: "offline" });
+    store.apply({ type: "peer", at: NOW, session: session("old@laptop", { status: "offline", work: work({ state: "offline", since: NOW - OFFLINE_SHOWN_MS }) }) });
+    store.apply({ type: "peer", at: NOW, session: session("undated@laptop", { status: "offline", work: undated }) });
+    store.apply({ type: "peer", at: NOW, session: session("waits@laptop", { work: work({ state: "needs_you", why: "question", since: NOW - 3 * OFFLINE_SHOWN_MS, needs_person: true }) }) });
+    const listed = () => v.getChildren(nodes.board()).map((n) => (n as { address: string }).address);
+    v.getChildren();
+    expect(listed()).toEqual(["waits@laptop", "old@laptop", "undated@laptop"]);
+    now += 1;
+    expect(listed()).toEqual(["waits@laptop", "undated@laptop"]);
+    expect(needing(store.sessions.values())).toBe(1);
+    // With no row left, the group goes too.
+    store.sessions.delete("waits@laptop");
+    store.sessions.delete("undated@laptop");
+    expect(v.getChildren().some((n) => n.kind === "board")).toBe(false);
   });
 
   it("keeps no node of a session that left the board, and the same node while it is on it", () => {

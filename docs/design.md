@@ -49,6 +49,19 @@ $WIM_HOME/
                                The waker looks at the start of each check, after the session
                                drains, and last just before it asks Codex for the turn; a file
                                created after that last look does not stop the turn already asked for
+  (a Codex home of its own, named with `--codex-home`, not under $WIM_HOME)
+    wim-headless.json    0600  the chat `wim codex panel-wake --mode headless` keeps: its thread id, session,
+                               when it was made, its turns so far, and the turn under way (its
+                               chat, its id when Codex gave one, until when it may run, and the ids of
+                               the messages whose senders hear when it gives no answer; no text). A turn
+                               counts once Codex took it, and its record goes only when no loaded chat
+                               runs one and those senders were seen to: until then nothing else
+                               starts. A chat is left for a new one
+                               after 7 days or 50 turns, or when Codex no longer has it or does not
+                               confirm its permissions. While the file cannot be read, nothing starts
+                               and it stays as it is
+    wim-headless.lock          held from before a check looks at Codex to the end of the turn it
+                               started: one at a time for that home
   agent/                 0700  the signer (`wim signer`), when one was ever started here
     sock                 0600  its Unix socket (Windows: a named pipe `\\.\pipe\wim-agent-<token>`)
     pipe                 0600  Windows only: the pipe's random token
@@ -67,6 +80,9 @@ $WIM_HOME/
                                auto-accept, never in the code), used
     codex-desktop-wake-<name>.lock  the process id of the `wim codex desktop-wake` that runs for the session
                                <name>: only one does, and a lock whose process is gone is taken over
+    codex-headless-<name>.json  the Codex home whose `wim codex panel-wake --mode headless` answers for the
+                               session <name>, written by the first check and compared at each one; the
+                               person deletes it to move the session
     seen.json                  dedupe ids with expiry (H3), per device, shared by sessions (locked writes),
                                keyed by id and receiving session id, never the relay-assigned address
     seq.json                   SeqTracker state (M3), per receiving session id
@@ -486,7 +502,8 @@ that turns them into what is shown, so every view says the same.
   when, the last sign of life, when the latest turn began, and when the person's latest turn began.
   `beats` says that the writer reports signs of life during a turn. Never a command, a path, a tool's
   name, a prompt or any text of the conversation. A file that does not read as exactly this counts as
-  none.
+  none. `wim mcp` and the plugin carry the two turn times over when a session is taken back, so a line the
+  person answered stays answered, and one they did not still asks.
 - **What `said.json` holds:** `{ v: 1, text, at, needs_you? }`, the text at most 120 characters on one line,
   after the secret filter a message goes through.
 - **When it is written.** A change of state at once; a sign of life in between at most every 10 seconds.

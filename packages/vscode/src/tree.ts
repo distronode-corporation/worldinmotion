@@ -212,7 +212,7 @@ export class MeshView extends View {
   }
 
   private board(): BoardSession[] {
-    return boardRows(this.store.sessions.values());
+    return boardRows(this.store.sessions.values(), this.now());
   }
 
   private devices(): { device: string; busy: number; of: number }[] {

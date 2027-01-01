@@ -144,11 +144,24 @@ export class Home {
 
   async requireDevice(): Promise<Device> {
     const device = await this.loadDevice();
-    if (device === undefined) {
-      // The agent's server and a terminal find the same keys only with the same WIM_HOME, or the same CLAUDE_CONFIG_DIR.
-      throw new NotReadyYet(`this device is not set up (no device keys at ${this.devicePath}): run \`wim init\` first, with the same WIM_HOME and CLAUDE_CONFIG_DIR as the agent`);
-    }
+    if (device === undefined) throw this.notSetUp();
     return device;
+  }
+
+  private notSetUp(): NotReadyYet {
+    // The agent's server and a terminal find the same keys only with the same WIM_HOME, or the same CLAUDE_CONFIG_DIR.
+    return new NotReadyYet(`this device is not set up (no device keys at ${this.devicePath}): run \`wim init\` first, with the same WIM_HOME and CLAUDE_CONFIG_DIR as the agent`);
+  }
+
+  /**
+   * This device's name and id, for what only reads files (`wim board`): from the key file's public part, with
+   * no key used and no signer asked, so it is there while the signer is locked or not running.
+   */
+  async publicDevice(): Promise<{ name: string; id: string }> {
+    const file = await this.readKeyFile();
+    if (file === undefined) throw this.notSetUp();
+    const { name, id } = "plain" in file ? file.plain : file.sealed;
+    return { name, id };
   }
 
   /** Generates this device's keys. Refuses to replace an existing key file, also against a concurrent first run. */

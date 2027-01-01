@@ -19,6 +19,7 @@ the status bar. Open a row there for what fits no line: folder, branch, since wh
 life.
 
 - `wim board --watch` keeps the table current until you press Ctrl-C.
+- With encrypted device keys it needs no signer: it also works while the signer is locked or not running.
 - `wim board --json` prints the same as one JSON object for scripts (with `--watch`, one line for each
   change).
 - For this computer it reads files here only: it needs no connection to the relay and no model. When

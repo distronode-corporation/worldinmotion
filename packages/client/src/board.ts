@@ -289,7 +289,7 @@ async function look(d: BoardDeps, files: MeshFiles, device: string, devices: Rea
   }
   const text = boardLines(all, hidden, now, settings, scope, d.columns()).join("\n");
   if (text !== last) {
-    d.clear?.();
+    if (d.flags.has("watch")) d.clear?.();
     d.out(text);
   }
   return text;
