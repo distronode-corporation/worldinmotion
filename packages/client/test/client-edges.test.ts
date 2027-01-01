@@ -362,13 +362,11 @@ describe("receiving edge cases", () => {
     expect(await b.receive(seal(a, b))).toBe("accepted");
   });
 
-  it("reads corrupt task, sent-task and lease files as empty", async () => {
+  it("reads corrupt task and lease files as empty", async () => {
     const { a, b } = await pair();
     await fs.writeFile(b.files.tasksPath, "{");
-    await fs.writeFile(a.files.sentTasksPath, "{");
     await fs.writeFile(a.mesh.leaseNamesPath, "{");
     await expect(b.reply(ulid(), "done", "x")).rejects.toThrow(/no task/);
-    await a.send("b@two", "t", { kind: "task" });
     expect((await a.acquireLease("l", 5000, false)).status).toBe("granted");
   });
 

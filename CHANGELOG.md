@@ -15,6 +15,11 @@ body line with a bracket.
 
 ### Added
 
+- **`wim board` shows what each agent session on this computer is doing.** Working, waiting for you, idle,
+  stopped, no news, with the sessions that need you first. The same list is a Board group at the top
+  of the Mesh view in VS Code, with the number that need you on the view and in the status bar.
+  `--watch` keeps it current and `--json` is for scripts. `wim board on` also asks agents for one short line
+  about their work. Nothing of it leaves the computer ([docs/board.md](docs/board.md)).
 - **`wim codex desktop-wake` wakes a chat in the ChatGPT desktop app, on macOS and Linux
   (experimental).** You choose one chat by its id. When a message from a device you trust waits, wim
   queues one fixed notice for that chat with the app's own `codex queue` and opens its wake link. The
@@ -46,6 +51,10 @@ body line with a bracket.
 - **The first `wim peers` in a large mesh shows every session's folder and branch.** The relay sends them in
   parts when there are many, and a listing now waits for the last one, for a few seconds at most. A
   session that runs for weeks also no longer keeps what it knew of sessions that ended.
+- **A read error no longer makes a session forget the tasks it sent.** While the record of sent tasks
+  cannot be read, a new task is refused before it leaves, and the record stays as it is.
+- **A message that cannot be saved for a moment is no longer lost when another follows it.** What came
+  after it now waits for it, and all of it arrives, once, when the session connects again.
 - **A listing shows only the card a session sent itself.**
 - **A relay keeps a limited record of roster forks for each mesh.** It takes a fork report only for
   rosters that follow one it holds, keeps each pair once, and limits how often a session or device can

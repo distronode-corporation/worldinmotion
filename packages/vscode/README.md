@@ -24,7 +24,11 @@ Release Version** on the extension's page in VS Code to follow releases.
 
 An activity bar container, **worldinmotion**, with five views:
 
-- **Mesh:** each device (this one first, with its inbound policy), then its sessions. A
+- **Mesh:** first the **Board**, once an agent session runs on this computer: what each one is doing, those
+  that need you first, with their number on the view and in the status bar. Open a row for its folder,
+  branch and last sign of life. The states and which agent reports what are in
+  [docs/board.md](https://github.com/distronode-corporation/worldinmotion/blob/main/docs/board.md).
+  Then each device (this one first, with its inbound policy), then its sessions. A
   session's icon shows its presence (idle, busy, standby, offline, or paused by the breaker).
   **Standby** (blue) is a session that connects for a moment at a regular interval, such as a Codex
   panel with the wake: it stays in place between its checks, and takes a message at the next one. Its

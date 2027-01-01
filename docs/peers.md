@@ -199,7 +199,8 @@ agent's `wim hook` entries to the agent's user-level config, so they apply to ev
   and `wim.mjs`. After an upgrade that moves either one (another node version, a new Homebrew
   keg), run `wim setup` again: it offers the new paths as an update.
 - **The read-only tools.** Where the agent has a tool list, the server offers only `peers`,
-  `inbox`, `wait` and `history`. Add `send` (and `reply`) yourself to let the agent message peers.
+  `inbox`, `wait` and `history`. Add `send` (and `reply`) yourself to let the agent message peers, and `board` when you turned that on
+  ([the board](board.md#a-line-from-the-agent)).
 - **`env`.** `WIM_HOME` is the state directory `wim setup` used, and `WIM_KIND` names the agent.
   The hooks run with the agent's own environment, not this block: when `WIM_HOME` or
   `CLAUDE_CONFIG_DIR` is set in the terminal, setup says to start the agents with `WIM_HOME` set.
@@ -616,6 +617,9 @@ neither does a process id that the system has since given to another program.
   hook through a shell.
 - **The same state directory.** The hook runs with the agent's environment, not the MCP server's
   `env` block. If you set `WIM_HOME` or `WIM_MESH` there, set it where you start the agent too.
+
+The same entries tell [the board](board.md) when a turn starts and ends, so a session with both shows
+as working or idle there.
 
 | agent | turn-end wake | how it was checked | hook entry | turn-start entry (`start`) |
 |---|---|---|---|---|

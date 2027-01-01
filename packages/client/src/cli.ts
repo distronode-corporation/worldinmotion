@@ -45,6 +45,7 @@ import { PING, pingReport, PROBE, probeReport, probeTargets } from "./ping.ts";
 import { foreignHolders, listSessions, recentTakeovers, SessionFiles, SessionKeys } from "./session.ts";
 import type { SpoolItem } from "./spool.ts";
 import { LIMITS } from "@worldinmotion/protocol";
+import { BOARD_USAGE, boardCommand, readBoardSettings } from "./board.ts";
 import { agentEnv, canConfirm, cannotConfirm, canShowSecret, confirmTyped, fetchHeldCode, holdForShow, notAPerson, personOnly, requirePerson, showPaths, SHOW_WINDOW_MINUTES, type ShowKind } from "./secretout.ts";
 import { checkDialable, Link, UNKNOWN_MESH, WireError, wsDialer, type Dialer } from "./wire.ts";
 import { describeInfo, fetchRelayInfo } from "./relayinfo.ts";
@@ -166,10 +167,10 @@ export type CliIO = {
 
 type Args = { positional: string[]; flags: Map<string, string | true> };
 
-const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe"]);
+const BOOLEAN_FLAGS = new Set(["auto", "full", "allow-secret", "no-recovery", "relayed", "help", "version", "all", "json", "foreground", "passphrase-stdin", "ask-gui", "keyring", "allow-agent-passphrase", "peek", "mark-read", "hold", "unprotected", "take", "person", "once", "worker", "any", "wait-idle", "dry-run", "launchd", "systemd", "probe", "watch"]);
 /** Value flags whose value may be left out, as the last word or before another flag: `wim recovery show --wait`. */
 const OPTIONAL_VALUE_FLAGS = new Set(["wait"]);
-const VALUE_FLAGS = new Set(["as", "thread", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd", "codex", "codex-home"]);
+const VALUE_FLAGS = new Set(["as", "thread", "from", "budget", "exp", "key-env", "limit", "mesh", "name", "peer", "relay", "revoke", "session", "timeout", "tls", "wait", "ref", "tag", "workflow", "event", "environment", "recipient", "to", "text", "via", "device", "mode", "allow", "profiles", "room", "auth", "wake-file", "peer-user", "privileged-config", "sudoers", "config", "kit", "service", "prompt", "kind", "listen", "min-severity", "token-env", "tls-cert", "tls-key", "url", "sentry-secret-env", "attempts", "summary", "alerts", "wim", "until", "for", "cli", "senders", "accept-derived-from", "cwd", "codex", "codex-home", "language"]);
 
 /** Flags every command takes. */
 const COMMON_FLAGS = ["mesh", "help"];
@@ -183,6 +184,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   join: ["name"],
   devices: ["relayed", "all"],
   peers: ["all", "as", "take", "device", "probe", "timeout", "json"],
+  board: ["watch", "json", "language"],
   send: ["allow-secret", "as", "take", "wait", "wait-idle", "timeout"],
   "wait-idle": ["any", "json", "timeout", "as", "take"],
   ping: ["all", "timeout"],
@@ -304,6 +306,7 @@ export const USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI a
   wim devices [list | trust <name>|--all [--relayed] | untrust <name>|--all | revoke <name> | promote <name>]
   wim devices pending | wim devices admit <name> <code>
   wim peers [--all] [--probe [--timeout 5s] [--json]] | wim peers forget <name@device> | wim peers forget --device <name> | wim peers unforget <name@device | device>
+  ${BOARD_USAGE}
   wim send <to> <text...> [--allow-secret] [--as <name> [--take]] [--wait <30s> | --wait-idle [--timeout 12h]]
   wim wait-idle <address,...> [--any] [--timeout 12h] [--json] [--as <name> [--take]]
   wim ping <address,...> | --all [--timeout 5s]
@@ -342,7 +345,7 @@ Common: --mesh <id> (or WIM_MESH) when this device is in more than one mesh.`;
 
 export const SHORT_USAGE = `wim ${VERSION}: end-to-end encrypted messages between AI agent sessions
 
-Commands: setup, init, mesh create, mesh delete, invite, join, devices, peers, send, wait-idle, ping, watch, held, approvals,
+Commands: setup, init, mesh create, mesh delete, invite, join, devices, peers, board, send, wait-idle, ping, watch, held, approvals,
 history, mcp, hook, run, codex, bot, ci, alerts, night-watch, a2a, recover, recovery show, recovery rotate, status, doctor, notify-test,
 crash-reports, legacy-boxes, test, signer, agent.
 Run \`wim help\` for all of them, or \`wim help <command>\` for one.`;
@@ -389,7 +392,7 @@ class Ctx {
     const device = await this.home.requireDevice();
     let id: string;
     try {
-      id = meshId ?? (await this.home.pickMesh(flag(this.args, "mesh") ?? this.env["WIM_MESH"]));
+      id = meshId ?? (await this.pickMesh());
     } catch (error) {
       // No mesh to use the device in: let go of its signer connection, which `wim mcp` would
       // otherwise open again on every retry.
@@ -397,6 +400,11 @@ class Ctx {
       throw error;
     }
     return { device, files: new MeshFiles(this.home.meshDir(id), this.fsEnv) };
+  }
+
+  /** The mesh `--mesh` or `WIM_MESH` names, or the only one. */
+  pickMesh(): Promise<string> {
+    return this.home.pickMesh(flag(this.args, "mesh") ?? this.env["WIM_MESH"]);
   }
 
   async notifier(): Promise<Notifier | undefined> {
@@ -692,6 +700,33 @@ export async function main(argv: readonly string[], env: Record<string, string |
         return await devices(ctx);
       case "peers":
         return await peers(ctx);
+      case "board":
+        return await boardCommand({
+          root: ctx.home.root,
+          positional: rest,
+          flags: args.flags,
+          mesh: async () => {
+            // Only files are read, so no key: the signer may be locked or not running (Home.deviceName).
+            const device = await ctx.home.deviceName();
+            return { files: new MeshFiles(ctx.home.meshDir(await ctx.pickMesh()), ctx.fsEnv), device };
+          },
+          fsEnv: ctx.fsEnv,
+          homedir: io.homedir,
+          now: io.now,
+          out: io.out,
+          ...(io.isTTY ? { clear: () => void io.stdout.write("\u001b[H\u001b[2J") } : {}),
+          signal: io.signal,
+          columns: () => (io.isTTY ? (io.stdout as { columns?: number }).columns : undefined),
+          pause: async (ms) => {
+            // The listener goes with the look it is for: a board left open for a day makes thousands of looks.
+            const over = new AbortController();
+            const stopped = new Promise<void>((resolve) => io.signal.addEventListener("abort", () => resolve(), { once: true, signal: over.signal }));
+            if (!io.signal.aborted) await Promise.race([(io.delay ?? delay)(ms), stopped]);
+            over.abort();
+          },
+          person: (command) => personHere(ctx, command),
+          usable: () => ctx.home.usable(true),
+        });
       case "send":
         return await send(ctx);
       case "wait-idle":
@@ -2815,6 +2850,7 @@ async function mcp(ctx: Ctx): Promise<number> {
   };
   const first = await attempt();
   const key = ctx.env["WIM_SESSION_KEY"];
+  const board = await readBoardSettings(ctx.home.root);
   const server = new WimMcp({
     ...("session" in first ? { session: first.session } : { setupProblem: first.problem, ...(first.again ? { retry: attempt } : {}) }),
     stateDir: { path: ctx.home.root, why: ctx.homeWhy, usable: () => ctx.home.mayUse(true) },
@@ -2826,6 +2862,8 @@ async function mcp(ctx: Ctx): Promise<number> {
     permits: { guarded: { dirs: [ctx.home.root, pathJoin(ctx.io.homedir, ".claude"), ctx.env["CLAUDE_CONFIG_DIR"] ?? ""].filter((d) => d !== ""), home: ctx.io.homedir } },
     // `wim run` hands its agent this server with WIM_HOSTED=1 (run.ts).
     hosted: ctx.env["WIM_HOSTED"] === "1",
+    // Read once: a session offers the tool, or not, for as long as it runs (`wim board on`).
+    ...(board.lines ? { board: board.language === undefined ? {} : { language: board.language } } : {}),
     version: VERSION,
     ...(ctx.io.ancestry === undefined ? {} : { ancestry: ctx.io.ancestry }),
   });
