@@ -754,8 +754,14 @@ receipt yet". Exit codes: 0 when every recipient was routed or queued and no rec
 accepted (`unknown`, say) or a receipt says `refused` or `expired`; 3 when a running `wim watch`
 took the send but did not report back. While it waits it holds the
 CLI session's name like any running command: only a session whose `handover` file names the
-process holding `live.lock` counts as a `wim watch`, so a second `wim send` meanwhile sends on a
-throwaway session of its own instead of handing over, and `wim watch` and `wim inbox` say the name
+process holding `live.lock` counts as a `wim watch`, so a second `wim send` or `wim
+wait-idle` meanwhile runs in a session of its own, `name-N`, instead of handing over. A peer may
+answer that one at any time, so it is never ended: it stays offline under its key `send:<name>:1`, and
+the next such command uses it again without reading what waits there. Several at once take
+`send:<name>:2` and so on, so none waits for another, and no more sessions stay than ever ran at
+once. The command says on stderr which address it had and how many messages wait there; `wim inbox
+--as name-N` reads them, and `wim inbox` under the name itself does not. `wim peers` only looks, and
+ends its session when done. Meanwhile `wim watch` and `wim inbox` say the name
 is busy (try again, or `--as` another name). A command looks for a live holder of its name and opens
 the session in one step, under `meshes/<mesh>/open-<name>.lock`, so two that start together never make two
 sessions of one name. It waits at most 5 seconds in all, for that lock and for a check of
@@ -763,7 +769,7 @@ sessions of one name. It waits at most 5 seconds in all, for that lock and for a
 waker also compare the name the relay gave. A session they just made that got `name-N` stays
 offline under that name, since a peer may have written to it: the relay drops it after a day with
 nothing queued. It is never taken for the name asked for, and the next try only asks with it whether
-the name is still taken, so there is one at most. While another command reads that one, the answer is
+the name is still taken (`wim send` goes on in it, beside a terminal session), so there is one at most. While another command reads that one, the answer is
 "busy", and nothing connects. The command says that the name is busy, or that
 the files of the session that has it are not in this state directory. `wim history` and the
 `history` tool show, for each recipient of a sent item, its furthest known state: the newest

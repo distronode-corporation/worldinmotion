@@ -447,37 +447,88 @@ class Ctx {
    * command with that name (or one taking over an earlier one's name) reads what arrived. Only
    * `wim watch` publishes a card and takes handed-over sends. With `own`, a name another live
    * command holds is refused (NameBusy): what waits there is in that session, not in a throwaway one
-   * or a `<name>-2`.
+   * or a `<name>-2`. With `sends`, the command goes on in a session that is kept (beside), as peers
+   * may answer to its address.
    */
-  async session(name: string, opts: { keyed?: boolean; own?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean; polled?: (() => void) | undefined } = {}): Promise<MeshSession> {
+  async session(name: string, opts: { keyed?: boolean; own?: boolean; sends?: boolean; card?: boolean; handover?: boolean; mesh?: string; agent?: boolean; poll?: Poll; turnEnded?: boolean; polled?: (() => void) | undefined } = {}): Promise<MeshSession> {
     name = sessionName(name, "cli");
     const base = await this.sessionOptions(name, "cli", false, opts.mesh);
-    if (opts.keyed !== false) await this.askAgain(base, name, opts.own === true);
     // `agent`: an agent reads this session (the Codex panel's), so it is not the person's own.
     if (opts.agent === true) delete base.asks;
+    if (opts.card !== true) delete base.cwd;
+    const keys = new SessionKeys(base.mesh, this.fsEnv, this.io.now);
+    const asked = opts.keyed === false ? "free" : await this.askAgain(base, name, opts.own === true);
+    if (asked instanceof MeshSession) return this.saysFatal(asked);
     const heard = heardFrom(base.log!);
     const o: SessionOptions = { ...base, ...(opts.handover === true ? { handover: true } : {}), log: heard.log };
-    if (opts.card !== true) delete o.cwd;
     const poll = opts.poll === undefined ? {} : { poll: opts.poll, turnEnded: opts.turnEnded === true, ...(opts.polled === undefined ? {} : { polled: opts.polled }) };
     const kept =
-      opts.keyed === false
+      opts.keyed === false || asked === "busy"
         ? undefined
         : await whenFree(base.mesh, name, this.fsEnv, async () => {
             await adoptByName(base.mesh, name, this.fsEnv, this.io.now);
             return MeshSession.open({ ...o, ...poll, sessionKey: `cli:${name}`, keyOnly: true });
           });
-    const keyed = kept !== undefined;
-    if (!keyed && opts.own === true) throw new NameBusy(name);
-    // While another live command holds this name (a `wim watch`), a short command takes a
+    if (kept === undefined && opts.own === true) throw new NameBusy(name);
+    // While another live command holds this name (a `wim watch`), a command that only looks takes a
     // throwaway session instead of a `cli-N` that would linger: it ends for good when done. It is
-    // not the one that checks in: `polled` is not called then.
-    const s = kept ?? (await MeshSession.open(o));
-    if (!keyed && opts.keyed !== false) this.ephemeral.add(s);
+    // not the one that checks in: `polled` is not called then. `--take` is refused here, or takes
+    // the name's own session when that is free by now, which is no throwaway one.
+    const s = kept ?? (opts.sends !== true ? await MeshSession.open(o) : ((o.take === true ? await MeshSession.claim(o) : undefined) ?? (await this.beside(o, name))));
+    if (kept === undefined && opts.keyed !== false && opts.sends !== true && s.isNew) this.ephemeral.add(s);
+    // Written before the relay names it, so a command that dies just after leaves the key (askAgain).
+    if (kept?.isNew === true) await keys.remember(asideKey(name), s.sid, s.state.resume);
     await this.connect(s, heard);
-    if (keyed) await refuseOtherName(s, base.mesh, name, opts.own === true, this.fsEnv, this.io.now);
-    // Later, while a long command runs.
-    s.on("fatal", (reason: string) => this.io.err(`wim: ${reason}`));
-    return s;
+    if (opts.keyed !== false) await checkName(s, kept !== undefined, base.mesh, name, opts.own === true, keys, this.fsEnv);
+    return this.saysFatal(s);
+  }
+
+  /** Says a refusal for good later, while a long command runs. */
+  private saysFatal(s: MeshSession): MeshSession {
+    return s.on("fatal", (reason: string) => this.io.err(`wim: ${reason}`));
+  }
+
+  /**
+   * A session to send from while `name` is in use here. A peer may answer to its address at any
+   * time, also just as the command ends, so it is never ended: it stays offline under its own name,
+   * and the next such send uses it again. Nothing in it is read or marked by that. There is one key
+   * for each that is in use at once, and the first free one is taken: no send waits for another
+   * (a `wim send --wait` can last an hour), and no more stay than ever ran at once. It asks for
+   * the first free `<name>-N` itself, never for `name`, which it would get while the relay does not
+   * know the holder.
+   */
+  private async beside({ take: _, ...o }: SessionOptions, name: string): Promise<MeshSession> {
+    const keys = new SessionKeys(o.mesh, this.fsEnv, this.io.now);
+    const first = async (): Promise<MeshSession> => {
+      for (let n = 1; ; n++) {
+        const sessionKey = `send:${name}:${n}`;
+        const known = await keys.lookup(sessionKey);
+        const saved = known === undefined ? undefined : await new SessionFiles(o.mesh, known.sid, this.fsEnv).load();
+        if (saved === undefined || saved.ended === true) {
+          let own: string;
+          let i = n;
+          do own = `${name.slice(0, 31 - `${++i}`.length)}-${i}`;
+          while ((await savedAs(o.mesh, own, this.fsEnv)) !== undefined);
+          return MeshSession.open({ ...o, name: own, sessionKey });
+        }
+        const s = await MeshSession.reopen({ ...o, sessionKey }, saved);
+        if (s !== undefined) return s;
+      }
+    };
+    const lock = o.mesh.openLock(name);
+    return withLock(lock, first, this.fsEnv, CHECK_WAIT_MS).catch((error: unknown) => {
+      // The lock only keeps two from making a session for one key. A holder that hangs stops no send.
+      if (error instanceof LockTimeout && error.path === lock) return first();
+      throw error;
+    });
+  }
+
+  /** Where answers to a command that did not run as `name` go, said once it is over. */
+  async sayWhere(s: MeshSession, name: string): Promise<void> {
+    const as = s.address.slice(0, s.address.indexOf("@"));
+    if (as === sessionName(name, "cli")) return;
+    const waiting = (await s.spool.unread()).filter((i) => i.kind !== "notice").length;
+    this.io.err(`wim: this ran as ${s.address}, as ${name} is in use. Answers to it are kept there, not under ${name}: \`wim inbox --as ${as}\` shows them (${waiting} waiting now).`);
   }
 
   /** Connects a session, or stops it (never ended) and says why it cannot. */
@@ -499,32 +550,33 @@ class Ctx {
    * command if it is. Without this, each try would leave one more `<name>-N`, and the waker tries
    * every few seconds. Nothing of that session is read here: what came for it waits under its own
    * name. So it is asked with that very session or not at all, and it is only stopped, never ended.
-   * A command that goes on beside another terminal session of the name (`own` is false) is refused
-   * only for a session of another kind.
+   * A command that needs not be `name` itself (`own` is false) goes on in it beside another terminal
+   * session, and is refused only for a session of another kind. `busy`: another command reads it now.
    */
-  private async askAgain(base: Omit<SessionOptions, "sessionKey">, name: string, own: boolean): Promise<void> {
+  private async askAgain(base: Omit<SessionOptions, "sessionKey">, name: string, own: boolean): Promise<MeshSession | "busy" | "free"> {
     const { mesh } = base;
     const keys = new SessionKeys(mesh, this.fsEnv, this.io.now);
     const aside = await keys.lookup(asideKey(name));
-    if (aside === undefined) return;
-    // Left by a command that died as it put the session aside: it would answer for `name` here.
-    await keys.forget(`cli:${name}`, aside.sid);
+    if (aside === undefined) return "free";
     const saved = await new SessionFiles(mesh, aside.sid, this.fsEnv).load();
+    // Left by a command that died as it put the session aside: it would answer for `name` here.
+    if (saved?.name !== name) await keys.forget(`cli:${name}`, aside.sid);
     if (saved !== undefined && saved.ended !== true && (await savedAs(mesh, name, this.fsEnv)) === undefined) {
       const heard = heardFrom(base.log!);
       const s = await MeshSession.reopen({ ...base, log: heard.log, sessionKey: asideKey(name) }, saved);
       if (s === undefined) {
-        // Another command reads it now, and no other session may ask in its place.
+        // No other session may ask in its place.
         if (own) throw new NameBusy(name);
-        return;
+        return "busy";
       }
       await this.connect(s, heard);
-      const holder = s.knownPeers().find((p) => p.address === `${name}${s.address.slice(s.address.indexOf("@"))}`);
+      const holder = holderOf(s, name);
+      if (holder !== undefined && !own && holder.kind === "cli") return s;
       await s.stop();
-      if (holder !== undefined && (own || holder.kind !== "cli")) throw await nameTaken(mesh, name, holder, this.fsEnv);
-      if (holder !== undefined) return;
+      if (holder !== undefined) throw await nameTaken(mesh, name, holder, this.fsEnv);
     }
     await keys.forget(asideKey(name), aside.sid);
+    return "free";
   }
 
   private readonly ephemeral = new WeakSet<MeshSession>();
@@ -642,25 +694,33 @@ async function whenFree(mesh: MeshFiles, name: string, env: FsEnv, open: () => P
   }
 }
 
-/** The key of the session that was put aside when `name` was taken (refuseOtherName, askAgain). */
+/** The key of the session that was put aside when `name` was taken (checkName, askAgain). */
 const asideKey = (name: string): string => `aside:${name}`;
 
+/** The other session of this device that has `name` at the relay, as `s` sees it. */
+const holderOf = (s: MeshSession, name: string): PeerRow | undefined => s.knownPeers().find((p) => p.address === `${name}${s.address.slice(s.address.indexOf("@"))}`);
+
 /**
- * A terminal command's session asked for `name`, and the relay gave it `<name>-2`: another session
- * of this device has the name there. The session is put aside, and the command is refused, when
- * - one of another kind has it (a Claude Code tab, say): the name's messages go to that one; or
- * - the command needs the session `name` itself (`own`) and just made this one. A client of an
- *   earlier version can have made the other at the same moment (it takes no `openLock`), so the mail
- *   waits in that one. A session this device had under another name before is left as it is: no
- *   session here goes by `name`, so nothing is missed.
+ * Looks at the name the relay gave a terminal command's session. One that asked for `name` (`asked`)
+ * and got `<name>-2`, as another session of this device has the name there, is put aside: its key
+ * is no longer the name's. The command is then refused when
+ * - a session of another kind has the name (a Claude Code tab, say): its messages go to that one; or
+ * - the command needs the session `name` itself (`own`). A client of an earlier version can have made
+ *   the other at the same moment (it takes no `openLock`), so the mail waits in that one.
+ * Otherwise it goes on in it. A session this device had under another name before, beside a terminal
+ * one, is left as it is: no session here goes by `name`, so nothing is missed.
  */
-async function refuseOtherName(s: MeshSession, mesh: MeshFiles, name: string, own: boolean, env: FsEnv, now: () => number): Promise<void> {
-  const at = s.address.indexOf("@");
-  if (s.address.slice(0, at) === name) return;
-  const holder = s.knownPeers().find((p) => p.address === `${name}${s.address.slice(at)}`);
-  if ((holder === undefined || holder.kind === "cli") && !(own && s.isNew)) return;
-  await new SessionKeys(mesh, env, now).remember(asideKey(name), s.sid, s.state.resume);
-  await s.putAside();
+async function checkName(s: MeshSession, asked: boolean, mesh: MeshFiles, name: string, own: boolean, keys: SessionKeys, env: FsEnv): Promise<void> {
+  if (s.address.startsWith(`${name}@`)) return asked && s.isNew ? keys.forget(asideKey(name), s.sid) : undefined;
+  const holder = holderOf(s, name);
+  const otherKind = holder !== undefined && holder.kind !== "cli";
+  if (!otherKind && !(asked && s.isNew)) return;
+  if (asked) {
+    await keys.remember(asideKey(name), s.sid, s.state.resume);
+    await s.keepOwnName();
+  }
+  if (!otherKind && !own) return;
+  await s.stop();
   throw await nameTaken(mesh, name, holder, env);
 }
 
@@ -1980,7 +2040,7 @@ async function send(ctx: Ctx): Promise<number> {
     throw new SetupError(`a \`wim watch\` is reading as ${name} on this device, and --wait-idle needs a session of its own to hear the notice: use --as <name>`);
   }
   // Offline after the command, not ended: replies queue for the next `wim watch` or `wim inbox` with this name.
-  const s = watcher === undefined ? await ctx.session(name) : undefined;
+  const s = watcher === undefined ? await ctx.session(name, { sends: true }) : undefined;
   const waiter = idle === undefined ? undefined : new IdleWait(ctx, s!, idle);
   try {
     // Armed before the message goes, so a session that finishes at once is not missed; a watch
@@ -2047,7 +2107,10 @@ async function send(ctx: Ctx): Promise<number> {
     return reportReceipts(ctx, out, took, got, code, await pausesOf(took, got, pause));
   } finally {
     waiter?.close();
-    if (s !== undefined) await ctx.finish(s);
+    if (s !== undefined) {
+      await ctx.finish(s);
+      await ctx.sayWhere(s, name);
+    }
   }
 }
 
@@ -2218,13 +2281,15 @@ async function waitIdle(ctx: Ctx): Promise<number> {
   const [list, ...extra] = ctx.args.positional;
   if (list === undefined || extra.length > 0) throw new SetupError(`usage: ${commandUsage("wait-idle")!}`);
   const o = idleOptions(ctx, list);
-  const s = await ctx.session(nameFor(ctx, "cli"));
+  const name = nameFor(ctx, "cli");
+  const s = await ctx.session(name, { sends: true });
   const waiter = new IdleWait(ctx, s, o);
   try {
     return (await waiter.arm()) ?? (await waiter.wait());
   } finally {
     waiter.close();
     await ctx.finish(s);
+    await ctx.sayWhere(s, name);
   }
 }
 

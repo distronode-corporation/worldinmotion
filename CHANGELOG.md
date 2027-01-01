@@ -59,6 +59,10 @@ body line with a bracket.
   Nor does `wim watch` start on a second session when another command takes the name first. A session that
   got another name than you asked for, such as `codex-headless-2`, now stays offline under that name for a
   day, so a message a peer sent to it is not lost.
+- **An answer to a `wim send` or `wim wait-idle` that ran beside another command of the same name is no longer
+  lost.** Such a command runs as `<name>-2`, and that session was ended when it was done, with what peers
+  had just sent to it. Now it stays offline, and the next such command uses it again. The command prints its
+  address and how to read what comes for it: `wim inbox --as <name>-2`.
 - **A message pushed to a session as a channel notification (`WIM_CHANNEL=1`) starts one turn only, however
   long its file stays busy.** On Windows another program can hold that file. After about 48 hours `wim`
   forgot that it had pushed the message, and pushed it again once the file was free.

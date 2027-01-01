@@ -1172,14 +1172,13 @@ export class MeshSession extends EventEmitter {
   }
 
   /**
-   * Stops a session this process just made under another name than the one asked for, and keeps it
-   * under the name it got: no key, and no rule for a restart (sameProject), takes it for the other
-   * name again. It is not ended, since a peer may have written to it by now: the relay deletes what
-   * it queued for a session that ends, and drops an offline one with nothing queued after a day.
+   * Keeps a session that got another name than the one asked for under the name it got: no key, and
+   * no rule for a restart (sameProject), takes it for the other name again. It is not to be ended,
+   * since a peer may have written to it by now: the relay deletes what it queued for a session that
+   * ends, and drops an offline one with nothing queued after a day.
    */
-  async putAside(): Promise<void> {
+  async keepOwnName(): Promise<void> {
     await this.save({ asked: this.state.name });
-    await this.stop();
     await new SessionKeys(this.o.mesh, this.o.env, this.now).forget(this.o.sessionKey!, this.sid);
   }
 
