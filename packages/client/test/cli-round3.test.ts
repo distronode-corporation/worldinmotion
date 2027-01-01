@@ -5,7 +5,8 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { ulid } from "@worldinmotion/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Budget } from "@worldinmotion/bot";
 import { revokeDevice } from "../src/admin.ts";
 import { closestAddress } from "../src/cli.ts";
 import { MeshSession, type SessionOptions } from "../src/client.ts";
@@ -19,6 +20,7 @@ const open: Array<{ stop(): Promise<unknown> }> = [];
 const realRm = fsOps.rm;
 afterEach(async () => {
   fsOps.rm = realRm;
+  vi.restoreAllMocks();
   for (const s of open.splice(0)) await s.stop().catch(() => undefined);
 });
 
@@ -232,6 +234,58 @@ describe("names and takeover", () => {
     // The relay's refusal, in words the person can act on, and said once.
     const reason = "wim: the relay refused this device's authentication (this device is not in the relay's roster (it may have been revoked))";
     expect([...t.out, ...t.err].filter((l) => l.startsWith("wim: "))).toEqual([reason]);
+  });
+
+  /** A mesh where a task waits for the offline session `name` of device one, and that device. */
+  async function waitingTask(name: string, kind: string) {
+    const relay = new RelayHarness();
+    const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
+    await (await openSession(devices[0]!, mesh, relay, { name, kind, sessionKey: `${kind}:${name}` })).stop();
+    const asker = await openSession(devices[1]!, mesh, relay, { name: "asker" });
+    open.push(asker);
+    expect((await asker.send(`${name}@one`, "waiting task", { kind: "task" })).results[0]!.status).toBe("queued");
+    return { relay, root: devices[0]!.root, dir: await scratch("service") };
+  }
+
+  it("has a bot hear the task that waited for it, however slow its ledger is, and start only with one", async () => {
+    const { relay, root, dir } = await waitingTask("bot", "bot");
+    const ledgerPath = join(dir, "l.json");
+    await fs.writeFile(join(dir, "bot.json"), JSON.stringify({ model: "ollama:tiny", budget: { ledgerPath, dailyTokens: 10 } }));
+    const openLedger = Budget.open;
+    vi.spyOn(Budget, "open").mockImplementation(async (o) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return openLedger.call(Budget, o);
+    });
+    const t = term(root, relay);
+    const running = run(t, "bot", join(dir, "bot.json"));
+    // Ten tokens are too few for any answer, so no model is asked.
+    await until(() => t.err.some((l) => /budget exhausted, not answering task .* from asker@two/.test(l)), 3000, "the task at the bot");
+    t.stop.abort();
+    expect(await running).toBe(0);
+    await fs.writeFile(ledgerPath, "{");
+    const bad = term(root, relay);
+    expect(await run(bad, "bot", join(dir, "bot.json"))).toBe(1);
+    expect(said(bad)).not.toContain("bot running");
+  });
+
+  it("has an a2a gateway hear the task that waited for it", async () => {
+    const { relay, root, dir } = await waitingTask("ext", "a2a");
+    await fs.writeFile(join(dir, "gw.json"), JSON.stringify({ inbound: { tokenEnv: "TOK", port: 0, defaultTo: "asker@two" }, outbound: { agents: [{ name: "ext", cardUrl: "http://127.0.0.1:1/card" }] } }));
+    const ready = MeshSession.prototype.ready;
+    vi.spyOn(MeshSession.prototype, "ready").mockImplementation(async function (this: MeshSession, ms) {
+      const link = await ready.call(this, ms);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return link;
+    });
+    const asked: string[] = [];
+    const t = term(root, relay, { fetch: async (url) => (asked.push(String(url)), Promise.reject(new Error("no such agent"))) }, { TOK: "t".repeat(40) });
+    const running = run(t, "a2a", join(dir, "gw.json"), "--as", "ext");
+    await until(() => asked.length > 0, 3000, "the task at the agent");
+    await until(() => t.out.some((l) => l.startsWith("a2a gateway listening on ")), 3000);
+    const url = t.out.at(-1)!.split(" ").at(-1)!;
+    t.stop.abort();
+    expect(await running).toBe(0);
+    await expect(fetch(url)).rejects.toThrow();
   });
 
   it("runs a bot under WIM_NAME", async () => {
