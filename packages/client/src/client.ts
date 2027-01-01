@@ -2183,7 +2183,7 @@ export class MeshSession extends EventEmitter {
 
   /** The receiving checks of SPEC section 6, in order, then policy, the breaker and the spool. */
   private async check(msg: SendFrame, parked = false): Promise<"accepted" | "dropped" | "behind"> {
-    if (!parked && this.parkedStuck !== undefined) await this.parkedFirst();
+    if (!parked) await this.parkedFirst();
     let r = await this.openFresh(msg);
     if (!r.ok && r.reason === "roster_behind" && this.link !== undefined) {
       const before = this.roster.seq;
@@ -2317,13 +2317,17 @@ export class MeshSession extends EventEmitter {
   private parkedSaid = "";
   /** The fault of this computer that ended the last retry of the parked messages before its end, if one did. */
   private parkedStuck: unknown;
+  /** The roster (its seq) under which every parked message was looked at; undefined from the start of a retry until it came to its end. */
+  private parkedSeen: number | undefined;
 
   /**
-   * retryParked, before a new message is checked: accepted now, it would have its sender's parked ones
-   * refused later, for a seq that is not new. So while a fault of this computer keeps one of them from
-   * being checked, a new message meets the same fault: not acknowledged, and delivered again.
+   * The one rule for a new message: it is checked only once every parked one was looked at under the
+   * roster of now, whatever ended the last retry or brought that roster. Accepted before, it would have
+   * its sender's parked ones refused later, for a seq that is not new. So while a fault keeps one of them
+   * from being looked at, a new message meets the same fault: not acknowledged, and delivered again.
    */
   private async parkedFirst(): Promise<void> {
+    if (this.parkedSeen === this.roster.seq) return;
     await this.retryParked();
     if (this.parkedStuck !== undefined) throw this.parkedStuck;
   }
@@ -2337,6 +2341,9 @@ export class MeshSession extends EventEmitter {
    */
   private async retryParked(): Promise<void> {
     const dir = this.files.behindDir;
+    const seq = this.roster.seq;
+    this.parkedSeen = undefined;
+    this.parkedStuck = undefined;
     let names: string[] = [];
     let stuck: unknown;
     try {
@@ -2345,14 +2352,15 @@ export class MeshSession extends EventEmitter {
     } catch (error) {
       // What waits in there is not known, so it holds back as one of them that cannot be read does.
       const how = this.parkedFailedReads.failed(dir);
-      if (how === "waits") this.parkedFailed("messages", (stuck = error));
+      if (how === "waits") {
+        this.parkedFailed("messages", error);
+        this.parkedStuck = error;
+        return;
+      }
       if (how === "gives_up") this.log(`wim: gave up on the messages that wait for a roster: their folder could not be read for 10 minutes, and newer messages are taken without them: ${dir} (${(error as Error).message})`);
     }
-    // Not before: until the folder was read, nothing passes.
-    this.parkedStuck = stuck;
-    if (stuck !== undefined) return;
     for (const name of names) {
-      const path = join(this.files.behindDir, name);
+      const path = join(dir, name);
       let msg: SendFrame | undefined;
       try {
         msg = (await readUndamaged(path)) as SendFrame | undefined;
@@ -2371,8 +2379,11 @@ export class MeshSession extends EventEmitter {
       // Anything that is this computer's fault holds back what comes after it, as above.
       if (this.parkedStuck !== undefined) return;
       // Checked again on a later retry if it cannot be removed yet; a repeat is dropped as seen.
-      if (outcome !== "behind") await tryRemove(path, this.o.env);
+      if (outcome !== "behind") {
+        await tryRemove(path, this.o.env).catch((e: unknown) => this.log(`wim: parked message ${name} is done with and could not be removed: ${(e as Error).message}`));
+      }
     }
+    this.parkedSeen = seq;
     this.parkedSaid = "";
   }
 
@@ -3244,7 +3255,7 @@ export class MeshSession extends EventEmitter {
       if (this.link !== undefined) await this.card(this.link, false);
       if (this.link !== undefined) await this.sendCiRules(this.link);
       await this.retryCiParked();
-      if (this.parkedStuck !== undefined) this.retryParkedLater();
+      if (this.parkedSeen !== this.roster.seq) this.retryParkedLater();
       this.flushCiDrops();
       await this.takeWatchDrops();
       await this.pushKept();

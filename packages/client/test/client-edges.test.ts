@@ -321,7 +321,13 @@ describe("a file that cannot be read for now", () => {
     await fs.writeFile(path, JSON.stringify(msg));
     return path;
   };
-  const retry = (b: MeshSession): Promise<void> => (b as unknown as { retryParked(): Promise<void> }).retryParked();
+  /** In line with the session's own retries and deliveries, as each of them is. */
+  const retry = (b: MeshSession): Promise<void> => {
+    const inner = b as unknown as { retryParked(): Promise<void>; inbound: Promise<void> };
+    const run = inner.inbound.then(() => inner.retryParked());
+    inner.inbound = run.catch(() => undefined);
+    return run;
+  };
 
   it("parked, is kept with everything its sender sent after it, and all of it is delivered in order", async () => {
     const { a, b } = await pair();
@@ -391,18 +397,51 @@ describe("a file that cannot be read for now", () => {
     expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
   });
 
-  it("nor removed: a parked one that is done with stays, and that is logged", async () => {
+  it("nor removed, holds back nothing: the next parked one is checked, and it is taken once", async () => {
     const logs: string[] = [];
     const { a, b } = await pair(true, { log: (l) => void logs.push(l) });
-    const path = await park(b, seal(a, b));
+    const sid = ulid();
+    const sent = [1, 2, 3].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
+    const path = await park(b, sent[0]!);
+    await park(b, sent[1]!);
     fsOps.rm = (p) => (p === path ? Promise.reject(Object.assign(new Error("EROFS: read-only file system"), { code: "EROFS" })) : realRm(p));
-    (b as unknown as { retryParkedLater(): void }).retryParkedLater();
-    await until(() => logs.includes("wim: parked: EROFS: read-only file system"));
+    await retry(b);
+    expect(await b.receive(sent[2]!)).toBe("accepted");
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
+    expect(logs).toContain(`wim: parked message ${sent[0]!.id}.json is done with and could not be removed: EROFS: read-only file system`);
     fsOps.rm = realRm;
     await retry(b);
-    // Taken once: the copy is dropped as seen.
-    expect(await unread(b)).toHaveLength(1);
+    expect(await unread(b)).toHaveLength(3);
     expect(await fs.readdir(b.files.behindDir)).toEqual([]);
+  });
+
+  it("parked, lets nothing of its sender pass until all were looked at under the roster of now, whatever ended the last look", async () => {
+    const logs: string[] = [];
+    let broken = true;
+    const log = (l: string): void => {
+      if (broken && l.includes("could not be removed")) throw new Error("nobody thought of this");
+      logs.push(l);
+    };
+    const { a, b } = await pair(true, { log, tickMs: 3_600_000 });
+    const sid = ulid();
+    const sent = [1, 2, 3, 4, 5].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
+    const first = await park(b, sent[0]!);
+    await park(b, sent[1]!);
+    fsOps.rm = (p) => (p === first ? Promise.reject(new Error("not now")) : realRm(p));
+    (b as unknown as { retryParkedLater(): void }).retryParkedLater();
+    await until(() => logs.includes("wim: parked: nobody thought of this"));
+    // The second was not looked at yet.
+    await expect(b.receive(sent[2]!)).rejects.toThrow("nobody thought of this");
+    broken = false;
+    expect(await b.receive(sent[2]!)).toBe("accepted");
+    fsOps.rm = realRm;
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.slice(0, 3).map((m) => m.id));
+    // A newer roster that came some other way (another session of this device read it) opens what waited.
+    await park(b, sent[3]!);
+    const next = nextRoster(a.roster, { add: [makeDeviceRecord("three", generateDeviceKeys(), "member", Date.now())] }, { keys: keysOf(a.device) }, Date.now());
+    expect((await b.book.accept([next])).ok).toBe(true);
+    expect(await b.receive(sent[4]!)).toBe("accepted");
+    expect((await unread(b)).map((i) => i.id)).toEqual(sent.map((m) => m.id));
   });
 
   it("parked, is given up after 10 minutes, once: the log names it, and the mail after it comes", async () => {
