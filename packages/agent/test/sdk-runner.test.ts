@@ -196,6 +196,21 @@ describe("runnerMain", () => {
     expect(t.out).toEqual([""]);
   });
 
+  it("starts no model call when it was stopped while it read its config or key", async () => {
+    for (const file of ["/cfg.json", "/key"]) {
+      const ac = new AbortController();
+      const t = io({ signal: ac.signal, config: { keyFile: "/key" } });
+      const read = t.value.readFile!;
+      t.value.readFile = async (path) => {
+        if (path === file) ac.abort();
+        return read(path);
+      };
+      expect(await runnerMain(["--config", "/cfg.json"], t.value), file).toBe(RUNNER_EXIT.timeout);
+      expect(t.calls).toEqual([]);
+      expect(t.err).toEqual(["wim-agent-runner: job m1 stopped"]);
+    }
+  });
+
   it("exits 5 when stopped by its signal, whether the SDK throws or just ends", async () => {
     for (const ends of [true, false]) {
       const ac = new AbortController();

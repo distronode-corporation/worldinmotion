@@ -117,6 +117,8 @@ body line with a bracket.
   left its group could hold the output open, and the worker then waited for it and ran nothing more.
 - **A worker starts no task after its deadline.** When writing the day's count took long, or the computer
   slept meanwhile, a task could start late and with more time than was left.
+- **A job stopped while it starts makes no model call.** The built-in runner missed a stop that came while it
+  read its config or key, and went on to start the model.
 
 ### Security
 
