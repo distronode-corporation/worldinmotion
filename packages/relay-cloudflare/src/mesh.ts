@@ -4,7 +4,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { CLOSE, fitsUtf8, LIMITS, parseCiRequest, parseClientFrame, parseRecoverAuthFrame, type CiRequest, type GithubSeen } from "@worldinmotion/protocol";
-import { MemoryStore, MeshRelay, migrate, SqlStore, type Conn, type ConnState, type RdvOutcome, type SqlDb } from "@worldinmotion/relay-core";
+import { MemoryStore, MeshRelay, migrate, repair, SqlStore, type CiAnswer, type Conn, type ConnState, type RdvOutcome, type SqlDb } from "@worldinmotion/relay-core";
 import { relayConfig, type CfRelayConfig, type Env } from "./config.ts";
 import { RDV_NAME } from "./rdv.ts";
 import { REGISTRY_NAME } from "./registry.ts";
@@ -74,7 +74,12 @@ export class MeshDurableObject extends DurableObject<Env> {
   private saved: string | undefined;
   private readonly conns = new WeakMap<WebSocket, SocketConn>();
   /** The configuration the relay was built with. */
-  private settings!: CfRelayConfig;
+  private settings: CfRelayConfig | undefined;
+  /** What the event under way does once it is committed, and how to undo what it changed outside SQLite. */
+  private after: (() => void)[] = [];
+  private undo: (() => void)[] = [];
+  /** Sockets with a frame that failed: no later frame is taken from them (see `webSocketMessage`). */
+  private readonly failed = new WeakSet<WebSocket>();
   /** Since when no session has been online (idle expiry only): undefined until read, null for in use. */
   private idleSince: number | null | undefined;
   // Events run one at a time, in arrival order. A pre-auth `create`, `join` or recovery `auth`
@@ -106,40 +111,48 @@ export class MeshDurableObject extends DurableObject<Env> {
     }
     // The object's name is the mesh id, so the dial names the mesh this object serves.
     this.meshId ||= mesh;
-    let relay: MeshRelay;
     try {
-      relay = this.relay();
+      this.config();
     } catch (err) {
       console.error(JSON.stringify({ event: "config", mesh, error: (err as Error).message }));
       return json(500, { error: "relay not configured" });
     }
     const { 0: client, 1: server } = new WebSocketPair();
-    this.ctx.acceptWebSocket(server);
-    // Synchronous from accept to onOpen, so no other event ever sees the socket without its state.
     server.serializeAttachment({ id: crypto.randomUUID(), mesh, state: null, seen: Date.now() });
-    relay.onOpen(this.conn(server), { source });
+    // Accepted once it has its state, so no other event ever sees the socket without it.
+    const opened = this.event((relay) => {
+      this.after.push(() => this.ctx.acceptWebSocket(server));
+      relay.onOpen(this.conn(server), { source });
+    });
+    if (!opened) return json(503, { error: "the relay could not take the connection; try again later" });
     await this.serial(() => this.settle());
     return new Response(null, { status: 101, webSocket: client });
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     await this.serial(async () => {
+      if (this.failed.has(ws)) return;
       this.meshId ||= attachment(ws).mesh;
       const conn = this.conn(ws);
       // Frames are JSON text (SPEC section 8); binary frames are refused as relay-node does.
       if (typeof message !== "string") {
         ws.close(CLOSE.textOnly, "text frames only");
-        this.relay().onClose(conn);
+        this.event((relay) => relay.onClose(conn));
       } else {
         ws.serializeAttachment({ ...attachment(ws), seen: Date.now() } satisfies Attachment);
-        const relay = this.relay();
         const reserved = await this.precheck(ws, message);
-        relay.onMessage(conn, message);
+        if (!this.event((relay) => relay.onMessage(conn, message))) {
+          // The client is not left waiting for an answer: it reconnects and may send the frame
+          // again. A later frame of its on this socket would then be out of order.
+          this.failed.add(ws);
+          quietly(() => ws.close(CLOSE.failed, "relay error"));
+          this.event((relay) => relay.onClose(conn));
+        }
         await this.rdvPending;
         // An admin deleted the mesh: the relay answered and closed every socket; the storage goes.
         if (this.deleted) await this.forget();
         // A place reserved in the mesh count for a create that did not create is given back.
-        else if (!this.persistIfCreated() && reserved) await this.registry().release();
+        else if (reserved && this.savedMesh() === undefined) await this.registry().release();
       }
       await this.settle();
     });
@@ -148,7 +161,8 @@ export class MeshDurableObject extends DurableObject<Env> {
   override async webSocketClose(ws: WebSocket): Promise<void> {
     await this.serial(async () => {
       this.meshId ||= attachment(ws).mesh;
-      this.relay().onClose(this.conn(ws));
+      // When this fails, the next event's relay finds the socket gone and marks its session offline.
+      this.event((relay) => relay.onClose(this.conn(ws)));
       await this.settle();
     });
   }
@@ -163,12 +177,15 @@ export class MeshDurableObject extends DurableObject<Env> {
       if (ws !== undefined) this.meshId ||= attachment(ws).mesh;
       // An object that never held a mesh and has no socket left has nothing to sweep.
       if (this.savedMesh() !== undefined || ws !== undefined) {
-        const relay = this.relay();
         const now = Date.now();
         if (this.savedMesh() !== undefined) this.trackIdle();
-        if (typeof this.idleSince === "number" && this.idleSince + this.settings.idleMeshDays! * DAY <= now) return this.expire();
-        this.sweepStale(relay, now);
-        relay.tick(now);
+        if (typeof this.idleSince === "number" && this.idleSince + this.config().idleMeshDays! * DAY <= now) return this.expire();
+        const swept = this.event((relay) => {
+          this.sweepStale(relay, now);
+          relay.tick(now);
+        });
+        // What is due stays due after a sweep that failed, so the next one waits a while.
+        if (!swept) return this.ctx.storage.setAlarm(now + HEARTBEAT_MS);
       }
       await this.settle(true);
     });
@@ -180,17 +197,45 @@ export class MeshDurableObject extends DurableObject<Env> {
    * with every other event.
    */
   private async ciRequest(mesh: string, source: string, header: string, text: string): Promise<Response> {
-    let answer!: Response;
+    let a!: CiAnswer;
     await this.serial(async () => {
       this.meshId ||= mesh;
       // The Worker parsed this same body before it asked the object.
       const req = (parseCiRequest(text) as { value: CiRequest }).value;
       const github = JSON.parse(header) as GithubSeen | null;
-      const a = this.relay().ci(req, { source, ...(github === null ? {} : { github }) });
-      answer = json(a.status, a.body, { "content-type": "application/json", ...(a.retryAfter === undefined ? {} : { "retry-after": String(a.retryAfter) }) });
+      const taken = this.event((relay) => void (a = relay.ci(req, { source, ...(github === null ? {} : { github }) })));
+      if (!taken) a = { status: 503, body: { t: "error", code: "unavailable", message: "the relay could not take the notice; try again later" } };
       await this.settle();
     });
-    return answer;
+    return json(a.status, a.body, { "content-type": "application/json", ...(a.retryAfter === undefined ? {} : { "retry-after": String(a.retryAfter) }) });
+  }
+
+  /**
+   * Runs one event of the mesh (a frame, a close, a sweep, a CI request), which must not await. The
+   * runtime makes one commit of writes with no await between them, but a thrown error takes back none
+   * of those already made, and what was sent before it still leaves. So the event is a transaction,
+   * and its sends, closes and logs wait until it is through. One that fails is logged, changes nothing
+   * and sends nothing; the relay is then built anew, since its memory may be ahead of SQLite. Returns
+   * whether it was committed.
+   */
+  private event(run: (relay: MeshRelay) => void): boolean {
+    this.config();
+    this.after = [];
+    this.undo = [];
+    try {
+      this.db.transaction(() => {
+        run(this.relay());
+        this.persistIfCreated();
+      });
+    } catch (err) {
+      for (const back of this.undo.reverse()) back();
+      this.relayInstance = undefined;
+      this.saved = undefined;
+      console.error(JSON.stringify({ event: "failed", mesh: this.meshId, error: (err as Error).message }));
+      return false;
+    }
+    for (const act of this.after) act();
+    return true;
   }
 
   // ---- the relay ----
@@ -201,18 +246,30 @@ export class MeshDurableObject extends DurableObject<Env> {
   private admitted = false;
 
   /**
-   * The relay, built on first use after construction (so once per wake) and again after a
-   * `create` moved the mesh into SQLite. Throws when the Worker environment has no valid
+   * The configuration, read once per wake. Throws when the Worker environment has no valid
    * `WIM_RELAY_URLS`: the relay refuses to run without it.
+   */
+  private config(): CfRelayConfig {
+    if (this.settings === undefined) {
+      this.settings = relayConfig(this.env);
+      if (this.settings.problem !== undefined) console.error(JSON.stringify({ event: "config", error: this.settings.problem, create: "refused" }));
+    }
+    return this.settings;
+  }
+
+  /**
+   * The relay, built on first use after construction (so once per wake), again after a `create`
+   * moved the mesh into SQLite, and after an event that failed.
    */
   private relay(): MeshRelay {
     if (this.relayInstance === undefined) {
-      const config = relayConfig(this.env);
-      this.settings = config;
-      if (config.problem !== undefined) console.error(JSON.stringify({ event: "config", error: config.problem, create: "refused" }));
+      const config = this.config();
       const saved = this.savedMesh();
       // A persisted mesh brings its schema up to date on every wake, as relay-node does at start.
-      if (saved !== undefined) migrate(this.db);
+      if (saved !== undefined) {
+        migrate(this.db);
+        this.repairOnce();
+      }
       // Without a saved mesh, the event's dial or socket attachment named the mesh.
       this.meshId = saved ?? this.meshId;
       this.memory = saved === undefined ? new MemoryStore() : undefined;
@@ -228,21 +285,19 @@ export class MeshDurableObject extends DurableObject<Env> {
           getState: (c) => attachment((c as SocketConn).ws).state,
           setState: (c, state) => {
             const ws = (c as SocketConn).ws;
-            ws.serializeAttachment({ ...attachment(ws), state } satisfies Attachment);
+            const was = attachment(ws);
+            this.undo.push(() => ws.serializeAttachment(was));
+            ws.serializeAttachment({ ...was, state } satisfies Attachment);
           },
-          log: (event, fields) => console.log(JSON.stringify({ event, mesh: meshId, ...fields })),
+          log: (event, fields) => void this.after.push(() => console.log(JSON.stringify({ event, mesh: meshId, ...fields }))),
           allowSource: () => this.allowed,
           admitMesh: () => this.admitted,
-          deleteMesh: () => void (this.deleted = true),
+          deleteMesh: () => void this.after.push(() => void (this.deleted = true)),
           rdvPut: (put, answer) => {
             const stub = this.env.RDV.get(this.env.RDV.idFromName(RDV_NAME));
-            // A store that cannot be reached is answered too, so the client falls back at once. An
-            // answer that cannot be sent (the socket closed meanwhile) is dropped, never left as a
-            // rejection for the next event to trip on.
-            this.rdvPending = stub
-              .put(put)
-              .then(answer, () => answer("unavailable" satisfies RdvOutcome))
-              .catch(() => undefined);
+            const done = (outcome: RdvOutcome): void => void this.event(() => answer(outcome));
+            // A store that cannot be reached is answered too, so the client falls back at once.
+            this.after.push(() => void (this.rdvPending = stub.put(put).then(done, () => done("unavailable"))));
           },
         },
       );
@@ -264,13 +319,24 @@ export class MeshDurableObject extends DurableObject<Env> {
   }
 
   /**
+   * Puts right, once per mesh, what an event that failed halfway left behind before each was a
+   * transaction. A row in `cf_host` says it is done, so a wake reads one row for it.
+   */
+  private repairOnce(): void {
+    if (this.db.one("SELECT 1 AS done FROM cf_host WHERE k = 'repaired'") !== undefined) return;
+    const rows = repair(this.db, Date.now());
+    this.db.exec("INSERT INTO cf_host (k, v) VALUES ('repaired', '1')");
+    if (rows > 0) console.log(JSON.stringify({ event: "repaired", mesh: this.meshId, rows }));
+  }
+
+  /**
    * After a frame: if it created the mesh, writes relay-core's schema, the `cf_host` row (so a
    * later wake with no request knows the mesh id) and the genesis roster to SQLite, and drops the
    * in-memory relay so the next event builds one over SQLite. The in-memory store holds nothing
    * else: relay-core writes nothing for a mesh before it exists.
    */
-  private persistIfCreated(): boolean {
-    if (this.memory === undefined || this.memory.rosterHead() === 0) return false;
+  private persistIfCreated(): void {
+    if (this.memory === undefined || this.memory.rosterHead() === 0) return;
     migrate(this.db);
     this.db.exec("CREATE TABLE IF NOT EXISTS cf_host (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
     this.db.exec("INSERT INTO cf_host (k, v) VALUES ('mesh', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", this.meshId);
@@ -278,7 +344,6 @@ export class MeshDurableObject extends DurableObject<Env> {
     this.saved = this.meshId;
     this.memory = undefined;
     this.relayInstance = undefined;
-    return true;
   }
 
   /**
@@ -300,8 +365,8 @@ export class MeshDurableObject extends DurableObject<Env> {
     if (!counted) return false;
     const limiter = this.env.SOURCES.get(this.env.SOURCES.idFromName(st.source));
     this.allowed = await limiter.take();
-    if (!this.allowed || !parsed.ok || parsed.value.t !== "create" || this.savedMesh() !== undefined || this.settings.createRefused !== undefined) return false;
-    this.admitted = await this.registry().reserve(this.settings.maxMeshes ?? null);
+    if (!this.allowed || !parsed.ok || parsed.value.t !== "create" || this.savedMesh() !== undefined || this.config().createRefused !== undefined) return false;
+    this.admitted = await this.registry().reserve(this.config().maxMeshes ?? null);
     return this.admitted;
   }
 
@@ -317,7 +382,7 @@ export class MeshDurableObject extends DurableObject<Env> {
    */
   private trackIdle(): void {
     const relay = this.relay();
-    if (this.settings.idleMeshDays === undefined) return;
+    if (this.config().idleMeshDays === undefined) return;
     if (this.idleSince === undefined) {
       const row = this.db.one("SELECT v FROM cf_host WHERE k = 'idle'");
       this.idleSince = row === undefined ? null : Number(row["v"]);
@@ -337,12 +402,13 @@ export class MeshDurableObject extends DurableObject<Env> {
    * auth on it, then forgets the mesh.
    */
   private async expire(): Promise<void> {
-    const relay = this.relay();
-    for (const ws of this.ctx.getWebSockets()) {
-      relay.onClose(this.conn(ws));
-      ws.close(CLOSE.goingAway, "mesh expired");
-    }
-    console.log(JSON.stringify({ event: "expired", mesh: this.meshId, idleMeshDays: this.settings.idleMeshDays }));
+    this.event((relay) => {
+      for (const ws of this.ctx.getWebSockets()) {
+        relay.onClose(this.conn(ws));
+        this.conn(ws).close(CLOSE.goingAway, "mesh expired");
+      }
+    });
+    console.log(JSON.stringify({ event: "expired", mesh: this.meshId, idleMeshDays: this.config().idleMeshDays }));
     await this.forget();
   }
 
@@ -371,7 +437,7 @@ export class MeshDurableObject extends DurableObject<Env> {
       if (at.seen === undefined) ws.serializeAttachment({ ...at, seen: now } satisfies Attachment);
       const pinged = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
       if (now - Math.max(at.seen ?? now, pinged) <= STALE_MS) continue;
-      ws.close(CLOSE.goingAway, "no keepalive");
+      this.conn(ws).close(CLOSE.goingAway, "no keepalive");
       relay.onClose(this.conn(ws));
     }
   }
@@ -382,8 +448,8 @@ export class MeshDurableObject extends DurableObject<Env> {
       conn = {
         id: attachment(ws).id,
         ws,
-        send: (text) => ws.send(text),
-        close: (code, reason) => ws.close(code, reason),
+        send: (text) => void this.after.push(() => quietly(() => ws.send(text))),
+        close: (code, reason) => void this.after.push(() => quietly(() => ws.close(code, reason))),
       };
       this.conns.set(ws, conn);
     }
@@ -423,7 +489,7 @@ export class MeshDurableObject extends DurableObject<Env> {
     const relay = this.relay();
     // Only a persisted mesh has store expiries; the in-memory store of one that does not exist is empty.
     let due = (this.savedMesh() === undefined ? undefined : nextStoreDue(this.db, this.meshId, relay.limits)) ?? Infinity;
-    if (typeof this.idleSince === "number") due = Math.min(due, this.idleSince + this.settings.idleMeshDays! * DAY);
+    if (typeof this.idleSince === "number") due = Math.min(due, this.idleSince + this.config().idleMeshDays! * DAY);
     const sockets = this.ctx.getWebSockets();
     if (sockets.length > 0) due = Math.min(due, now + HEARTBEAT_MS);
     for (const ws of sockets) {
@@ -435,6 +501,15 @@ export class MeshDurableObject extends DurableObject<Env> {
     due = Math.max(due, now + MIN_ALARM_MS);
     const current = await this.ctx.storage.getAlarm();
     if (exact || current === null || due < current) await this.ctx.storage.setAlarm(due);
+  }
+}
+
+/** A socket that ended meanwhile takes nothing more; the runtime reports its close as an event. */
+function quietly(act: () => void): void {
+  try {
+    act();
+  } catch {
+    // Not the other sockets' concern.
   }
 }
 

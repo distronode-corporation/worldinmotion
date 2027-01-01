@@ -222,10 +222,10 @@ export function meshCount(db: SqlDb): number {
   return Number(db.one("SELECT COUNT(*) AS n FROM rosters WHERE seq = 1")!["n"]);
 }
 
-/** Every table that has a `mesh` column: relay-core's, and a host's own tables keyed the same way. */
+/** Every table that has a `mesh` column: relay-core's, and a host's own tables keyed the same way. A Durable Object keeps a `_cf_` table there that nobody may read. */
 function meshTables(db: SqlDb): string[] {
   return db
-    .all("SELECT m.name AS name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'mesh')")
+    .all("SELECT m.name AS name FROM sqlite_master m WHERE m.type = 'table' AND m.name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'mesh')")
     .map((t) => `"${String(t["name"])}"`);
 }
 
