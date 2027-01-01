@@ -315,6 +315,24 @@ describe("Connection", () => {
     expect(socks.length).toBe(1);
   });
 
+  it("closes a link that stops answering pings also when the computer's clock was set back", async () => {
+    const { dialer, socks } = fake((sent, sock) => {
+      if ((JSON.parse(sent) as { t: string }).t === "auth") sock.push(READY(roster));
+    });
+    const conn = new Connection({ dialer, url: "ws://x", auth, onReady: async () => undefined, onFrame: () => undefined, onFatal: () => undefined, log: () => undefined, heartbeatMs: 20, baseMs: 1000 });
+    conn.start();
+    await conn.ready(1000);
+    const now = Date.now;
+    const back = vi.spyOn(Date, "now").mockImplementation(() => now() - 3_600_000);
+    try {
+      for (let i = 0; i < 100 && socks[0]!.closedWith === undefined; i++) await sleep(20);
+      expect(socks[0]!.closedWith).toBe(CLOSE.pingTimeout);
+    } finally {
+      back.mockRestore();
+      conn.stop();
+    }
+  });
+
   it("closes a link that stops answering pings, and stops cleanly mid-connect", async () => {
     let answered = 0;
     const { dialer, socks } = fake((sent, sock) => {

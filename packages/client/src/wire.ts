@@ -449,6 +449,7 @@ export class Connection {
   private readyWaiters: Array<{ resolve: (l: Link) => void; reject: (e: Error) => void }> = [];
   private retry: NodeJS.Timeout | undefined;
   private beat: NodeJS.Timeout | undefined;
+  /** By `performance.now()`, which no change of the computer's clock moves. */
   private lastFrame = 0;
   private fatal: WireError | undefined;
   /** Why the relay refused this connection's `auth`, in this client's words. */
@@ -514,7 +515,7 @@ export class Connection {
       const early: RelayFrame[] = [];
       let live = false;
       link.on((f) => {
-        this.lastFrame = Date.now();
+        this.lastFrame = performance.now();
         if (live) this.o.onFrame(f);
         else if (f.t !== "ready") early.push(f);
       });
@@ -555,10 +556,10 @@ export class Connection {
   private armHeartbeat(link: Link): void {
     const every = this.o.heartbeatMs ?? 30_000;
     clearInterval(this.beat);
-    this.lastFrame = Date.now();
+    this.lastFrame = performance.now();
     let pinged = false;
     this.beat = setInterval(() => {
-      const quiet = Date.now() - this.lastFrame;
+      const quiet = performance.now() - this.lastFrame;
       if (quiet < every) {
         pinged = false;
         return;
