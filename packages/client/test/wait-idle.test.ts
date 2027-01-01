@@ -131,7 +131,7 @@ describe("wim wait-idle", () => {
     const conns = relay.relays.get(m)!.conns;
     const [id, mine] = [...conns.entries()].at(-1)!;
     mine.socket.shut(1006, "dropped");
-    expect(conns.has(id)).toBe(false);
+    await until(() => !conns.has(id));
     // The watched session ends while the waiting one is offline.
     await peers[0]!.stop({ ended: true });
     relay.down = false;
