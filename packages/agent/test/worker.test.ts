@@ -321,6 +321,34 @@ describe("limits", () => {
   });
 });
 
+describe("a deadline that passes while the day's count is written", () => {
+  /** A worker whose ledger takes `ms` to write a job. */
+  async function slow(ms: number) {
+    const w = await make({ runner: { command: "/opt/r", timeoutSeconds: 30 } });
+    const take = w.ledger.take.bind(w.ledger);
+    w.ledger.take = async () => {
+      const ok = await take();
+      w.clock.advance(ms);
+      return ok;
+    };
+    return w;
+  }
+
+  it("starts no job, says so, and gives the day's slot back", async () => {
+    const w = await slow(2000);
+    await w.send(item({ kind: "task", deadline: w.clock.now() + 1000 }));
+    expect(w.runs).toEqual([]);
+    expect(w.sent).toMatchObject([{ text: "deadline passed before the job started", opts: { status: "timeout" } }]);
+    expect(w.ledger.used).toBe(0);
+  });
+
+  it("gives a job only the time that is left then", async () => {
+    const w = await slow(2000);
+    await w.send(item({ kind: "task", deadline: w.clock.now() + 5000 }));
+    expect(w.runs[0]!.spec.timeoutMs).toBe(3000);
+  });
+});
+
 describe("a task that finds a job running (#373)", () => {
   /** A worker whose jobs each end only when the test says so. */
   async function gated(extra: Record<string, unknown> = {}, opts: { cap?: number; failSend?: boolean } = {}) {
