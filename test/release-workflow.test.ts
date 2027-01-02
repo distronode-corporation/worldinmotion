@@ -225,6 +225,50 @@ describe("release.yml", () => {
     });
   });
 
+  // npm can take a version and the answer be lost. Then only a re-run may go on without publishing,
+  // and only when npm holds the very package it built. The steps, run as the runner does.
+  describe.runIf(process.platform !== "win32")("the npm publish, with a registry and an npm that answer from the test", () => {
+    const dir = mkdtempSync(join(process.env["WIM_TEST_TMP"] ?? tmpdir(), "wim-release-npm-"));
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, "packaging/npm"), { recursive: true });
+    // `curl -o FILE -w %{http_code} URL`, and npm with a line in `calls` for each publish.
+    writeFileSync(join(dir, "curl"), '#!/bin/sh\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && out="$2"; shift; done\n[ "$1" = https://registry.npmjs.org/worldinmotion/9.9.9 ] || exit 2\nprintf %s "$ANSWER" > "$out"\nprintf %s "$STATUS"\n', { mode: 0o755 });
+    writeFileSync(join(dir, "npm"), '#!/bin/sh\ncase "$*" in\n  "pack --dry-run --json --ignore-scripts") printf %s "$PACKED" ;;\n  "pack --dry-run") ;;\n  "publish --provenance --access public") echo published >> "$CALLS" ;;\n  *) exit 2 ;;\nesac\n', { mode: 0o755 });
+    const job = release.get("npm")!;
+    const check = "The version is not on npm yet, or a re-run finds this very package there";
+    const step = (name: string): string => {
+      const lines = job.slice(job.indexOf(`      - name: ${name}\n`)).split("\n");
+      const from = lines.indexOf("        run: |") + 1;
+      const end = lines.findIndex((l, i) => i > from && l !== "" && !l.startsWith("          "));
+      return lines.slice(from, end === -1 ? undefined : end).map((l) => l.slice(10)).join("\n");
+    };
+    const OURS = "sha512-ours";
+    const packed = JSON.stringify([{ integrity: OURS }]);
+    const holds = (dist: object): string => JSON.stringify({ version: "9.9.9", dist });
+    it.each<[string, { attempt: string; status: string; answer: string; packed?: string }, "publishes" | "goes on" | "stops"]>([
+      ["not there", { attempt: "1", status: "404", answer: '"Not Found"' }, "publishes"],
+      ["not there on a re-run", { attempt: "2", status: "404", answer: '"Not Found"' }, "publishes"],
+      ["there on a re-run, the same package", { attempt: "2", status: "200", answer: holds({ integrity: OURS }) }, "goes on"],
+      ["there on the first attempt, the same package", { attempt: "1", status: "200", answer: holds({ integrity: OURS }) }, "stops"],
+      ["there on a re-run, another package", { attempt: "2", status: "200", answer: holds({ integrity: "sha512-theirs" }) }, "stops"],
+      ["there on a re-run, without an integrity", { attempt: "2", status: "200", answer: holds({}) }, "stops"],
+      ["there on a re-run, no integrity on either side", { attempt: "2", status: "200", answer: holds({}), packed: "[{}]" }, "stops"],
+      ["there on a re-run, an answer that is not JSON", { attempt: "2", status: "200", answer: "<html>" }, "stops"],
+      ["a registry that is down, on a re-run", { attempt: "2", status: "503", answer: "" }, "stops"],
+    ])("%s", (_, c, expected) => {
+      const temp = mkdtempSync(join(dir, "run-"));
+      const env = { PATH: `${dir}:${process.env["PATH"]}`, RUNNER_TEMP: temp, GITHUB_OUTPUT: join(temp, "output"), CALLS: join(temp, "calls"), VERSION: "9.9.9", GITHUB_RUN_ATTEMPT: c.attempt, STATUS: c.status, ANSWER: c.answer, PACKED: c.packed ?? packed };
+      for (const file of [env.GITHUB_OUTPUT, env.CALLS]) writeFileSync(file, "");
+      const ok = spawnSync("bash", ["-e", "-c", step(check)], { cwd: dir, env }).status === 0;
+      // The condition of the publish step, as the runner reads it.
+      expect(job).toContain("      - name: Publish to npm\n        if: steps.registry.outputs.publish == 'true'\n");
+      expect(job).toContain(`      - name: ${check}\n        id: registry\n`);
+      if (ok && readFileSync(env.GITHUB_OUTPUT, "utf8") === "publish=true\n") expect(spawnSync("bash", ["-e", "-c", step("Publish to npm")], { cwd: join(dir, "packaging/npm"), env }).status).toBe(0);
+      const published = readFileSync(env.CALLS, "utf8") === "published\n";
+      expect(published ? "publishes" : ok ? "goes on" : "stops").toBe(expected);
+    });
+  });
+
   it.each(publishing)("%s reaches only the hosts it lists, from its first step on", (_, job) => {
     const first = job.slice(job.indexOf("    steps:\n")).split("\n").slice(1);
     expect(first[0]).toMatch(/^ {6}- uses: step-security\/harden-runner@[0-9a-f]{40} # v/);
