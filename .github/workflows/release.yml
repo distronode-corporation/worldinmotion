@@ -1156,6 +1156,12 @@ jobs:
     if: vars.NOTIFY_GITLAB_PUBLISH == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # One group for every release, as in notify-github: each clones the project's main after the
+    # one before has pushed.
+    concurrency:
+      group: notify-gitlab
+      cancel-in-progress: false
+      queue: max
     # Holds the project access token; protected, so only a release tag can use it.
     environment: notify-publish
     permissions:

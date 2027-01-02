@@ -269,6 +269,12 @@ describe("release.yml", () => {
     });
   });
 
+  // Each clones the other repository's main and pushes on top of it, and the workflow's own group is
+  // per tag: two releases at once would both start from the same main, and the second push be refused.
+  it.each(["notify-github", "notify-gitlab"])("%s runs for one release at a time, and drops none that waits", (id) => {
+    expect(release.get(id)).toContain(`\n    concurrency:\n      group: ${id}\n      cancel-in-progress: false\n      queue: max\n`);
+  });
+
   it.each(publishing)("%s reaches only the hosts it lists, from its first step on", (_, job) => {
     const first = job.slice(job.indexOf("    steps:\n")).split("\n").slice(1);
     expect(first[0]).toMatch(/^ {6}- uses: step-security\/harden-runner@[0-9a-f]{40} # v/);
