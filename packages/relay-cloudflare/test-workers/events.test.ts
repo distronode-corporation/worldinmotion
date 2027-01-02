@@ -9,7 +9,7 @@ import { CLOSE, createGenesisRoster, nextRoster, type Roster } from "@worldinmot
 import { MeshRelay, SqlStore, type SqlDb } from "@worldinmotion/relay-core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Attachment } from "../src/index.ts";
-import { HEARTBEAT_MS } from "../src/mesh.ts";
+import { HEARTBEAT_MS, MeshDurableObject } from "../src/mesh.ts";
 import { MeshRegistry, REGISTRY_NAME, UNPLACED } from "../src/registry.ts";
 import { bindings, createMesh, dev, meshId, meshStub, ORIGIN, registered, Session, Socket } from "./helpers.ts";
 
@@ -467,5 +467,38 @@ describe("a mesh an event of before failed in halfway", () => {
     await evictDurableObject(stub);
     await w.root.sock.ask({ t: "peers" }, "peers");
     expect(told()).toBe(1);
+  });
+});
+
+describe("a connection that closes", () => {
+  // The runtime takes a closed socket off its list at once, and tells the object in its turn.
+  it("has left its session to the one that signed in again before the object was told of the close", async () => {
+    const w = await two();
+    const old = w.writer.sock;
+    const sock = await Socket.open(w.mesh);
+    const nonce = (await sock.next("hello"))["nonce"] as string;
+    const stub = meshStub(w.mesh);
+    const listed = () => runInDurableObject(stub, (_o, state) => state.getWebSockets().length);
+    const before = await listed();
+    // The object handles nothing until both wait in this order: the sign-in, the close.
+    let go!: () => void;
+    const queue = (o: MeshDurableObject) => o as unknown as { queue: Promise<void> };
+    let last: Promise<void>;
+    await runInDurableObject(stub, (o: MeshDurableObject) => void (last = queue(o).queue = new Promise((resolve) => (go = resolve))));
+    const queued = () => vi.waitFor(() => runInDurableObject(stub, (o: MeshDurableObject) => {
+      expect(queue(o).queue).not.toBe(last);
+      last = queue(o).queue;
+    }));
+    const ready = w.writer.connect(w.roster, { sock, nonce });
+    await queued();
+    old.close();
+    await queued();
+    expect(await listed()).toBe(before - 1);
+    await runInDurableObject(stub, () => go());
+    expect(await ready).toMatchObject({ t: "ready", sid: w.writer.sid, name: "writer" });
+    // The close was handled before this, and took nothing from it.
+    w.root.sock.send(w.root.seal(w.roster, [w.writer.address], [w.laptop.id]));
+    expect((await w.root.sock.next("sent"))["results"]).toEqual([{ to: "writer@laptop", status: "routed" }]);
+    expect(await sock.next("deliver")).toMatchObject({ cursor: 1 });
   });
 });

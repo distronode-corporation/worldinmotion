@@ -87,9 +87,13 @@ async function setup(over: {
 }
 
 const immediate = setImmediate;
-/** Waits for real work (the ledger is written before a call), also while the timers are fake. */
+const realNow = performance.now.bind(performance);
+/**
+ * Waits for real work (the ledger is written before a call), also while the timers are fake. The limit is
+ * a time on the real clock: how long a number of event loop turns takes depends on how busy the machine is.
+ */
 async function reached(what: () => boolean): Promise<void> {
-  for (let i = 0; i < 10_000 && !what(); i++) await new Promise((r) => immediate(r));
+  for (const end = realNow() + 4_000; !what() && realNow() < end; ) await new Promise((r) => immediate(r));
   expect(what()).toBe(true);
 }
 

@@ -110,7 +110,8 @@ name: Release
 # the attestation against the successful build's digest. The registry jobs run
 # only after `publish`, so nothing reaches a registry without its GitHub Release; a
 # registry job that fails leaves the release public and can be re-run on its own
-# (`Re-run failed jobs`). Each refuses a version its registry already holds.
+# (`Re-run failed jobs`). Each refuses a version its registry already holds, except that a re-run
+# of `npm` goes on without publishing when npm holds exactly the package this run built.
 #
 # The assets: wim.mjs (run it with Node 22.18 or later), SHA256SUMS and
 # wim.mjs.sigstore.json, the attestation's Sigstore bundle. `draft` checks the built set
@@ -747,18 +748,38 @@ jobs:
           fi
 
       # Asked of the registry without credentials: 404 means not published, 200 means it is,
-      # anything else is an answer this job cannot read.
-      - name: The version is not on npm yet
+      # anything else is an answer this job cannot read. npm can take a version and the answer be
+      # lost, which fails the publish step. So a re-run accepts a version that is there when its
+      # integrity, npm's hash of the published archive, equals that of the package staged above, and
+      # publishes nothing. On a first attempt nobody here has published it, so it always stops.
+      # The hash covers the compressed archive: a Node whose zlib packs differently also stops it.
+      - name: The version is not on npm yet, or a re-run finds this very package there
+        id: registry
         run: |
           set -euo pipefail
-          status="$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/worldinmotion/$VERSION")"
+          answer="$RUNNER_TEMP/npm-version.json"
+          status="$(curl -sS -o "$answer" -w '%{http_code}' "https://registry.npmjs.org/worldinmotion/$VERSION")"
           case "$status" in
-            404) echo "worldinmotion@$VERSION is not on npm yet" ;;
-            200) echo "::error::worldinmotion@$VERSION is already on npm. Refusing to publish it again."; exit 1 ;;
+            404) echo "worldinmotion@$VERSION is not on npm yet"; echo "publish=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            200) ;;
             *) echo "::error::the npm registry answered $status for worldinmotion@$VERSION"; exit 1 ;;
           esac
+          if [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then
+            echo "::error::worldinmotion@$VERSION is already on npm. Refusing to publish it again."
+            exit 1
+          fi
+          theirs="$(jq -r '.dist.integrity // empty' "$answer")"
+          ours="$(cd packaging/npm && npm pack --dry-run --json --ignore-scripts | jq -r '.[0].integrity // empty')"
+          echo "on npm: ${theirs:-no integrity}"
+          echo "built:  ${ours:-no integrity}"
+          if [ -z "$ours" ] || [ "$theirs" != "$ours" ]; then
+            echo "::error::worldinmotion@$VERSION is already on npm and is not the package this run built."
+            exit 1
+          fi
+          echo "worldinmotion@$VERSION is on npm already, as this run built it: nothing to publish"
 
       - name: Publish to npm
+        if: steps.registry.outputs.publish == 'true'
         working-directory: packaging/npm
         run: |
           set -euo pipefail
@@ -1135,6 +1156,12 @@ jobs:
     if: vars.NOTIFY_GITLAB_PUBLISH == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # One group for every release, as in notify-github: each clones the project's main after the
+    # one before has pushed.
+    concurrency:
+      group: notify-gitlab
+      cancel-in-progress: false
+      queue: max
     # Holds the project access token; protected, so only a release tag can use it.
     environment: notify-publish
     permissions:

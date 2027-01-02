@@ -83,11 +83,17 @@ function rewriteOnce(relay: RelayHarness, match: (f: Record<string, unknown>) =>
   };
 }
 
+/**
+ * Two sessions. `b` has looked at its parked messages, as each session does once it is connected. A test
+ * that puts some there by hand also gives `tickMs: 3_600_000`: a pass during that look asks for another,
+ * and either could take them up before the test has set the rest up.
+ */
 async function pair(trust = true, more: Partial<Parameters<typeof openSession>[3]> = {}) {
   const relay = new RelayHarness();
   const { mesh, devices } = await makeMesh(relay, ["one", "two"], { trust });
   const a = await session(devices[0]!, mesh, relay, { name: "a", userHome: "/none" });
   const b = await session(devices[1]!, mesh, relay, { name: "b", ...more });
+  await b.settled();
   return { relay, mesh, devices, a, b };
 }
 
@@ -375,7 +381,7 @@ describe("a file that cannot be read for now", () => {
   };
 
   it("parked, is kept with everything its sender sent after it, and all of it is delivered in order", async () => {
-    const { a, b } = await pair();
+    const { a, b } = await pair(true, { tickMs: 3_600_000 });
     const sid = ulid();
     const sent = [1, 2, 3].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
     await park(b, sent[0]!);
@@ -444,7 +450,7 @@ describe("a file that cannot be read for now", () => {
 
   it("or a folder of parked ones that cannot be listed, holds back what comes after for 10 minutes, and no longer", async () => {
     const logs: string[] = [];
-    const { a, b } = await pair(true, { log: (l) => void logs.push(l) });
+    const { a, b } = await pair(true, { log: (l) => void logs.push(l), tickMs: 3_600_000 });
     const sid = ulid();
     const sent = [1, 2, 3, 4].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
     await park(b, sent[0]!);
@@ -478,7 +484,7 @@ describe("a file that cannot be read for now", () => {
   });
 
   it("parked, is tried again by housekeeping, also after a signer that did not answer", async () => {
-    const { a, b } = await pair();
+    const { a, b } = await pair(true, { tickMs: 3_600_000 });
     const sid = ulid();
     const sent = [1, 2].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
     for (const m of sent) await park(b, m);
@@ -495,7 +501,7 @@ describe("a file that cannot be read for now", () => {
 
   it("nor removed, holds back nothing: the next parked one is checked, and it is taken once", async () => {
     const logs: string[] = [];
-    const { a, b } = await pair(true, { log: (l) => void logs.push(l) });
+    const { a, b } = await pair(true, { log: (l) => void logs.push(l), tickMs: 3_600_000 });
     const sid = ulid();
     const sent = [1, 2, 3].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
     const path = await park(b, sent[0]!);
@@ -649,7 +655,7 @@ describe("a file that cannot be read for now", () => {
 
   it("parked, is given up after 10 minutes, once: the log names it, and the mail after it comes", async () => {
     const logs: string[] = [];
-    const { a, b } = await pair(true, { log: (l) => void logs.push(l) });
+    const { a, b } = await pair(true, { log: (l) => void logs.push(l), tickMs: 3_600_000 });
     const sid = ulid();
     const sent = [1, 2, 3].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
     const path = await park(b, sent[0]!);
@@ -671,7 +677,7 @@ describe("a file that cannot be read for now", () => {
   });
 
   it("parked an hour ago, for two seconds, is not given up: nothing is lost", async () => {
-    const { a, b } = await pair();
+    const { a, b } = await pair(true, { tickMs: 3_600_000 });
     const sid = ulid();
     const sent = [1, 2].map((n) => seal(a, b, { sid, seq: n, id: ulid(Date.now() + n) }));
     for (const m of sent) await hourOld(await park(b, m));
@@ -702,7 +708,7 @@ describe("a file that cannot be read for now", () => {
 
 describe("receiving edge cases", () => {
   it("drops a card or a seq replay delivered as a message, and parks at most 64", async () => {
-    const { a, b } = await pair();
+    const { a, b } = await pair(true, { tickMs: 3_600_000 });
     const card = sealMessage({ roster: a.roster, sender: { deviceId: a.device.id, keys: keysOf(a.device) }, session: "a", sid: a.sid, to: ["*"], seq: 0, at: Date.now(), kind: "card", card: {}, recipients: a.roster.devices.map((d) => d.id), ...prekeysOf(b) });
     expect(await b.receive(card)).toBe("dropped");
     const sid = ulid();
@@ -723,8 +729,8 @@ describe("receiving edge cases", () => {
   });
 
   it("parks at most 64 per mesh on the device, counted across its sessions (SPEC section 6, step 2)", async () => {
-    const { a, b, relay, mesh, devices } = await pair();
-    const sibling = await session(devices[1]!, mesh, relay, { name: "sibling" });
+    const { a, b, relay, mesh, devices } = await pair(true, { tickMs: 3_600_000 });
+    const sibling = await session(devices[1]!, mesh, relay, { name: "sibling", tickMs: 3_600_000 });
     // b already holds the whole bound, from a relay that withholds rosters.
     await fs.mkdir(b.files.behindDir, { recursive: true });
     const names = Array.from({ length: PARKED_MAX }, (_, i) => `${ulid(i + 1)}.json`);
@@ -754,10 +760,11 @@ describe("receiving edge cases", () => {
   it("parks even when Windows reports a parked file busy, leaving that one for a later park", async () => {
     const relay = new RelayHarness();
     const { mesh, devices } = await makeMesh(relay, ["one", "two"]);
-    const win = { env: { ...FS, platform: "win32" as const } };
+    const win = { env: { ...FS, platform: "win32" as const }, tickMs: 3_600_000 };
     const a = await session(devices[0]!, mesh, relay, { name: "a", userHome: "/none" });
     const b = await session(devices[1]!, mesh, relay, { name: "b", ...win });
     const ended = await session(devices[1]!, mesh, relay, { name: "gone", ...win });
+    await Promise.all([b.settled(), ended.settled()]);
     await fs.mkdir(b.files.behindDir, { recursive: true });
     await fs.mkdir(ended.files.behindDir, { recursive: true });
     const names = Array.from({ length: PARKED_MAX }, (_, i) => `${ulid(i + 1)}.json`);
